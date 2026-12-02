@@ -1,4 +1,5 @@
 """Cache-backed local ChartKey index and Ethan normalization adapter."""
+from contextlib import closing
 from dataclasses import dataclass, asdict
 from pathlib import Path
 import hashlib
@@ -54,7 +55,7 @@ def build_index(root, cache=None):
              WHERE st.CHARTKEY IS NOT NULL AND st.CHARTKEY != ''"""
     index = {}
     # mode=ro; never write to the game's cache.
-    with sqlite3.connect(cache.as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(cache.as_uri() + "?mode=ro", uri=True)) as db:
         for key, path, name, desc, diff, meter, title, artist, mode in db.execute(sql):
             try:
                 difficulty = DIFFICULTIES[int(diff)]

@@ -22,3 +22,5 @@ All imported scores are retained for diagnosis, including unresolved/non-4K scor
 
 - Etterna v0.75.1: Profile.cpp, XMLProfile.cpp, ScoreManager.cpp, HighScore.cpp, SongCacheIndex.cpp.
 - Ethan 2.0-dev pinned commit f4af1be340ca961e72d14bd953cc351c1f5db878: chart_loader.py, osu_file_parser.py, stepmania_timing.py, MIT license. Only local import paths changed to relative imports.
+
+Malformed UTF-8/XML literal characters: strict parse first, then replace illegal characters/bytes with U+FFFD in memory for UTF-8 profiles only. Recovery is recorded in report issues and displayed by the CLI; damaged keys are not guessed. Structural XML errors remain fatal with a readable error. The original profile is never written.

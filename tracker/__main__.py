@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import json
+import sys
 from pathlib import Path
 
 from .profile import discover_profiles, read_profile
@@ -63,6 +64,8 @@ def main():
             parser.error("Write the report outside the Etterna installation and input files")
         with output.open("x", encoding="utf-8") as stream:
             json.dump(report, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        for issue in report["issues"]:
+            print(f"Warning: {issue}", file=sys.stderr)
         print(json.dumps(report["summary"], indent=2))
         print(f"Report: {output}")
     except (OSError, ValueError) as exc:

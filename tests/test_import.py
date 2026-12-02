@@ -1,3 +1,4 @@
+from contextlib import closing
 import gzip
 import sqlite3
 import tempfile
@@ -37,7 +38,7 @@ class ImportTests(unittest.TestCase):
         self.sm.write_text(SM)
         (self.root / "Cache").mkdir()
         self.cache = self.root / "Cache" / "cache.db"
-        with sqlite3.connect(self.cache) as db:
+        with closing(sqlite3.connect(self.cache)) as db, db:
             db.executescript("""CREATE TABLE songs(ID INTEGER, TITLE TEXT, ARTIST TEXT);
             CREATE TABLE steps(CHARTKEY TEXT, STEPFILENAME TEXT, CHARTNAME TEXT,
               DESCRIPTION TEXT, DIFFICULTY INTEGER, METER INTEGER,
@@ -57,6 +58,43 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(a[0].ssr_norm_percent, 0.98)
         self.assertEqual(a[0].tap_scores, {"W1": 4})
         self.assertIsNone(a[1].ssr_norm_percent)
+
+    def test_invalid_xml_characters(self):
+        raw = XML.encode("utf-8").replace(b'Song="Test"', b'Song="T\x01est\xff"')
+        self.profile.write_bytes(raw)
+        scores, issues = read_profile(self.profile)
+        self.assertEqual(len(scores), 2)
+        self.assertEqual(scores[0].song, "T\ufffdest\ufffd")
+        self.assertEqual(scores[0].ssr_norm_percent, 0.98)
+        self.assertEqual(self.profile.read_bytes(), raw)
+        self.assertIn("replaced 2 illegal character(s)", issues[0])
+        self.assertIn("1 invalid UTF-8 byte(s)", issues[0])
+
+    def test_invalid_xml_gzip(self):
+        raw = XML.encode("utf-8").replace(b'Song="Test"', b'Song="T\x0best"')
+        path = self.root / "compressed.xml"
+        path.write_bytes(gzip.compress(raw))
+        scores, issues = read_profile(path)
+        self.assertEqual(scores[0].song, "T\ufffdest")
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(gzip.decompress(path.read_bytes()), raw)
+
+    def test_structural_error_is_not_silently_repaired(self):
+        self.profile.write_text(XML.replace("</PlayerScores>", "</Wrong>"))
+        with self.assertRaisesRegex(ValueError, "structural recovery not attempted"):
+            read_profile(self.profile)
+
+    def test_invalid_key_is_not_guessed(self):
+        self.profile.write_bytes(XML.encode().replace(b'Key="S1"', b'Key="S\x011"'))
+        scores, issues = read_profile(self.profile)
+        self.assertEqual([s.score_key for s in scores], ["S2"])
+        self.assertTrue(any("damaged" in s for s in issues))
+
+    def test_valid_utf8_is_preserved(self):
+        self.profile.write_bytes(XML.replace('Song="Test"', 'Song="曲 é"').encode("utf-8"))
+        scores, issues = read_profile(self.profile)
+        self.assertEqual(scores[0].song, "曲 é")
+        self.assertEqual(issues, [])
 
     def test_matching_and_hold(self):
         status, chart, issues = resolve_chart(build_index(self.root), "Xexample")
@@ -80,7 +118,7 @@ class ImportTests(unittest.TestCase):
             "osu file format v14\n[General]\nMode:3\n[Difficulty]\n"
             "CircleSize:4\nOverallDifficulty:8.3\n[HitObjects]\n"
             "64,192,1000,1,0,0:0:0:0:\n")
-        with sqlite3.connect(self.cache) as db:
+        with closing(sqlite3.connect(self.cache)) as db, db:
             db.execute("UPDATE steps SET STEPFILENAME='song.osu'")
         status, chart, issues = resolve_chart(build_index(self.root), "Xexample")
         self.assertEqual(status, "matched_cache", issues)
