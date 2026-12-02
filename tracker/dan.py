@@ -24,6 +24,11 @@ LN_LABELS = tuple(map(str, range(1, 18)))
 FALLBACK_OD = 9.0
 
 
+def supported_rate(rate):
+    """Same open interval as upstream rate_or_one; never substitute 1x."""
+    return math.isfinite(rate) and 0.4 < rate < 2.5
+
+
 def default_dan_engine():
     import os
     exe = "etterna-dan-engine" + (".exe" if os.name == "nt" else "")
@@ -275,8 +280,8 @@ def classify_one(chart, rates, engine):
     errors = {}
     for rate in sorted(set(rates) - {1.0}):
         label = format(rate, ".15g")
-        if not math.isfinite(rate) or not 0.5 <= rate <= 2.0:
-            errors[label] = "outside supported 0.5–2.0 rate"
+        if not supported_rate(rate):
+            errors[label] = "outside supported interval: 0.4 < rate < 2.5"
             continue
         try:
             verdicts[label] = engine.estimate(source, od, rate)
