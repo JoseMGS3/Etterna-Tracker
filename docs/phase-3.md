@@ -81,13 +81,27 @@ No original file is written. Reports remain local and ignored by Git.
 An exit code of zero means at least one chart was processed; inspect the
 unresolved statuses and rate errors, not just the process exit code.
 
+## Persistent Dan cache (experimental)
+
+Add --state-cache tracker-state-dan.sqlite3 to the CLI. The separate
+Dan cache namespace includes the engine binary hash, pinned upstream
+revision, adapter implementation hash, OD policy, exact source text or
+normalized notes and BPM timing, OD and rate. Original chart metadata
+is checked again before every evaluation. The existing chart cache is
+also used; no player credit or failures are cached. Pending or unsupported
+verdicts are retried, and valid low-end readings remain cacheable.
+The summary includes state_cache and dan_engine_runs. Run the same
+command twice with the same cache and different report filenames;
+compare the charts objects exactly and check warm dan_engine_runs = 0
+for a fully cacheable sample. Then extend to the full profile. There
+is no automatic eviction yet; the worker still starts even on a warm run.
+
 ## Remaining phase 3
 
 - CI builds/tests on Windows and Linux, followed by smoke test on actual profile.
 - Test reference OD boundary changes, hybrid cases and independent numerical
   validation including SM/SSC timing representation.
-- Persist Dan chart/rate verdicts keyed by exact content, timing, OD,
-  rate, engine revision and policy; avoid re-running expensive classifiers.
+- Validate persistent Dan chart/rate cache with cold/warm real-profile imports.
 - Read and validate actual Etterna replay formats, associate each replay with
   the exact played source, reconstruct hit judgements and LN releases at the
   frozen OD. Never equate Wife3 or SSRNormPercent with ScoreV2.
