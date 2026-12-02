@@ -160,10 +160,28 @@ without fitting a new offset or generating judgments. Header offsets
 are snapshots, not evidence they were constant throughout a play.
 Measured means anchors were found, not that alignment passed. Source
 ambiguity, missing charts and unsupported sources remain unresolved.
-OSU sources require a separate audit of Etterna's MsToNoteRow and
-first-tap offset handling; do not apply the simfile clock to them.
+The v2 audit adds an OSU single-file clock candidate, based on Etterna's
+NotesLoaderOSU.cpp at 2d706147cc4bcf95a8ceb24dc4f4129be207f803.
+It models the first-tap origin, row rounding and inherited timing points
+as Etterna BPM segments, not osu! SV semantics. Same-time timing point
+ordering, shared song timing across multiple .osu files, native float
+precision, hold/lift behavior and historical changes are not certified.
+The result labels this as osu_single_file_candidate. Row collisions
+are unresolved. No fitted correction is applied. v2 includes replay
+header modifiers and RNG seed for later eligibility validation.
 Timeline diagnostics retain unbalanced input, invalid columns and
 out-of-order events without repairing them. No ScoreV2 or Dan credit.
+
+### Real profile v1 findings
+
+3666 scores, 2283 measured (1045 distinct charts), 1383 unresolved.
+4805675 compared press references; 4795587 within 1 ms and 4795611
+within 3 ms after the recorded global offset correction. 2269 scores
+have all compared references within 1 ms, versus 1455 uncorrected.
+14 scores across 8 charts exceed 1 ms; do not fit away these errors.
+1029 scores (398 charts) await the OSU-specific clock, 189 have
+ambiguous source/OD, and 165 have no resolved chart. These numbers
+describe the submitted real-profile audit, not a universal test result.
 
 ## Remaining phase 3
 
