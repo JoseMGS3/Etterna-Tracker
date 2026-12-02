@@ -13,6 +13,7 @@ from .__main__ import import_profile
 from .profile import discover_profiles
 from .ssr import Engine, UPSTREAM_REV
 from .state import StateCache, digest, file_digest
+from .vibro import annotate_report, PRESENTATION_VERSION
 from .vendor import chart_loader as loader
 from .vendor.stepmania_timing import SSCWarpTiming, convert_sm_timing, sm_requires_warp_timing
 
@@ -380,6 +381,9 @@ def main():
                "candidate_charts_1x": sum(bool(r["rate_verdicts"]["1"]["chart_dan_candidate_sides"]) for r in calculated),
                "seconds": round(time.perf_counter() - start, 3),
                "player_dan_credit": None, "provisional": True}
+    # Enrich only the report after raw calculation/cache access is complete.
+    summary["vibro_display_version"] = PRESENTATION_VERSION
+    summary["vibro_display_counts"] = annotate_report(results)
     if state_summary is not None:
         summary["state_cache"] = state_summary
         summary["dan_engine_runs"] = engine_runs
