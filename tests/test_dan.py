@@ -122,5 +122,67 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(sample_keys(charts, 2), ["a", "c"])
 
 
+class DanCacheTests(unittest.TestCase):
+    def test_persistent_verdicts_and_invalidation(self):
+        from tracker.dan import CachedDanEngine, DanStateCache, VERSION, UPSTREAM_REV
+        from tracker.ssr import SKILLSETS
+
+        class Fake:
+            def __init__(self, path):
+                self.path = path
+                self.calls = 0
+
+            def estimate(self, source, od, rate):
+                self.calls += 1
+                return dict(verdict(half("rice", "8")), ln=None,
+                    version=VERSION, upstream_revision=UPSTREAM_REV,
+                    od=od, rate=rate, msd={"etternaVersion": "0.72.3",
+                        "values": {key: 12.0 for key in (*SKILLSETS, "LN")}})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "worker"
+            path.write_bytes(b"v1")
+            db = Path(tmp) / "state.db"
+            source = ("normalized_simfile", None, [(0, 150)], [(0, 0, None)])
+            fake = Fake(path)
+            with DanStateCache(db) as state:
+                worker = CachedDanEngine(fake, state)
+                cold = worker.estimate(source, 8.5, 1.0)
+                self.assertEqual(worker.engine_runs, 1)
+                self.assertEqual(state.misses["dan"], 1)
+            with DanStateCache(db) as state:
+                worker = CachedDanEngine(fake, state)
+                self.assertEqual(worker.estimate(source, 8.5, 1.0), cold)
+                self.assertEqual(worker.engine_runs, 0)
+                self.assertEqual(state.hits["dan"], 1)
+                worker.estimate(source, 8.0, 1.0)
+                worker.estimate(source, 8.5, 1.1)
+                worker.estimate(("normalized_simfile", None, [(0, 160)], source[3]), 8.5, 1.0)
+                worker.estimate(("normalized_simfile", None, source[2], [(1, 0, None)]), 8.5, 1.0)
+                self.assertEqual(worker.engine_runs, 4)
+            path.write_bytes(b"v2")
+            with DanStateCache(db) as state:
+                worker = CachedDanEngine(fake, state)
+                worker.estimate(source, 8.5, 1.0)
+                self.assertEqual(worker.engine_runs, 1)
+
+    def test_unresolved_results_are_not_cached(self):
+        from tracker.dan import CachedDanEngine, DanStateCache
+        class Fake:
+            def __init__(self, path):
+                self.path = path
+            def estimate(self, source, od, rate):
+                return {"companella_pending": True}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "worker"
+            path.write_bytes(b"v1")
+            with DanStateCache(Path(tmp) / "state.db") as state:
+                worker = CachedDanEngine(Fake(path), state)
+                for _ in range(2):
+                    worker.estimate(("original_osu", "test", None, []), 8, 1)
+                self.assertEqual(worker.engine_runs, 2)
+                self.assertEqual(state.hits["dan"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
