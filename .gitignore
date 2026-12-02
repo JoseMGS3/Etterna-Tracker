@@ -5,3 +5,6 @@ import-report*.json
 /engine/target/
 /ssr-report*.json
 /diagnostics*.json
+
+/tracker-state*.sqlite3
+/tracker-state*.sqlite3-*
