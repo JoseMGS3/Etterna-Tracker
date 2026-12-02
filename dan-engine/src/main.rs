@@ -35,9 +35,15 @@ fn half(h: &DanVerdictHalf) -> Value {
            "boundary": h.boundary, "raw": h.raw})
 }
 
+// Match upstream dan_core::labels::rate_or_one's accepted interval.
+// Reject invalid rates rather than silently rating them at 1.0x.
+fn supported_rate(rate: f64) -> bool {
+    rate.is_finite() && rate > 0.4 && rate < 2.5
+}
+
 fn calculate(req: Request) -> Result<Value, String> {
-    if !req.rate.is_finite() || !(0.5..=2.0).contains(&req.rate) {
-        return Err("rate outside 0.5–2.0".into());
+    if !supported_rate(req.rate) {
+        return Err("rate outside supported interval: 0.4 < rate < 2.5".into());
     }
     if !req.od.is_finite() || !(0.0..=10.0).contains(&req.od) {
         return Err("invalid OD".into());
@@ -157,9 +163,25 @@ mod tests {
     }
 
     #[test]
+    fn rate_bounds_match_upstream() {
+        use dan_core::labels::rate_or_one;
+        for rate in [0.0, 0.39, 0.4, 2.5, 2.51, 3.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!supported_rate(rate));
+            assert_eq!(rate_or_one(Some(rate)), 1.0);
+            let mut req = fixture(false);
+            req.rate = rate;
+            assert!(calculate(req).unwrap_err().contains("rate outside"));
+        }
+        for rate in [0.400001, 0.41, 0.45, 0.5, 1.0, 2.0, 2.2, 2.49, 2.499999] {
+            assert!(supported_rate(rate));
+            assert_eq!(rate_or_one(Some(rate)), rate);
+        }
+    }
+
+    #[test]
     fn matches_public_dan_calc_entrypoint() {
         for holds in [false, true] {
-            for rate in [0.75, 1.0, 1.25, 1.5] {
+            for rate in [0.41, 0.45, 0.75, 1.0, 1.25, 1.5, 2.0, 2.2, 2.49] {
                 let mut req = fixture(holds);
                 req.rate = rate;
                 let reference = dan_calc::estimate(&req.osu_text, &dan_calc::Options {
