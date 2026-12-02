@@ -1,0 +1,107 @@
+"""Diagnostic bridge from InputData to the pinned Mania Tracker ScoreV2 worker.
+
+The caller must supply exact, chronological, unshifted song-clock notes
+(column, head_ms, tail_ms_or_None) and a freshly measured clock diagnostic.
+This is deliberately not a real-profile rejudging CLI yet. The audit is
+necessary but not sufficient for played geometry, LN tail or score validity.
+"""
+import json
+import math
+from pathlib import Path
+import subprocess
+
+from .replay_clock import invalid_score_modifiers
+from .replay_events import inspect_timeline
+
+VERSION = "replay-judge-v1"
+UPSTREAM_REV = "ed96e5341fa5d73d13dbccbb2556c1aedee14a68"
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "replay-judge.mjs"
+
+
+def prepare_request(timeline, notes, od, clock, *, profile_modifiers=None):
+    header = timeline.header
+    if not (math.isfinite(header.rate) and 0.4 < header.rate < 2.5):
+        raise ValueError("unsupported rate")
+    if not math.isfinite(od) or not 0 <= od <= 10:
+        raise ValueError("invalid OD")
+    if invalid_score_modifiers(profile_modifiers, header.modifiers):
+        raise ValueError("invalid score modifier")
+    residual = clock.get("global_corrected_max_abs_ms")
+    if (not clock.get("anchors") or not isinstance(residual, (int, float))
+            or not math.isfinite(residual) or not 0 <= residual <= 1
+            or clock.get("unmatched_press_references") != 0):
+        raise ValueError("clock diagnostic not passed")
+    diag = inspect_timeline(timeline, 4)
+    if any(diag[k] for k in ("backwards_events", "duplicate_presses",
+                             "orphan_releases", "outside_columns",
+                             "outside_marker_columns", "held_at_end")):
+        raise ValueError("unsupported input sequence")
+    return {
+        "clock": "unshifted_song_ms", "key_count": 4,
+        "rate": header.rate, "od": od, "global_offset": header.global_offset,
+        "header_modifiers": header.modifiers, "profile_modifiers": profile_modifiers,
+        "notes": list(notes),
+        "events": [{"column": e.column, "is_press": e.is_press,
+                    "song_seconds": e.song_seconds} for e in timeline.events],
+    }
+
+
+class ReplayJudge:
+    """Persistent NDJSON worker, preserving the original upstream functions."""
+
+    def __init__(self, upstream, node="node"):
+        self.upstream = Path(upstream).resolve()
+        self.node = node
+        self.process = None
+
+    def __enter__(self):
+        self.process = subprocess.Popen(
+            [self.node, str(SCRIPT), str(self.upstream)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            encoding="utf-8", errors="strict", bufsize=1)
+        return self
+
+    def __exit__(self, *exc):
+        if self.process is not None:
+            try:
+                self.process.stdin.close()
+            finally:
+                try:
+                    self.process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait()
+                self.process.stdout.close()
+                self.process = None
+
+    def judge(self, request):
+        if self.process is None:
+            raise RuntimeError("open ReplayJudge as a context manager")
+        self.process.stdin.write(json.dumps(request, allow_nan=False,
+                                           separators=(",", ":")) + "\n")
+        self.process.stdin.flush()
+        line = self.process.stdout.readline()
+        if not line:
+            raise ValueError(f"replay judge terminated (exit={self.process.poll()})")
+        result = json.loads(line)
+        if result.get("version") != VERSION or result.get("upstream_revision") != UPSTREAM_REV:
+            raise ValueError("unexpected replay judge version")
+        if "error" in result:
+            raise ValueError(result["error"])
+        counts = result.get("counts")
+        expected = sum(1 if n[2] is None else 2 for n in request["notes"])
+        accuracy = result.get("accuracy_percent")
+        if (result.get("accuracy_mode") != "stable-scorev2"
+                or result.get("status") != "simulated"
+                or result.get("rate") != request["rate"]
+                or result.get("od") != request["od"]
+                or not isinstance(counts, list) or len(counts) != 7
+                or any(type(c) is not int or c < 0 for c in counts)
+                or counts[0] != 0 or sum(counts) != expected
+                or result.get("total_judgments") != expected
+                or not isinstance(accuracy, (int, float))
+                or not math.isfinite(accuracy) or not 0 <= accuracy <= 100
+                or "player_dan_credit" not in result
+                or result["player_dan_credit"] is not None):
+            raise ValueError("invalid replay judge response")
+        return result

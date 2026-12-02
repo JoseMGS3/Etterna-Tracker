@@ -205,6 +205,46 @@ The report also contains 6 scores with Left, 1 Right, 1 NoHolds, and
 Use a new output filename (e.g. replay-clock-audit-v3.json);
 the report structure remains replay-clock-audit-v2.
 
+### ScoreV2 diagnostic worker (initial integration)
+
+The worker scripts/replay-judge.mjs loads the original MIT-licensed
+mania-replay-judgement.ts from the pinned upstream Git object, strips
+only TypeScript types with Node >=22.13, and calls the upstream
+getManiaReplayRuleset, getManiaReplayHitWindows, buildReplaySegments,
+simulateManiaReplayJudgements and calculateReplayAccuracy functions.
+No npm installation, production endpoint or upstream runtime change.
+
+The Python adapter tracker/replay_judge.py requires a passing clock
+diagnostic and exact unshifted song-clock notes provided by the caller.
+It preserves raw event seconds; the worker adds global_offset * rate
+then converts to milliseconds, with upstream rate-scaled hit windows
+and stable-scorev2 rules. No rate division, invented release, legacy
+frame rounding or simulated sampling. Nonmonotonic or unbalanced
+input, forbidden modifiers, ambiguous lane overlaps and missing
+judgment components are rejected. Exact simultaneous input order
+is retained. Only candidate simulations; no player Dan credit.
+The caller must still validate complete played geometry and chart
+time coordinates (including SM/SSC normalization shifts and original
+OSU vs Etterna quantized timestamps), tail ownership, native score
+validity and modifier evidence before real-profile rejudging.
+The 1 ms audit threshold is diagnostic, not proof of exact judgments.
+
+Run synthetic reference tests with the pinned commit available in
+a local mania-hub checkout:
+
+```powershell
+node scripts/replay-judge.mjs reference-mania-hub --self-test
+$env:ETTERNA_REPLAY_REFERENCE = "reference-mania-hub"
+python -m unittest discover -s tests -v
+```
+
+Phase 3 CI runs the reference self-test and Python bridge test in
+the existing Python job. These tests exercise taps, misses, rate,
+global offset, separate hold judgments, broken holds, invalid input
+and a known upstream ScoreV2 accuracy fixture. This is integration
+validation against the upstream implementation, not independent
+validation against the osu! client.
+
 ## Remaining phase 3
 
 - CI builds/tests on Windows and Linux, followed by smoke test on actual profile.
