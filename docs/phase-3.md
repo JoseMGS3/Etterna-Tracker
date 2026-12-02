@@ -75,7 +75,14 @@ python -m tracker.dan --etterna "C:\Games\Etterna" --output dan-report-smoke.jso
 Use --profile when more than one profile exists. Close Etterna during the
 read. --limit-charts 24 selects a deterministic sample across file formats
 and raw hold shares; omit it to analyze all resolved charts.
---played-rates adds observed rates in 0.5–2.0 to the 1.0x rating.
+--played-rates adds observed finite rates strictly greater than 0.4 and
+strictly less than 2.5 to the 1.0x rating. This matches upstream
+rate_or_one in dan-core/src/labels.rs. Out-of-range values are rejected
+instead of silently substituting 1.0x; this avoids mixing MSD and Dan
+results from different speeds. This change does not alter phase 2 SSR.
+Companella retains its original 0.5 floor for its auxiliary lower-rate
+comparisons. After rebuilding the Dan engine, the old Dan cache namespace
+is invalidated automatically; chart-normalization entries are reusable.
 An output file must not already exist and must be outside Etterna.
 No original file is written. Reports remain local and ignored by Git.
 An exit code of zero means at least one chart was processed; inspect the
