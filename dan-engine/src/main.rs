@@ -157,6 +157,35 @@ mod tests {
     }
 
     #[test]
+    fn matches_public_dan_calc_entrypoint() {
+        for holds in [false, true] {
+            for rate in [0.75, 1.0, 1.25, 1.5] {
+                let mut req = fixture(holds);
+                req.rate = rate;
+                let reference = dan_calc::estimate(&req.osu_text, &dan_calc::Options {
+                    rate, ..Default::default()
+                }).unwrap();
+                let ours = calculate(req).unwrap();
+                assert_eq!(ours["supported"], reference.supported);
+                assert_eq!(ours["hybrid"], reference.hybrid);
+                assert!((ours["ln_ratio"].as_f64().unwrap() - reference.ln_ratio).abs() < 1e-10);
+                for (key, half) in [("primary", reference.primary), ("rice", reference.rice), ("ln", reference.ln)] {
+                    if let Some(h) = half {
+                        assert_eq!(ours[key]["label"], h.label);
+                        assert_eq!(ours[key]["source"], h.source);
+                        assert!((ours[key]["raw_dan"].as_f64().unwrap() - h.raw_dan).abs() < 1e-10);
+                    } else {
+                        assert!(ours[key].is_null());
+                    }
+                }
+                for (key, value) in reference.msd.unwrap() {
+                    assert!((ours["msd"]["values"][key.as_str()].as_f64().unwrap() - value).abs() < 1e-8);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn native_rice_and_ln() {
         let rice = calculate(fixture(false)).unwrap();
         assert_eq!(rice["version"], VERSION);
