@@ -93,12 +93,32 @@ try {
   fixture("hybrid",i=>[[i%4,i*120,i%2?null:300]]);
   fixture("vibro",i=>[[0,i*25,null],[1,i*25,null],[2,i*25,null],[3,i*25,null]]);
   fixture("mixed-vibro",i=>[[i%4,i<180?i*105:180*105+(i-180)*25,null],...(i>=180?[[ (i+2)%4,180*105+(i-180)*25,null]]:[])]);
+  // The upstream adjusted branch needs >=300 retained notes and >=20s
+  // retained active time, with a small localized burst. The earlier
+  // 240-row fixtures could not reliably satisfy those gates.
+  const localBurst=[];
+  for(let i=0;i<500;i++)localBurst.push([i%4,i*150,null]);
+  for(let i=0;i<30;i++)localBurst.push([0,75000+i*50,null]);
+  for(let i=0;i<500;i++)localBurst.push([i%4,76500+i*150,null]);
+  fixtures.push({name:"localized-jack-burst",notes:localBurst,text:textOf(localBurst)});
+  const syntheticCount=fixtures.length;
   if(reportPath) {
     const report=JSON.parse(fs.readFileSync(reportPath,"utf8"));
     const charts=Object.entries(report.charts||{});
     if(!charts.length||charts.some(([,v])=>!Array.isArray(v.notes)))throw Error("Use a full import report WITHOUT --ssr");
-    // Deterministic sample; keep all source data local.
-    for(const [key,v] of charts.sort(([a],[b])=>a.localeCompare(b)).slice(0,8)) {
+    // Spread the eight real cases across formats and hold proportions.
+    const bins=new Map();
+    for(const item of charts.sort(([a],[b])=>a.localeCompare(b))){
+      const v=item[1], share=v.notes.filter(n=>n[2]!=null&&n[2]>n[1]).length/Math.max(1,v.notes.length);
+      const bin=v.format+":"+(share<.1?"rice":share<.45?"mixed":"hold");
+      if(!bins.has(bin))bins.set(bin,[]);
+      bins.get(bin).push(item);
+    }
+    const chosen=[];
+    while(chosen.length<8&&[...bins.values()].some(b=>b.length)){
+      for(const b of bins.values())if(b.length&&chosen.length<8)chosen.push(b.shift());
+    }
+    for(const [key,v] of chosen) {
       let text=textOf(v.notes);
       if(v.format==="osu"&&fs.existsSync(v.path))text=fs.readFileSync(v.path,"utf8");
       fixtures.push({name:key,notes:v.notes,text});
@@ -110,7 +130,7 @@ try {
   if(worker.error||worker.status!==0)throw Error("Worker failed: "+(worker.error||worker.stderr));
   const actual=worker.stdout.trim().split(/\r?\n/).map(JSON.parse);
   if(actual.length!==requests.length)throw Error("Worker response count mismatch");
-  let compared=0,maxError=0,failures=[],statuses={};
+  let compared=0,maxError=0,failures=[],statuses={},syntheticStatuses={};
   const canonical=notes=>notes.map(n=>[n.column,n.time,n.isHold&&n.endTime>n.time?n.endTime:null])
     .sort((a,b)=>a[0]-b[0]||a[1]-b[1]||(a[2]??-Infinity)-(b[2]??-Infinity));
   const asMap=notes=>notes.map(([column,time,tail])=>({column,time,isHold:tail!=null&&tail>time,endTime:tail??time}));
@@ -126,6 +146,7 @@ try {
     }
     const prepared=prepareVibroChart(f.text,rate,map), a=prepared.analysis;
     statuses[a.status]=(statuses[a.status]||0)+1;
+    if(k<syntheticCount*RATES.length)syntheticStatuses[a.status]=(syntheticStatuses[a.status]||0)+1;
     const adjusted=parseManiaBeatmap(prepared.osuText).notes;
     const cache=new Map();
     function at(notes,g,flag) {
@@ -157,7 +178,8 @@ try {
       }
     }
   }
-  console.log(JSON.stringify({revision:REV,charts:fixtures.length,requests:requests.length,
-    expectedValues:requests.length*GOALS.length*8,compared,maxError,statuses,failures},null,2));
+  for(const status of ["clean","adjusted","excluded"])if(!syntheticStatuses[status])failures.push({kind:"missing synthetic vibro coverage",status});
+  console.log(JSON.stringify({revision:REV,charts:fixtures.length,syntheticCharts:syntheticCount,realCharts:fixtures.length-syntheticCount,requests:requests.length,
+    expectedValues:requests.length*GOALS.length*8,compared,maxError,statuses,syntheticStatuses,failures},null,2));
   if(failures.length||compared!==requests.length*GOALS.length*8)process.exitCode=1;
 } finally {fs.rmSync(tmp,{recursive:true,force:true});}
