@@ -1,0 +1,126 @@
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tracker.dan import (RICE_LABELS, LN_LABELS, od_for_half, choose_reference_od,
+                         chart_dan_candidates, classify_one, chart_source,
+                         timing_points, synthetic_osu, sample_keys)
+
+
+def half(family, label, raw=None, boundary=None):
+    labels = RICE_LABELS if family == "rice" else LN_LABELS
+    return {"family": family, "label": label,
+            "raw_dan": labels.index(label) + 1 if raw is None and label in labels else raw,
+            "boundary": boundary}
+
+
+def verdict(primary, other=None, hybrid=False, **extra):
+    halves = [h for h in (primary, other) if h]
+    return {"supported": True, "companella_pending": False,
+            "structurally_eligible": True, "vibro": False,
+            "category": "hybrid" if hybrid else primary["family"],
+            "primary": primary,
+            **{h["family"]: h for h in halves}, **extra}
+
+
+class OdTests(unittest.TestCase):
+    def test_all_rice_and_ln_tiers(self):
+        self.assertEqual([od_for_half(half("rice", l)) for l in RICE_LABELS],
+            [7.5]*3 + [8.0]*3 + [8.5]*4 + [9.0]*6 + [9.2]*3 + [9.4])
+        self.assertEqual([od_for_half(half("ln", l)) for l in LN_LABELS], [8.0]*13 + [8.5]*4)
+
+    def test_outside_ladder_and_boundary(self):
+        for h in [half("rice", "1", .49), half("rice", "kappa", 20.5),
+                  half("ln", "17", 17.5), half("rice", "1", .5, "below"),
+                  half("ln", "18", 18)]:
+            self.assertIsNone(od_for_half(h))
+            self.assertEqual(choose_reference_od(verdict(h))[0], 9)
+            self.assertEqual(chart_dan_candidates(verdict(h)), [])
+
+    def test_hybrid_selects_highest_dan_not_highest_od(self):
+        rice = half("rice", "alpha")
+        ln = half("ln", "15")
+        v = verdict(rice, ln, True)
+        self.assertEqual(choose_reference_od(v), (8.5, "estimated_at_1x"))
+        self.assertCountEqual(chart_dan_candidates(v), ["rice", "ln"])
+        self.assertEqual(choose_reference_od(verdict(rice, half("ln", "11"), True))[0], 9)
+        self.assertEqual(chart_dan_candidates(verdict(rice, ln, True, ln_vibro=True)), [])
+
+    def test_nonhybrid_ignores_secondary_half(self):
+        rice = half("rice", "3")
+        v = verdict(rice, half("ln", "15"))
+        self.assertEqual(choose_reference_od(v)[0], 7.5)
+        self.assertEqual(chart_dan_candidates(v), ["rice"])
+
+    def test_pending_and_vibro_never_credit(self):
+        v = verdict(half("rice", "4"))
+        self.assertEqual(choose_reference_od(dict(v, companella_pending=True))[0], 9)
+        for changes in [{"companella_pending": True}, {"structurally_eligible": False},
+                        {"vibro_status": "excluded"}, {"vibro": True}]:
+            self.assertEqual(chart_dan_candidates(dict(v, **changes)), [])
+
+    def test_od_freezes_after_one_recalculation(self):
+        class Fake:
+            calls = []
+            def estimate(self, source, od, rate):
+                self.calls.append((od, rate))
+                return verdict(half("rice", "3" if od == 9 else "4"))
+        engine = Fake()
+        with patch("tracker.dan.chart_source", return_value=("normalized_simfile", None, [], [])):
+            r = classify_one({"original_od": None}, [1.2, .75, 3.0], engine)
+        self.assertEqual(engine.calls, [(9, 1), (7.5, 1), (7.5, .75), (7.5, 1.2)])
+        self.assertEqual(r["reference_od"], 7.5)
+        self.assertIn("3", r["rate_errors"])
+        self.assertIsNone(r["player_dan_credit"])
+
+    def test_osu_original_od_is_not_reassigned(self):
+        class Fake:
+            def estimate(self, source, od, rate):
+                self.asserted = od
+                return verdict(half("rice", "kappa"))
+        engine = Fake()
+        with patch("tracker.dan.chart_source", return_value=("original_osu", "", None, [])):
+            r = classify_one({"original_od": 6.8}, [1.5], engine)
+        self.assertEqual(engine.asserted, 6.8)
+        self.assertEqual(r["reference_od"], 6.8)
+        self.assertIsNone(r["bootstrap_at_od9"])
+
+
+class TransportTests(unittest.TestCase):
+    def test_actual_bpms_and_shift(self):
+        sm = "#TITLE:Example;\n#OFFSET:0.1;\n#BPMS:0=150,4=200;\n#NOTES:dance-single::Hard:5:0,0,0,0,0:\n1000\n0200\n0300\n0001\n,\n1000\n0100\n0010\n0001\n;\n"
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "chart.sm"
+            path.write_text(sm)
+            from tracker.vendor import chart_loader
+            data = chart_loader.load_chart_file(path)
+            notes = chart_loader.normalize_chart_notes(data, data["charts"][0], tap_marker=None)
+            chart = {"format": "sm", "path": str(path), "chart_index": 0, "notes": notes,
+                     "original_od": None, "file_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            kind, _, points, shifted = chart_source(chart)
+            self.assertEqual(kind, "normalized_simfile")
+            self.assertEqual(points, [(0, 150), (1600, 200)])
+            self.assertEqual(shifted[0][1], 0)
+            self.assertIn("0,400,4,2", synthetic_osu(shifted, points, 8.5))
+            self.assertIn("1600,300,4,2", synthetic_osu(shifted, points, 8.5))
+            path.write_text(sm + "// changed")
+            with self.assertRaisesRegex(ValueError, "changed since import"):
+                chart_source(chart)
+
+    def test_ambiguous_source_rejected_before_file_read(self):
+        with self.assertRaisesRegex(ValueError, "OD is ambiguous"):
+            chart_source({"od_ambiguous": True})
+        with self.assertRaisesRegex(ValueError, "timing metadata is ambiguous"):
+            chart_source({"variants": [{"file_sha256": "a"}, {"file_sha256": "b"}]})
+
+    def test_stratified_sample(self):
+        charts = {"a": {"format": "sm", "notes": [(0,0,None)]},
+                  "b": {"format": "sm", "notes": [(0,0,None)]},
+                  "c": {"format": "osu", "notes": [(0,0,400)]}}
+        self.assertEqual(sample_keys(charts, 2), ["a", "c"])
+
+
+if __name__ == "__main__":
+    unittest.main()
