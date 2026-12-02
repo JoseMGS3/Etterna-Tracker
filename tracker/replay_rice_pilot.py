@@ -244,7 +244,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 raise ValueError("chart unavailable")
             if ck not in geometries:
                 try:
-                    geometries[ck] = (full_geometry(chart, lifts_disabled=lifts_disabled)
+                    geometries[ck] = (full_geometry(chart)
                                       if full else pure_tap_geometry(chart))
                 except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
                     geometries[ck] = str(exc)
@@ -256,6 +256,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 maximum, mine_rows, rolls = geometry.head_delta_ms, geometry.mines, geometry.rolls
                 result["geometry_tail_max_delta_ms"] = geometry.tail_delta_ms
                 result.update(validate_full_markers(timeline, geometry))
+                result["source_lift_rows"] = len(geometry.lifts)
                 if timeline.header.rate != rate:
                     raise ValueError("profile and replay rate differ")
             else:
@@ -269,7 +270,8 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                           chart_name=chart.get("chart_name"), description=chart.get("description"),
                           difficulty=chart.get("difficulty"), date_time=play.get("date_time"),
                           wife_score=play.get("wife_score"))
-            clock = clock_residuals(timeline, anchors, mine_rows=mine_rows)
+            clock = clock_residuals(timeline, anchors, mine_rows=mine_rows,
+                                    lift_rows=geometry.lifts if full else None)
             result["clock"] = clock
             # Check the clock/timeline before invoking the Dan engine.
             prepare_request(timeline, notes, 8, clock, chart_category="rice",
@@ -296,7 +298,8 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             result.update(od=od, od_source=verdict["od_source"],
                           chart_category=row["category"], raw_dan=row["primary"]["raw_dan"],
                           reference_comparison=(rate == 1 and od in REFERENCE_ODS and not rolls
-                                                and not result["source_holds"] and row["category"] == "rice"))
+                                                and not result["source_holds"] and not result.get("source_lift_rows", 0)
+                                                and row["category"] == "rice"))
             if reference_only and not result["reference_comparison"]:
                 result["status"] = "not_selected"
                 continue
@@ -323,8 +326,11 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                        simulated_scores_with_holds=sum(r["source_holds"] > 0 for r in good),
                        simulated_hold_objects=sum(r["source_holds"] for r in good),
                        total_judgments=sum(r["simulation"]["total_judgments"] for r in good),
+                       simulated_scores_with_lift_references=sum(
+                           r["lift_input_references"] > 0 or r["ignored_lift_markers"] > 0
+                           for r in good),
                        osu_lifts_disabled_current=lifts_disabled)
-    return {"schema": "replay-profile-pilot-v1" if full else SCHEMA,
+    return {"schema": "replay-profile-pilot-v2" if full else SCHEMA,
             "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
 

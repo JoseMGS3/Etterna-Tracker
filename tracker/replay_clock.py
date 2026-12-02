@@ -114,7 +114,7 @@ def source_anchors(chart):
     return sm_row_clock(data, matches[0])
 
 
-def clock_residuals(timeline, anchors, *, mine_rows=None):
+def clock_residuals(timeline, anchors, *, mine_rows=None, lift_rows=None):
     """Report differences without fitting; optionally omit verified mine refs.
 
     Etterna NoteTypes.h: TapNoteType_Mine = 4. Only omit a reference if
@@ -125,13 +125,16 @@ def clock_residuals(timeline, anchors, *, mine_rows=None):
     rows = set()
     h = timeline.header
     unmatched = 0
-    ignored_mine_refs = 0
+    ignored_mine_refs = ignored_lift_refs = 0
     for e in timeline.events:
         if not e.is_press or e.nearest_row < 0:
             continue
         key = (e.column, e.nearest_row)
         if mine_rows is not None and e.note_type == 4 and key in mine_rows and key not in anchors:
             ignored_mine_refs += 1
+            continue
+        if lift_rows is not None and e.note_type == 5 and key in lift_rows and key not in anchors:
+            ignored_lift_refs += 1
             continue
         expected = anchors.get(key)
         if expected is None:
@@ -146,6 +149,8 @@ def clock_residuals(timeline, anchors, *, mine_rows=None):
            "header_song_offset_seconds": h.song_offset}
     if mine_rows is not None:
         out["ignored_mine_press_references"] = ignored_mine_refs
+    if lift_rows is not None:
+        out["ignored_lift_press_references"] = ignored_lift_refs
     if not raw:
         return out
     corrected = [r + out["header_global_offset_ms_at_rate"] for r in raw]

@@ -12,7 +12,7 @@ class FullGeometryTests(unittest.TestCase):
                              warps=kwargs.get("warps", []))
 
     def test_simfile_heads_and_tails(self):
-        anchors, mines, rolls, holds, objects = simfile_objects(
+        anchors, mines, rolls, holds, objects, lifts = simfile_objects(
             [(0, "2410"), (1, "000M"), (2, "3300")], self.clock())
         self.assertEqual(holds, {(0, 0): 96})
         self.assertEqual(rolls, {(1, 0): 96})
@@ -34,13 +34,11 @@ class FullGeometryTests(unittest.TestCase):
 64,192,1000,128,0,2000:0:0:0:0:
 192,192,1500,5,0,0:0:0:0:
 """
-        with self.assertRaisesRegex(ValueError, "LiftsOnOsuHolds"):
-            osu_objects(text)
-        anchors, holds, raw, objects = osu_objects(text, lifts_disabled=True)
+        anchors, holds, raw, objects = osu_objects(text)
         self.assertEqual(holds, {(0, 0): 96})
         self.assertEqual(compare_geometry(raw, objects), (0, 0))
         with self.assertRaisesRegex(ValueError, "overlap"):
-            osu_objects(text + "64,192,1500,1,0,0:0:0:0:\n", lifts_disabled=True)
+            osu_objects(text + "64,192,1500,1,0,0:0:0:0:\n")
 
     def test_markers_and_raw_inputs(self):
         geom = Geometry({(0, 48): 1, (1, 48): 1}, [(0, 1000, 2000),
@@ -66,3 +64,27 @@ class FullGeometryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ownership"):
             validate_full_markers(InputTimeline(h, ev, (
                 InputMarker("hold_drop", 96, 0, note_subtype=1),)), geom)
+
+    def test_lifts_are_not_scored(self):
+        from tracker.replay_clock import clock_residuals
+        anchors, mines, rolls, holds, objects, lifts = simfile_objects(
+            [(0, "2100"), (2, "3L00"), (3, "000L")], self.clock())
+        self.assertEqual(lifts, {(1, 96), (3, 144)})
+        self.assertEqual(len(objects), 2)
+        geom = Geometry(anchors, [(0, 0, 1000), (1, 0, None)],
+                        mines, rolls, holds, 0, 0, lifts | {(0, 96)})
+        h = InputHeader("X", "S", 1, 0, 0, "nomods", 0, 3)
+        events = (InputEvent(0, True, 0, 0, 0, 2, 0),
+                  InputEvent(0, False, 1, 96, 0, 5, 0),
+                  InputEvent(1, True, 1, 96, 0, 5, 0),
+                  InputEvent(1, False, 1.1, 96, .1, 5, 0))
+        tl = InputTimeline(h, events, (InputMarker("miss", 144, 3, 5, 0),))
+        self.assertEqual(validate_full_markers(tl, geom)["ignored_lift_markers"], 1)
+        clock = clock_residuals(tl, anchors, lift_rows=geom.lifts)
+        self.assertEqual(clock["ignored_lift_press_references"], 1)
+        request = prepare_request(tl, geom.notes, 8, clock, chart_category="ln")
+        self.assertEqual(len(request["events"]), 4)
+        self.assertEqual(request["notes"][0][2], 1000)
+        with self.assertRaisesRegex(ValueError, "unmatched lift"):
+            validate_full_markers(InputTimeline(h, events, (
+                InputMarker("miss", 145, 3, 5, 0),)), geom)

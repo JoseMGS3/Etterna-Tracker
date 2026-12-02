@@ -354,3 +354,16 @@ for difficulty/OD remains unchanged. Report includes per-score source
 hold/roll counts, tail delta, metadata, categories and judgment totals.
 No player credit or rating. Passing the gate is provisional, not proof
 of osu client parity or historical chart/tail identity.
+
+### Lift policy (full-profile pilot v2)
+
+Ignore independent SM/SSC lifts as scoring objects. For OSU imports,
+Etterna's optional LiftsOnOsuHolds creates a lift at the original LN end
+and shortens its native hold by one row. Restore the original OSU LN
+geometry for rejudging, irrespective of the current setting; do not
+score a separate lift or synthesize a release. Source lift references
+and misses must match a known lift row or possible generated OSU tail.
+One-row OSU holds remain pending because native conversion can collapse
+them into taps. Keep all physical presses/releases; native drop markers
+remain diagnostic only. Historical settings remain unknown; the preference
+is reported for context, not used as an eligibility gate.

@@ -2,10 +2,11 @@
 
 SM/SSC: use independent native-candidate row clock for both endpoints.
 OSU: preserve original hit object timestamps, only accept source objects
-whose native-candidate endpoints agree within 1ms. OSU holds additionally
-require explicit current LiftsOnOsuHolds=false; old settings are unknown.
+whose native-candidate endpoints agree within 1ms. Generated lifts
+at original OSU hold ends are absorbed into the original LN tail;
+standalone simfile lifts are not scored. Keep physical input unchanged.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import math
 from pathlib import Path
@@ -26,6 +27,7 @@ class Geometry:
     holds: dict
     head_delta_ms: float
     tail_delta_ms: float
+    lifts: set = field(default_factory=set)
 
 
 def compare_geometry(imported, objects):
@@ -53,11 +55,12 @@ def compare_geometry(imported, objects):
 def simfile_objects(rows, clock):
     """Return source row identities and independent head/tail clock."""
     active, heads, mines, rolls, holds, objects = {}, {}, set(), {}, {}, []
+    lifts = set()
     occupied = set()
     for beat, raw in rows:
         symbols = raw.upper()
-        if len(symbols) != 4 or any(s not in "01234MF" for s in symbols):
-            raise ValueError("unsupported simfile symbol (including lifts)")
+        if len(symbols) != 4 or any(s not in "01234MFL" for s in symbols):
+            raise ValueError("unsupported simfile symbol")
         row = note_row(beat)
         for c, symbol in enumerate(symbols):
             if symbol == "0":
@@ -68,6 +71,9 @@ def simfile_objects(rows, clock):
             occupied.add(key)
             if symbol == "M":
                 mines.add(key)
+            elif symbol == "L":
+                if clock.is_judgable(beat):
+                    lifts.add(key)
             elif symbol == "F":
                 continue
             elif symbol in ("1", "2", "4"):
@@ -105,10 +111,10 @@ def simfile_objects(rows, clock):
                                 "hold" if kind == "2" else "roll"))
     if active:
         raise ValueError("unclosed source hold/roll")
-    return heads, mines, rolls, holds, objects
+    return heads, mines, rolls, holds, objects, lifts
 
 
-def osu_objects(text, *, lifts_disabled=False):
+def osu_objects(text):
     data = sections(text)
     lines = data.get("HitObjects", [])
     if not lines or len(lines) != len(set(lines)):
@@ -128,8 +134,6 @@ def osu_objects(text, *, lifts_disabled=False):
             if len(fields) < 6:
                 raise ValueError("missing osu hold end")
             tail = native_stoi(fields[5])
-            if not lifts_disabled:
-                raise ValueError("osu holds require explicit LiftsOnOsuHolds=0")
             if tail <= head:
                 raise ValueError("nonpositive osu hold duration")
         elif kind & 1 and not kind & 128:
@@ -147,8 +151,10 @@ def osu_objects(text, *, lifts_disabled=False):
         end = row if t is None else ms_to_row(t - first, bpms)
         if c in last and row <= last[c]:
             raise ValueError("osu native row overlap or collision")
-        if t is not None and end <= row:
-            raise ValueError("osu hold collapses in native rows")
+        if t is not None and end - row <= 1:
+            # With LiftsOnOsuHolds the native loader shortens the hold
+            # by one row; a one-row hold can become a tap instead.
+            raise ValueError("osu hold too short for unambiguous lift conversion")
         last[c] = end
         time = clock.seconds(row / 48)
         anchors[c, row] = time
@@ -174,7 +180,7 @@ def osu_lifts_disabled(root):
     return len(values) == 1 and values[0] in ("0", "false")
 
 
-def full_geometry(chart, *, lifts_disabled=False):
+def full_geometry(chart):
     if chart.get("source_ambiguous") or chart.get("od_ambiguous"):
         raise ValueError("ambiguous chart source")
     if chart.get("warnings") or chart.get("zero_duration_holds"):
@@ -182,7 +188,10 @@ def full_geometry(chart, *, lifts_disabled=False):
     kind, original, _, _ = chart_source(chart)
     mines, rolls = set(), {}
     if kind == "original_osu":
-        anchors, holds, raw, objects = osu_objects(original, lifts_disabled=lifts_disabled)
+        anchors, holds, raw, objects = osu_objects(original)
+        # Native loader may place a lift at the original end row.
+        # This is a possible source identity, not proof the setting was on.
+        lifts = {(c, end) for (c, _), end in holds.items()}
         if sorted(raw, key=lambda n: (n[0], n[1])) != sorted(
                 (tuple(n) for n in chart["notes"]), key=lambda n: (n[0], n[1])):
             raise ValueError("original osu geometry differs from import")
@@ -195,7 +204,7 @@ def full_geometry(chart, *, lifts_disabled=False):
         if len(matches) != 1:
             raise ValueError("chart index unresolved")
         selected = matches[0]
-        anchors, mines, rolls, holds, objects = simfile_objects(
+        anchors, mines, rolls, holds, objects, lifts = simfile_objects(
             loader._parse_sm_rows(selected["note_data"]), sm_timing_clock(data, selected))
         if anchors != source_anchors(chart):
             raise ValueError("simfile head clock disagrees with independent audit")
@@ -207,20 +216,27 @@ def full_geometry(chart, *, lifts_disabled=False):
     if hashlib.sha256(Path(chart["path"]).read_bytes()).hexdigest() != chart["file_sha256"]:
         raise ValueError("chart changed during geometry validation")
     return Geometry(anchors, sorted(notes, key=lambda n: (n[1], n[0])),
-                    mines, rolls, holds, head_delta, tail_delta)
+                    mines, rolls, holds, head_delta, tail_delta, lifts)
 
 
 def validate_full_markers(timeline, geometry):
     """Validate native marker ownership; judgment uses raw inputs, not markers."""
     counts = {"ignored_mine_markers": 0, "ignored_roll_drop_markers": 0,
-              "native_hold_drop_markers": 0}
+              "native_hold_drop_markers": 0, "ignored_lift_markers": 0,
+              "lift_input_references": 0}
     for e in timeline.events:
         if e.nearest_row >= 0 and e.note_type == 5:
-            raise ValueError("lift reference unsupported")
+            if (e.column, e.nearest_row) not in geometry.lifts:
+                raise ValueError("unmatched lift reference")
+            counts["lift_input_references"] += 1
     for m in timeline.markers:
         key = (m.column, m.row)
         if m.kind == "mine" and key in geometry.mines:
             counts["ignored_mine_markers"] += 1
+        elif m.kind == "miss" and m.note_type == 5:
+            if key not in geometry.lifts:
+                raise ValueError("unmatched lift miss marker")
+            counts["ignored_lift_markers"] += 1
         elif m.kind == "miss" and key in geometry.anchors:
             expected_type = 2 if key in geometry.holds or key in geometry.rolls else 1
             if m.note_type != expected_type:
