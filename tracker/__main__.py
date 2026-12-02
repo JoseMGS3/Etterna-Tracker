@@ -89,7 +89,8 @@ def main():
             print(f"Warning: {issue}", file=sys.stderr)
         print(json.dumps(report["summary"], indent=2))
         if args.ssr:
-            print(json.dumps(report["ssr_summary"], indent=2))
+            print(json.dumps({k: v for k, v in report["ssr_summary"].items()
+                              if k != "rating_score_keys"}, indent=2))
         print(f"Report: {output}")
     except (OSError, ValueError, sqlite3.Error) as exc:
         parser.exit(1, f"Import failed: {exc}\n")
