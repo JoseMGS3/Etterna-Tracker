@@ -218,6 +218,39 @@ def normalize(entry):
             "key_source": "etterna_cache", "key_independently_verified": False}
 
 
+# Integer-ms conversion can round an otherwise constant shift differently.
+# Require every head and tail to fit one shift, and never merge differing OD.
+MAX_OFFSET_SPREAD_MS = 2
+
+
+def offset_equivalence(a, b):
+    """Return (min_shift, max_shift) for equivalent geometry, else None."""
+    if a["original_od"] != b["original_od"]:
+        return None
+    if len(a["notes"]) != len(b["notes"]) or not a["notes"]:
+        return None
+    # Per-lane order avoids mismatching chord heads after integer rounding.
+    def order(notes):
+        return sorted(notes, key=lambda n: (n[0], n[1], n[2] is not None,
+                                            n[2] if n[2] is not None else 0))
+    lo, hi = None, None
+    for (ca, ha, ta), (cb, hb, tb) in zip(order(a["notes"]), order(b["notes"])):
+        if ca != cb or (ta is None) != (tb is None):
+            return None
+        shifts = (hb - ha,) if ta is None else (hb - ha, tb - ta)
+        for shift in shifts:
+            lo = shift if lo is None else min(lo, shift)
+            hi = shift if hi is None else max(hi, shift)
+        if hi - lo > MAX_OFFSET_SPREAD_MS:
+            return None
+    return lo, hi
+
+
+def variant_metadata(chart):
+    return {k: chart[k] for k in ("path", "chart_index", "format",
+                                  "original_od", "file_sha256")}
+
+
 def resolve_chart(index, key):
     entries = index.get(key, [])
     if not entries:
@@ -236,14 +269,29 @@ def resolve_chart(index, key):
             errors.append(f"{entry.path}: {exc}")
     if not successes:
         return "unresolved", None, errors
-    # ChartKey does not fully encode hold duration or timing; keep ambiguity.
-    identities = {(tuple(tuple(n) for n in c["notes"]), c["original_od"]) for c in successes}
-    if len(identities) > 1:
+    # Require pairwise agreement; a chain of near-matches is not enough.
+    same = all(offset_equivalence(a, b) is not None
+               for i, a in enumerate(successes) for b in successes[i + 1:])
+    if not same:
         details = [f"{c['path']} (index={c['chart_index']}, OD={c['original_od']}, "
                    f"notes={len(c['notes'])}, first={c['notes'][0]}, last={c['notes'][-1]})"
                    for c in successes]
-        return "ambiguous", None, errors + ["Same ChartKey resolves to differing charts"] + details
+        reason = ("different OD policies or original OD values"
+                  if len({c["original_od"] for c in successes}) > 1
+                  else "relative note timing or hold structure differs")
+        return "ambiguous", None, errors + [
+            "Same ChartKey resolves to differing charts", reason] + details
     if errors:
         return "unresolved", None, errors + ["Not all 4K candidates could be checked"]
-    chosen = sorted(successes, key=lambda c: (c["path"], c["chart_index"] or 0))[0]
+    # Retain all source paths and timing shifts; canonical geometry is not
+    # proof of the original played copy and must not be used blindly for replays.
+    ordered = sorted(successes, key=lambda c: (c["path"], c["chart_index"] or 0))
+    chosen = ordered[0]
+    chosen["variants"] = [
+        {**variant_metadata(c), "offset_range_ms": list(offset_equivalence(chosen, c))}
+        for c in ordered
+    ]
+    chosen["source_ambiguous"] = len(ordered) > 1
+    if len(ordered) > 1 and any(c["notes"] != chosen["notes"] for c in ordered[1:]):
+        return "matched_offset", chosen, []
     return "matched_cache", chosen, errors

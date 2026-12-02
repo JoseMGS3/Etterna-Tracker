@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from tracker.profile import read_profile
-from tracker.charts import build_index, resolve_chart, resolve_path
+from tracker.charts import build_index, resolve_chart, resolve_path, offset_equivalence
 from tracker.__main__ import import_profile
 
 XML = """<Stats><PlayerScores><Chart Key="Xexample" Song="Test">
@@ -139,6 +139,45 @@ class ImportTests(unittest.TestCase):
         status, _, issues = resolve_chart(build_index(self.root), "Xexample")
         self.assertEqual(status, "unresolved")
         self.assertIn("file candidates=", issues[0])
+
+    def test_offset_equivalence_all_heads_and_tails(self):
+        a = {"original_od": None, "notes": [(0, 100, None), (1, 100, 300),
+                                             (2, 400, None), (3, 700, None)]}
+        b = {"original_od": None, "notes": [(1, 108, 309), (0, 109, None),
+                                             (2, 408, None), (3, 710, None)]}
+        self.assertEqual(offset_equivalence(a, b), (8, 10))
+        self.assertIsNone(offset_equivalence(a, {**b, "original_od": 8.5}))
+        altered = dict(b, notes=[(1, 108, 320), *b["notes"][1:]])
+        self.assertIsNone(offset_equivalence(a, altered))
+        altered = dict(b, notes=[*b["notes"][:2], (3, 408, None), b["notes"][3]])
+        self.assertIsNone(offset_equivalence(a, altered))
+        altered = dict(b, notes=[*b["notes"][:2], (2, 450, None), b["notes"][3]])
+        self.assertIsNone(offset_equivalence(a, altered))
+        self.assertIsNone(offset_equivalence(a, dict(b, notes=b["notes"][:-1])))
+
+    def test_resolve_shifted_duplicate(self):
+        second = self.root / "shifted.sm"
+        second.write_text(SM.replace("#OFFSET:0;", "#OFFSET:-0.008;"))
+        with closing(sqlite3.connect(self.cache)) as db, db:
+            db.execute("INSERT INTO steps VALUES('Xexample','shifted.sm','','',3,5,1,'dance-single')")
+        report = import_profile(self.root, self.profile)
+        self.assertEqual(report["scores"][0]["chart_status"], "matched_offset")
+        self.assertTrue(report["scores"][0]["chart_source_ambiguous"])
+        chart = report["charts"]["Xexample"]
+        self.assertEqual(len(chart["variants"]), 2)
+        self.assertTrue(any(v["offset_range_ms"] in ([8, 8], [-8, -8])
+                            for v in chart["variants"]))
+        self.assertEqual(report["summary"]["matched_4k_charts"], 1)
+
+    def test_resolve_duplicate_different_structure(self):
+        second = self.root / "different.sm"
+        second.write_text(SM.replace("0001", "0010"))
+        with closing(sqlite3.connect(self.cache)) as db, db:
+            db.execute("INSERT INTO steps VALUES('Xexample','different.sm','','',3,5,1,'dance-single')")
+        status, chart, issues = resolve_chart(build_index(self.root), "Xexample")
+        self.assertEqual(status, "ambiguous")
+        self.assertIsNone(chart)
+        self.assertIn("relative note timing or hold structure differs", issues)
 
     def test_matching_and_hold(self):
         status, chart, issues = resolve_chart(build_index(self.root), "Xexample")

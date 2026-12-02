@@ -34,6 +34,7 @@ def import_profile(root, profile, cache=None):
         if chart is not None:
             charts[score.chart_key] = chart
         plays.append({**score.to_dict(), "chart_status": status,
+                      "chart_source_ambiguous": (chart["source_ambiguous"] if chart is not None else None),
                       "replay_paths": replay_paths(root, score.score_key)})
     return {"schema_version": 1, "profile": str(profile),
             "summary": {"scores": len(plays), "indexed_keys": len(index),
