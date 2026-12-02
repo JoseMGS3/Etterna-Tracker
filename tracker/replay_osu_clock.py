@@ -7,7 +7,7 @@ float precision, overlapping objects and historical file changes also
 need real-replay validation. Do not use these anchors as proof of exact
 played geometry or to grant player credit.
 """
-from bisect import bisect_right
+import re
 import math
 import struct
 
@@ -18,6 +18,17 @@ def f32(x):
     value = struct.unpack("f", struct.pack("f", x))[0]
     if not math.isfinite(value):
         raise ValueError("nonfinite osu timing")
+    return value
+
+
+def native_stoi(token):
+    """Match std::stoi's base-10 signed integer prefix and int32 range."""
+    match = re.match(r"^[\t\n\v\f\r ]*([+-]?[0-9]+)", token)
+    if match is None:
+        raise ValueError("invalid Etterna osu integer")
+    value = int(match.group(1))
+    if not -(2**31) <= value < 2**31:
+        raise ValueError("Etterna osu integer out of range")
     return value
 
 
@@ -60,7 +71,7 @@ def osu_bpms(lines):
         fields = line.split(",")
         if len(fields) < 2:
             raise ValueError("invalid osu timing point")
-        points.append((int(fields[0]), f32(float(fields[1]))))
+        points.append((native_stoi(fields[0]), f32(float(fields[1]))))
     points.sort(key=lambda p: p[0])
     converted = {}
     positive = 0.0
@@ -70,12 +81,14 @@ def osu_bpms(lines):
             bpm = positive
         else:
             bpm = f32(positive * abs(f32(length / 100)))
-        if bpm <= 0:
-            raise ValueError("invalid Etterna osu BPM")
         converted[max(0, offset)] = bpm
     if not converted:
         # The native loader explicitly uses 120 when no points exist.
         return {0: 120.0}
+    # Native SetTimingData coalesces equal (clamped) offsets before
+    # constructing segments. Only reject a nonpositive surviving BPM.
+    if any(bpm <= 0 for bpm in converted.values()):
+        raise ValueError("invalid Etterna osu BPM after coalescing")
     bpms = {0: next(iter(converted.values()))}
     for ms, bpm in converted.items():
         row = ms_to_row(ms, bpms)
@@ -96,10 +109,13 @@ def osu_row_anchors(text):
         fields = line.split(",")
         if len(fields) < 5:
             raise ValueError("invalid osu hit object")
-        kind = int(fields[3])
+        kind = native_stoi(fields[3])
         if kind != 128 and not kind & 1:
             continue
-        col, head = int(fields[0]) // 128, int(fields[2])
+        x, head = native_stoi(fields[0]), native_stoi(fields[2])
+        if not 0 <= x < 512:
+            raise ValueError("invalid osu lane")
+        col = x // 128
         if not 0 <= col < 4:
             raise ValueError("invalid osu lane")
         objects.append((col, head))
