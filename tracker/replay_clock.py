@@ -1,4 +1,4 @@
-"""Audit Etterna replay clocks against the original SM/SSC timing.
+"""Audit Etterna replay clocks against SM/SSC timing and an OSU row-clock candidate.
 
 No scores are rejudged. Compare independent chart timestamps with the
 recorded offset identity from Player::Step:
@@ -16,6 +16,7 @@ from statistics import median
 from .__main__ import import_profile
 from .profile import discover_profiles
 from .replay_events import load_input_timeline, inspect_timeline
+from .replay_osu_clock import osu_row_anchors
 from .dan import chart_source
 from .state import StateCache
 from .vendor import chart_loader as loader
@@ -65,9 +66,9 @@ def sm_row_clock(data, chart):
 
 def source_anchors(chart):
     # Same strict source and file identity checks as the Dan estimator.
-    chart_source(chart)
+    source = chart_source(chart)
     if chart["format"] == "osu":
-        raise ValueError("osu loader row quantization not implemented")
+        return osu_row_anchors(source[1])
     data = loader.load_chart_file(Path(chart["path"]))
     matches = [c for c in data["charts"] if c["index"] == chart["chart_index"]]
     if len(matches) != 1:
@@ -150,8 +151,13 @@ def main():
                 raise ValueError("input path outside Save")
             timeline = load_input_timeline(path, SimpleNamespace(**play), compressed=True)
             result["timeline"] = inspect_timeline(timeline, 4)
+            result["header_modifiers"] = timeline.header.modifiers
+            result["header_rng_seed"] = timeline.header.rng_seed
+            chart = report["charts"].get(key)
+            if chart:
+                result["clock_source"] = ("osu_single_file_candidate" if chart["format"] == "osu"
+                                          else "simfile_row_clock")
             if key not in clocks:
-                chart = report["charts"].get(key)
                 try:
                     clocks[key] = source_anchors(chart) if chart else "chart unavailable"
                 except (OSError, ValueError, KeyError, TypeError, IndexError, NotImplementedError) as exc:
@@ -168,7 +174,7 @@ def main():
                "unresolved_reasons": dict(Counter(r["error"] for r in results.values() if "error" in r)),
                "player_dan_credit": None}
     with output.open("x", encoding="utf-8") as f:
-        json.dump({"schema": "replay-clock-audit-v1", "summary": summary,
+        json.dump({"schema": "replay-clock-audit-v2", "summary": summary,
                    "scores": results}, f, indent=2, allow_nan=False)
     print(json.dumps(summary, indent=2))
     return 0
