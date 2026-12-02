@@ -13,3 +13,5 @@ import-report*.json
 
 /dan-engine/target/
 /dan-report*.json
+
+/replay-rice-pilot*.json

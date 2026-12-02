@@ -272,3 +272,30 @@ validation against the osu! client.
   skill tiles, verified course/practice evidence (only verified fingerprints),
   and player Dan aggregation. Keep unresolved replays uncredited.
 - Benchmark and regressions. Do not merge until validated.
+
+### Real-profile Rice pilot
+
+Run the read-only diagnostic with the existing native Dan engine, pinned
+Mania Hub checkout and separate Tracker state cache. For initial manual
+comparison to the user's custom windows, use `--reference-only` (1x,
+OD8/8.5/9). Omit that switch for all pure-tap eligible rates. Optional
+`--limit 12` limits successful simulations, not attempted scores;
+`--score-key` selects specific profile entries. The first sample is in
+profile order, not a stratified or statistically representative sample.
+
+```powershell
+python -m tracker.replay_rice_pilot --etterna "$Etterna" --upstream "$ManiaHub" --state-cache tracker-state.sqlite3 --reference-only --output replay-rice-pilot.json
+```
+
+The pilot freshly imports the profile, checks all current-source heads
+against the independent row clock (<=1 ms), checks replay identity and
+clock residuals, checks native validity and sequence, and obtains the
+played-rate Dan verdict from the existing engine/cache. It intentionally
+excludes holds, mines, ambiguous sources and adjusted/unknown vibro.
+SM/SSC uses unrounded row-clock heads; OSU uses original hit-object
+milliseconds only when the candidate row clock agrees. This does not
+prove historical chart identity, exact Etterna OSU loader parity or
+release reconstruction. The report contains score keys, windows,
+counts and both accuracy currencies, no credit. Compare 1x reference
+scores against Etterna Custom Windows manually. LN/Hybrid integration
+requires a separate head/tail geometry gate.

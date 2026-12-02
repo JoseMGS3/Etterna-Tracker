@@ -1,0 +1,276 @@
+"""Pilot real-profile Rice replay simulations; no player Dan credit.
+
+Only pure taps, one unambiguous source, clock audit <=1ms, balanced inputs,
+native-valid passed scores and clean played-rate Dan verdicts. This is a
+diagnostic, not proof of historical chart identity or osu! client parity.
+"""
+import argparse
+from collections import Counter, defaultdict
+from contextlib import nullcontext
+import hashlib
+import json
+import math
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import zlib
+
+from .__main__ import import_profile
+from .dan import (DanEngine, CachedDanEngine, DanStateCache, classify_one,
+                  default_dan_engine, supported_rate, chart_source)
+from .profile import discover_profiles
+from .replay_clock import (source_anchors, clock_residuals,
+                           invalid_score_modifiers)
+from .replay_events import load_input_timeline
+from .replay_judge import ReplayJudge, prepare_request, UPSTREAM_REV
+from .replay_osu_clock import sections, native_stoi
+from .vendor import chart_loader as loader
+from .vibro import interpret_vibro
+
+SCHEMA = "replay-rice-pilot-v1"
+REFERENCE_ODS = (8, 8.5, 9)
+# These are pending geometry transformations, not additional user-approved
+# invalid-score modifiers. Do not pretend unknown transforms are verified.
+TRANSFORMS = set("mirror shuffle supershuffle softshuffle backwards leftright "
+                 "rightleft little wide big quick bmrize skippy echo stomp "
+                 "planted floored twister nohands noquads nojumps nostretch "
+                 "norolls nomines noholds mines holdrolls invert".split())
+
+
+def geometry_modifiers(*strings):
+    tokens = {t.strip().casefold() for s in strings if isinstance(s, str)
+              for t in s.split(",")}
+    return sorted(tokens & TRANSFORMS)
+
+
+def compare_heads(notes, anchors):
+    """Pair every head in lane order, not just the successful replay hits."""
+    if not notes or len(notes) != len(anchors):
+        raise ValueError("head count differs from row geometry")
+    if any(t is not None for _, _, t in notes):
+        raise ValueError("pilot requires pure taps")
+    original = sorted((c, h) for c, h, _ in notes)
+    row_clock = sorted((c, ms * 1000) for (c, _), ms in anchors.items())
+    if any(c != rc for (c, _), (rc, _) in zip(original, row_clock)):
+        raise ValueError("lane head counts differ")
+    diffs = [abs(h - rh) for (_, h), (_, rh) in zip(original, row_clock)]
+    if any(not math.isfinite(d) or d > 1.000001 for d in diffs):
+        raise ValueError("chart head geometry differs by over 1ms")
+    return max(diffs)
+
+
+def pure_tap_geometry(chart):
+    if chart.get("source_ambiguous") or chart.get("od_ambiguous"):
+        raise ValueError("ambiguous chart source")
+    if chart.get("warnings") or chart.get("zero_duration_holds"):
+        raise ValueError("chart normalization warnings")
+    notes = chart["notes"]
+    if any(t is not None for _, _, t in notes):
+        raise ValueError("pilot requires pure taps")
+    kind, original, _, _ = chart_source(chart)
+    if kind == "original_osu":
+        lines = sections(original).get("HitObjects", [])
+        if not lines or len(lines) != len(set(lines)):
+            raise ValueError("duplicate or missing osu hit objects")
+        raw = []
+        for line in lines:
+            fields = line.split(",")
+            if len(fields) < 5 or native_stoi(fields[3]) != 1:
+                raise ValueError("pilot requires plain osu taps")
+            x, h = native_stoi(fields[0]), native_stoi(fields[2])
+            if not 0 <= x < 512:
+                raise ValueError("invalid osu lane")
+            raw.append((x // 128, h, None))
+        if sorted(raw) != sorted(tuple(n) for n in notes):
+            raise ValueError("original osu note geometry differs from import")
+    else:
+        data = loader.load_chart_file(Path(chart["path"]))
+        matches = [c for c in data["charts"] if c["index"] == chart["chart_index"]]
+        if len(matches) != 1:
+            raise ValueError("chart index unresolved")
+        for _, symbols in loader._parse_sm_rows(matches[0]["note_data"]):
+            if len(symbols) != 4 or any(s not in "01" for s in symbols):
+                raise ValueError("pilot requires plain simfile taps (no mines, lifts or holds)")
+    anchors = source_anchors(chart)
+    maximum = compare_heads(notes, anchors)
+    # SM/SSC: evaluate the unrounded row clock rather than integer-ms
+    # normalization. OSU: retain original hit-object times (no fitted shift).
+    if kind == "original_osu":
+        judge_notes = notes
+    else:
+        judge_notes = [(c, t * 1000, None) for (c, _), t in anchors.items()]
+    judge_notes = sorted(judge_notes, key=lambda n: (n[1], n[0]))
+    if hashlib.sha256(Path(chart["path"]).read_bytes()).hexdigest() != chart["file_sha256"]:
+        raise ValueError("chart changed during geometry validation")
+    return anchors, judge_notes, maximum
+
+
+def reject_native(play):
+    if play.get("valid") is not True:
+        return "native validity not confirmed"
+    grade = play.get("grade")
+    if not grade or str(grade).casefold().endswith(("failed", "nofd")):
+        return "passed grade not confirmed"
+    if not supported_rate(play["rate"]):
+        return "unsupported rate"
+    return None
+
+
+def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
+          selected_keys=None):
+    plays = report["scores"]
+    rates = defaultdict(set)
+    for p in plays:
+        rates[p["chart_key"]].add(p["rate"])
+    results, geometries, verdicts = {}, {}, {}
+    simulated = 0
+    for play in plays:
+        sk, ck, rate = play["score_key"], play["chart_key"], play["rate"]
+        if selected_keys and sk not in selected_keys:
+            continue
+        result = {"chart_key": ck, "rate": rate, "song": play.get("song"),
+                  "pack": play.get("pack"), "status": "pending",
+                  "player_dan_credit": None}
+        results[sk] = result
+        try:
+            blocked = invalid_score_modifiers(play.get("modifiers"))
+            if blocked:
+                result.update(status="invalid", invalid_modifiers=blocked)
+                continue
+            native = reject_native(play)
+            if native:
+                if native == "unsupported rate":
+                    result["status"] = "invalid"
+                raise ValueError(native)
+            if limit and simulated >= limit:
+                result["status"] = "not_selected"
+                continue
+            if reference_only and rate != 1:
+                result["status"] = "not_selected"
+                continue
+            path = play["replay_paths"].get("InputDataCompressed")
+            if not path:
+                raise ValueError("compressed InputData unavailable")
+            path = Path(path).resolve()
+            if not path.is_relative_to(root / "Save"):
+                raise ValueError("input path outside Save")
+            timeline = load_input_timeline(path, SimpleNamespace(**play), compressed=True)
+            mods = (play.get("modifiers"), timeline.header.modifiers)
+            blocked = invalid_score_modifiers(*mods)
+            if blocked:
+                result.update(status="invalid", invalid_modifiers=blocked)
+                continue
+            if geometry_modifiers(*mods):
+                raise ValueError("geometry-changing modifier pending validation")
+            if any(m.kind != "miss" for m in timeline.markers):
+                raise ValueError("pilot requires no hold or mine markers")
+            chart = report["charts"].get(ck)
+            if not chart:
+                raise ValueError("chart unavailable")
+            if ck not in geometries:
+                try:
+                    geometries[ck] = pure_tap_geometry(chart)
+                except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
+                    geometries[ck] = str(exc)
+            geometry = geometries[ck]
+            if isinstance(geometry, str):
+                raise ValueError(geometry)
+            anchors, notes, maximum = geometry
+            result.update(format=chart["format"], geometry_max_delta_ms=maximum,
+                          note_count=len(notes), file_sha256=chart["file_sha256"])
+            if any((m.column, m.row) not in anchors for m in timeline.markers):
+                raise ValueError("unmatched miss marker")
+            clock = clock_residuals(timeline, anchors)
+            result["clock"] = clock
+            # Check the clock/timeline before invoking the Dan engine.
+            prepare_request(timeline, notes, 8, clock, chart_category="rice",
+                            profile_modifiers=play.get("modifiers"))
+            if ck not in verdicts:
+                try:
+                    verdicts[ck] = classify_one(chart, rates[ck], engine)
+                except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
+                    verdicts[ck] = str(exc)
+            verdict = verdicts[ck]
+            if isinstance(verdict, str):
+                raise ValueError(verdict)
+            od = verdict["reference_od"]
+            if verdict["od_source"].startswith("fallback"):
+                raise ValueError("reference OD unresolved")
+            row = verdict["rate_verdicts"].get(format(rate, ".15g"))
+            if not row or row["category"] != "rice" or "rice" not in row["chart_dan_candidate_sides"]:
+                raise ValueError("not an eligible Rice verdict at played rate")
+            vibro = interpret_vibro(row)["vibro_display_status"]
+            if vibro != "clean":
+                raise ValueError("pilot requires clean vibro verdict")
+            result.update(od=od, od_source=verdict["od_source"],
+                          chart_category=row["category"], raw_dan=row["primary"]["raw_dan"],
+                          reference_comparison=(rate == 1 and od in REFERENCE_ODS))
+            if reference_only and not result["reference_comparison"]:
+                result["status"] = "not_selected"
+                continue
+            request = prepare_request(timeline, notes, od, clock, chart_category="rice",
+                                      profile_modifiers=play.get("modifiers"))
+            response = judge.judge(request)
+            result.update(status="simulated", simulation=response)
+            simulated += 1
+            if simulated % 20 == 0:
+                print(f"Rice pilot: {simulated} simulated", file=sys.stderr)
+        except (OSError, ValueError, KeyError, TypeError, ArithmeticError, EOFError, zlib.error) as exc:
+            result["reason"] = str(exc)
+    summary = {"considered": len(results), "statuses": dict(Counter(r["status"] for r in results.values())),
+               "reasons": dict(Counter(r["reason"] for r in results.values() if "reason" in r)),
+               "reference_comparisons": dict(Counter(str(r["od"]) for r in results.values()
+                   if r["status"] == "simulated" and r["reference_comparison"])),
+               "player_dan_credit": None}
+    return {"schema": SCHEMA, "upstream_revision": UPSTREAM_REV, "provisional": True,
+            "summary": summary, "scores": results}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--etterna", type=Path, required=True)
+    p.add_argument("--profile", type=Path)
+    p.add_argument("--cache", type=Path)
+    p.add_argument("--state-cache", type=Path)
+    p.add_argument("--engine", type=Path, default=default_dan_engine())
+    p.add_argument("--upstream", type=Path, required=True)
+    p.add_argument("--node", default="node")
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--limit", type=int, default=0, help="0 = all eligible scores")
+    p.add_argument("--reference-only", action="store_true", help="only 1x OD8/8.5/9")
+    p.add_argument("--score-key", action="append", help="restrict to specific score keys")
+    args = p.parse_args()
+    root, output, upstream = args.etterna.resolve(), args.output.resolve(), args.upstream.resolve()
+    profile = args.profile
+    if profile is None:
+        candidates = discover_profiles(root)
+        if len(candidates) != 1:
+            p.error("Specify --profile")
+        profile = candidates[0]
+    profile = profile.resolve()
+    protected = (profile, (args.cache or root / "Cache/cache.db").resolve(),
+                 args.engine.resolve())
+    state_path = args.state_cache.resolve() if args.state_cache else None
+    if (args.limit < 0 or output.exists() or output in protected
+            or output.is_relative_to(root) or output.is_relative_to(upstream)):
+        p.error("use a new output outside installations and input files; nonnegative limit")
+    if state_path and (state_path.is_relative_to(root) or state_path.is_relative_to(upstream)
+                       or state_path in (*protected, output)):
+        p.error("state cache must be separate from input files and installations")
+    with DanStateCache(state_path) if state_path else nullcontext() as state:
+        report = import_profile(root, profile, args.cache, state=state)
+        if args.score_key and not set(args.score_key) <= {p["score_key"] for p in report["scores"]}:
+            p.error("unknown score key")
+        with DanEngine(args.engine) as native, ReplayJudge(upstream, args.node) as judge:
+            worker = CachedDanEngine(native, state) if state else native
+            result = pilot(report, root, worker, judge, limit=args.limit,
+                           reference_only=args.reference_only,
+                           selected_keys=set(args.score_key or ()))
+    with output.open("x", encoding="utf-8") as stream:
+        json.dump(result, stream, indent=2, ensure_ascii=True, allow_nan=False)
+    print(json.dumps(result["summary"], indent=2))
+    return 0 if result["summary"]["statuses"].get("simulated") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
