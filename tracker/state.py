@@ -1,7 +1,7 @@
 """Optional local SQLite cache; never writes Etterna data."""
-from contextlib import closing
 import hashlib
 import json
+import math
 from pathlib import Path
 import sqlite3
 
@@ -74,6 +74,28 @@ def chart_namespace():
     files.extend(sorted((root / "vendor").rglob("*.py")))
     return digest([(str(p.relative_to(root)), file_digest(p)) for p in files])
 
+    
+def cached_normalizer(state):
+    from .charts import normalize
+    namespace = chart_namespace()
+
+    def read(entry):
+        before = file_digest(entry.path)
+        key = digest([namespace, entry.to_dict(), before])
+        chart = state.get("chart", key)
+        if chart is not None:
+            if file_digest(entry.path) != before:
+                raise ValueError("Chart changed while reading cache")
+            chart["notes"] = [tuple(n) for n in chart["notes"]]
+            return chart
+        chart = normalize(entry)
+        if chart["file_sha256"] != before or file_digest(entry.path) != before:
+            raise ValueError("Chart changed while normalizing")
+        state.put("chart", key, chart)
+        return chart
+
+    return read
+
 
 class CachedEngine:
     """Cache only successful raw rows, not eligibility or profile aggregates."""
@@ -99,6 +121,8 @@ class CachedEngine:
                 rows[i] = row
                 values = row.get("values", {})
                 if ("error" not in row and not row.get("extrapolation_fallback")
-                        and set(values) == set(SKILLSETS)):
+                        and set(values) == set(SKILLSETS)
+                        and all(isinstance(v, (int, float)) and math.isfinite(v) and v >= 0
+                                for v in values.values())):
                     self.state.put("ssr", keys[i], row)
         return {"version": VERSION, "rows": rows, "calc_runs": runs}
