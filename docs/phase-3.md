@@ -1,0 +1,97 @@
+# Phase 3 — chart Dans, LN skill and reference OD
+
+Draft, first implementation slice. Phase 2 remains intact. No player Dan,
+replay recalibration, or final rating certification yet.
+
+## Source and scope
+
+Pinned upstream: aleju03/mania-hub, revision
+ed96e5341fa5d73d13dbccbb2556c1aedee14a68 (same as phase 2).
+The native chart-pipeline crate runs the LeoBlack mixed/Sunny/Companella
+paths, native LN skill v16, effective LN identity and hybrid logic.
+The separate dan-engine follows the public dan-calc::estimate entrypoint
+and retains its full chart classification evidence, including structural
+eligibility, raw Dan and boundaries, LN rating/work shares, vibro, and
+the raw and published LN MSD. Its tests compare against that public
+entrypoint on synthetic charts/rates. This is an adapter comparison
+against the same upstream algorithm, not an independent TS-vs-Rust
+parity certification or validation of production player ratings.
+
+For 4K the MinaCalc version must be 0.72.3. Phase 2 uses its own binary
+and cache and is not modified. Chart-level MSD is not play-level SSR.
+
+## Reference OD (local policy)
+
+Original osu files: retain original OD and timing points. The engine verifies
+the imported note geometry against upstream parsing. No title or declared
+difficulty is used to select an OD. Ambiguous source/OD remains unresolved.
+
+SM/SSC: build an in-memory osu representation with normalized notes and
+effective BPM points derived from the same beat clock as the importer.
+The conversion represents stops and warps in elapsed note timing; it is
+not a full osu file exporter (SV, audio and visual metadata are not
+recreated). Positive BPM is not guessed when missing. Warps, split timing,
+and equivalent osu/SM pairs need explicit real-chart validation.
+
+| Rice ladder | OD |
+| --- | ---: |
+| 1–3 | 7.5 |
+| 4–6 | 8 |
+| 7–10 | 8.5 |
+| Alpha–Zeta | 9 |
+| Eta–Iota | 9.2 |
+| Kappa | 9.4 |
+
+| LN ladder | OD |
+| --- | ---: |
+| 1–13 | 8 |
+| 14–17 | 8.5 |
+
+Classify at 1.0x/OD9, assign the reference OD from the bootstrap Dan,
+recalculate at that OD once, freeze it for every played rate. This is not
+an iterative fixed-point solver; the report retains both verdicts.
+For a hybrid choose the higher raw Dan (equal Dan: higher OD). If the
+selected verdict is outside the supported ladder or unresolved, use OD9
+when a verdict is available; do not grant out-of-range Dan credit.
+Original osu OD always wins. The full hybrid verdict is retained, both
+sides are candidate sides only when individually supported. Structural
+ineligibility and excluded vibro prevent candidate credit. A failed
+source or engine check returns unresolved, not a fabricated Dan.
+
+## Run a first smoke test (Windows PowerShell)
+
+From the repository root:
+
+```powershell
+git fetch origin
+git switch phase-3-dan-od
+git pull --ff-only origin phase-3-dan-od
+cargo test --release --manifest-path dan-engine/Cargo.toml
+cargo build --release --manifest-path dan-engine/Cargo.toml
+python -m unittest discover -s tests -v
+python -m tracker.dan --etterna "C:\Games\Etterna" --output dan-report-smoke.json --limit-charts 24 --played-rates
+```
+
+Use --profile when more than one profile exists. Close Etterna during the
+read. --limit-charts 24 selects a deterministic sample across file formats
+and raw hold shares; omit it to analyze all resolved charts.
+--played-rates adds observed rates in 0.5–2.0 to the 1.0x rating.
+An output file must not already exist and must be outside Etterna.
+No original file is written. Reports remain local and ignored by Git.
+An exit code of zero means at least one chart was processed; inspect the
+unresolved statuses and rate errors, not just the process exit code.
+
+## Remaining phase 3
+
+- CI builds/tests on Windows and Linux, followed by smoke test on actual profile.
+- Test reference OD boundary changes, hybrid cases and independent numerical
+  validation including SM/SSC timing representation.
+- Persist Dan chart/rate verdicts keyed by exact content, timing, OD,
+  rate, engine revision and policy; avoid re-running expensive classifiers.
+- Read and validate actual Etterna replay formats, associate each replay with
+  the exact played source, reconstruct hit judgements and LN releases at the
+  frozen OD. Never equate Wife3 or SSRNormPercent with ScoreV2.
+- Implement player credit per ladder, family deduplication, clear windows,
+  skill tiles, verified course/practice evidence (only verified fingerprints),
+  and player Dan aggregation. Keep unresolved replays uncredited.
+- Benchmark and regressions. Do not merge until validated.
