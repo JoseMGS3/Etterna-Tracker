@@ -39,3 +39,8 @@ jobs:
         env:
           TRACKER_SSR_ENGINE: ${{ github.workspace }}/engine/target/release/etterna-ssr-engine
       - run: node scripts/validate-ssr.mjs .parity-reference engine/target/release/etterna-ssr-engine
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - run: node scripts/validate-ssr.mjs .parity-reference engine/target/release/etterna-ssr-engine
