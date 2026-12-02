@@ -60,8 +60,10 @@ def decode_input_timeline(text, score):
     for line in lines[1:]:
         t = line.split()
         if t[0] == "H":
+            # Native Replay.cpp omits subtype for ordinary holds (0).
+            # Its reader defaults an omitted subtype to TapNoteSubType_Hold.
             markers.append(InputMarker("hold_drop", int(t[1]), int(t[2]),
-                                       note_subtype=int(t[3]) if len(t) == 4 else None))
+                                       note_subtype=int(t[3]) if len(t) == 4 else 0))
         elif t[0] == "M":
             markers.append(InputMarker("mine", int(t[1]), int(t[2])))
         elif t[0] == "X":

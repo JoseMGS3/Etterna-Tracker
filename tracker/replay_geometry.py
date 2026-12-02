@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import hashlib
 import math
 from pathlib import Path
+from statistics import median
 
 from .dan import chart_source
 from .replay_clock import sm_timing_clock, source_anchors
@@ -30,26 +31,60 @@ class Geometry:
     lifts: set = field(default_factory=set)
 
 
+class GeometryMismatch(ValueError):
+    """A strict gate failure with measurements, never an eligible geometry."""
+
+    def __init__(self, reason, diagnostics):
+        super().__init__(reason)
+        self.diagnostics = diagnostics
+        self.anchors = None
+        self.mines = None
+        self.lifts = None
+
+
+def endpoint_summary(samples):
+    """Signed delta is native candidate minus imported milliseconds."""
+    if not samples:
+        return {"count": 0, "over_1ms": 0}
+    deltas = [s["delta_ms"] for s in samples]
+    largest = max(samples, key=lambda s: abs(s["delta_ms"]))
+    return {"count": len(samples), "over_1ms": sum(abs(v) > 1.000001 for v in deltas),
+            "min_signed_ms": min(deltas), "max_signed_ms": max(deltas),
+            "median_signed_ms": median(deltas), "max_abs_ms": abs(largest["delta_ms"]),
+            "worst_endpoint": largest}
+
+
 def compare_geometry(imported, objects):
     """Objects: (lane, head_ms, tail_ms, subtype); subtype None/hold/roll."""
     imported = sorted(imported, key=lambda n: (n[0], n[1]))
     objects = sorted(objects, key=lambda n: (n[0], n[1]))
     if not imported or len(imported) != len(objects):
         raise ValueError("source object count differs from import")
-    head_max = tail_max = 0.0
+    heads, tails = [], []
+    invalid_duration = False
     for (c, h, t), (col, head, tail, subtype) in zip(imported, objects):
         if c != col or (t is None) != (tail is None):
             raise ValueError("source lane or note type differs from import")
-        delta = abs(h - head)
-        if not math.isfinite(delta) or delta > 1.000001:
+        delta = head - h
+        if not math.isfinite(delta):
             raise ValueError("chart head geometry differs by over 1ms")
-        head_max = max(head_max, delta)
+        heads.append({"column": c, "imported_ms": h, "candidate_ms": head,
+                      "delta_ms": delta})
         if tail is not None:
-            delta = abs(t - tail)
-            if not math.isfinite(delta) or delta > 1.000001 or tail <= head:
+            delta = tail - t
+            if not math.isfinite(delta):
                 raise ValueError("chart tail geometry differs by over 1ms or invalid duration")
-            tail_max = max(tail_max, delta)
-    return head_max, tail_max
+            invalid_duration |= tail <= head
+            tails.append({"column": c, "imported_ms": t, "candidate_ms": tail,
+                          "delta_ms": delta})
+    diagnostics = {"heads": endpoint_summary(heads), "tails": endpoint_summary(tails),
+                   "invalid_duration": invalid_duration}
+    if diagnostics["heads"]["over_1ms"]:
+        raise GeometryMismatch("chart head geometry differs by over 1ms", diagnostics)
+    if diagnostics["tails"]["over_1ms"] or invalid_duration:
+        raise GeometryMismatch("chart tail geometry differs by over 1ms or invalid duration",
+                               diagnostics)
+    return diagnostics["heads"]["max_abs_ms"], diagnostics["tails"].get("max_abs_ms", 0.0)
 
 
 def simfile_objects(rows, clock):
@@ -114,7 +149,7 @@ def simfile_objects(rows, clock):
     return heads, mines, rolls, holds, objects, lifts
 
 
-def osu_objects(text):
+def osu_objects(text, *, quantization=None):
     data = sections(text)
     lines = data.get("HitObjects", [])
     if not lines or len(lines) != len(set(lines)):
@@ -146,6 +181,21 @@ def osu_objects(text):
     clock = SSCWarpTiming(bpms=[(r / 48, bpm) for r, bpm in sorted(bpms.items())],
                           stops=[], delays=[], warps=[], offset=-f32(first / 1000))
     anchors, holds, candidate, last = {}, {}, [], {}
+    def measure_quantization(row, source_ms, candidate_ms, part):
+        if quantization is None:
+            return
+        # Nearest-row rounding may differ by half the local row interval.
+        # This is a diagnostic heuristic, NOT evidence of historical identity.
+        neighbor = row - 1 if candidate_ms > source_ms and row > 0 else row + 1
+        bound = abs(clock.seconds(neighbor / 48) * 1000 - candidate_ms) / 2
+        delta = abs(candidate_ms - source_ms)
+        s = quantization.setdefault(part, {"count": 0, "over_1ms": 0,
+            "over_half_local_row": 0, "max_half_local_row_ms": 0.0})
+        s["count"] += 1
+        s["over_1ms"] += delta > 1.000001
+        s["over_half_local_row"] += delta > bound + 0.001
+        s["max_half_local_row_ms"] = max(s["max_half_local_row_ms"], bound)
+
     for c, h, t in sorted(original, key=lambda n: (n[0], n[1])):
         row = ms_to_row(h - first, bpms)
         end = row if t is None else ms_to_row(t - first, bpms)
@@ -160,9 +210,11 @@ def osu_objects(text):
         anchors[c, row] = time
         if t is not None:
             holds[c, row] = end
-        candidate.append((c, time * 1000,
-                          None if t is None else clock.seconds(end / 48) * 1000,
-                          None if t is None else "hold"))
+        tail = None if t is None else clock.seconds(end / 48) * 1000
+        measure_quantization(row, h, time * 1000, "heads")
+        if tail is not None:
+            measure_quantization(end, t, tail, "tails")
+        candidate.append((c, time * 1000, tail, None if t is None else "hold"))
     return anchors, holds, original, candidate
 
 
@@ -187,8 +239,9 @@ def full_geometry(chart):
         raise ValueError("chart normalization warnings")
     kind, original, _, _ = chart_source(chart)
     mines, rolls = set(), {}
+    quantization = {}
     if kind == "original_osu":
-        anchors, holds, raw, objects = osu_objects(original)
+        anchors, holds, raw, objects = osu_objects(original, quantization=quantization)
         # Native loader may place a lift at the original end row.
         # This is a possible source identity, not proof the setting was on.
         lifts = {(c, end) for (c, _), end in holds.items()}
@@ -210,11 +263,18 @@ def full_geometry(chart):
             raise ValueError("simfile head clock disagrees with independent audit")
         notes = [(c, h, t if subtype == "hold" else None)
                  for c, h, t, subtype in objects]
-    head_delta, tail_delta = compare_geometry(chart["notes"], objects)
     if mines.intersection(anchors):
         raise ValueError("source mine overlaps playable head")
     if hashlib.sha256(Path(chart["path"]).read_bytes()).hexdigest() != chart["file_sha256"]:
         raise ValueError("chart changed during geometry validation")
+    try:
+        head_delta, tail_delta = compare_geometry(chart["notes"], objects)
+    except GeometryMismatch as exc:
+        exc.diagnostics["source_format"] = chart["format"]
+        if kind == "original_osu":
+            exc.diagnostics["local_row_quantization"] = quantization
+        exc.anchors, exc.mines, exc.lifts = anchors, mines, lifts
+        raise
     return Geometry(anchors, sorted(notes, key=lambda n: (n[1], n[0])),
                     mines, rolls, holds, head_delta, tail_delta, lifts)
 

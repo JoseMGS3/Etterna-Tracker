@@ -25,6 +25,12 @@ class ReplayEventsTests(unittest.TestCase):
             "backwards_events": 0, "duplicate_presses": 0, "orphan_releases": 0,
             "outside_columns": 0, "held_at_end": [], "outside_marker_columns": 0})
 
+    def test_implicit_normal_hold_subtype(self):
+        t = decode_input_timeline(HEADER + "0 1 1 48 0 2 0\n"
+            "0 0 1.5 96 0 2 0\nH 72 0\nH 96 1 0\nH 120 2 1\n", SCORE)
+        self.assertEqual([m.note_subtype for m in t.markers], [0, 0, 1])
+        self.assertEqual([e.song_seconds for e in t.events], [1, 1.5])
+
     def test_diagnostics_do_not_repair_unbalanced_input(self):
         t = decode_input_timeline(HEADER + "0 1 2 48 0 1 0\n"
             "0 1 1 48 0 1 0\n1 0 3 96 0 1 0\n"

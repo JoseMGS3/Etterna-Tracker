@@ -193,7 +193,8 @@ def reject_native(play):
 def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
           selected_keys=None, full=False):
     if full:
-        from .replay_geometry import full_geometry, osu_lifts_disabled, validate_full_markers
+        from .replay_geometry import (full_geometry, osu_lifts_disabled,
+                                      validate_full_markers, GeometryMismatch)
         lifts_disabled = osu_lifts_disabled(root)
     plays = report["scores"]
     rates = defaultdict(set)
@@ -242,13 +243,27 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             chart = report["charts"].get(ck)
             if not chart:
                 raise ValueError("chart unavailable")
+            if full:
+                result.update(format=chart["format"], file_sha256=chart["file_sha256"],
+                              chart_name=chart.get("chart_name"), description=chart.get("description"),
+                              difficulty=chart.get("difficulty"), date_time=play.get("date_time"),
+                              wife_score=play.get("wife_score"))
             if ck not in geometries:
                 try:
                     geometries[ck] = (full_geometry(chart)
                                       if full else pure_tap_geometry(chart))
                 except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
-                    geometries[ck] = str(exc)
+                    # Keep measured geometry failures, not traceback frames.
+                    geometries[ck] = (exc.with_traceback(None) if full and
+                                     isinstance(exc, GeometryMismatch) else str(exc))
             geometry = geometries[ck]
+            if full and isinstance(geometry, GeometryMismatch):
+                result["geometry_diagnostic"] = geometry.diagnostics
+                if geometry.anchors is not None:
+                    result["rejected_geometry_clock"] = clock_residuals(
+                        timeline, geometry.anchors, mine_rows=geometry.mines,
+                        lift_rows=geometry.lifts)
+                raise ValueError(str(geometry))
             if isinstance(geometry, str):
                 raise ValueError(geometry)
             if full:
@@ -329,8 +344,13 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                        simulated_scores_with_lift_references=sum(
                            r["lift_input_references"] > 0 or r["ignored_lift_markers"] > 0
                            for r in good),
+                       native_hold_drop_markers=sum(r["native_hold_drop_markers"] for r in good),
+                       simulated_scores_with_native_hold_drops=sum(
+                           r["native_hold_drop_markers"] > 0 for r in good),
+                       geometry_rejections_by_format=dict(Counter(
+                           r["format"] for r in results.values() if "geometry_diagnostic" in r)),
                        osu_lifts_disabled_current=lifts_disabled)
-    return {"schema": "replay-profile-pilot-v2" if full else SCHEMA,
+    return {"schema": "replay-profile-pilot-v3" if full else SCHEMA,
             "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
 

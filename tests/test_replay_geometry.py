@@ -1,6 +1,6 @@
 import unittest
 from tracker.replay_geometry import (simfile_objects, compare_geometry, osu_objects,
-                                     Geometry, validate_full_markers)
+                                     Geometry, GeometryMismatch, validate_full_markers)
 from tracker.vendor.stepmania_timing import SSCWarpTiming
 from tracker.replay_events import InputHeader, InputTimeline, InputMarker, InputEvent
 from tracker.replay_judge import prepare_request
@@ -88,3 +88,41 @@ class FullGeometryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unmatched lift"):
             validate_full_markers(InputTimeline(h, events, (
                 InputMarker("miss", 145, 3, 5, 0),)), geom)
+
+    def test_implicit_hold_drop_is_verified_not_synthesized(self):
+        from types import SimpleNamespace
+        from tracker.replay_events import decode_input_timeline
+        geom = Geometry({(0, 48): 1.0}, [(0, 1000, 2000)], set(), {},
+                        {(0, 48): 96}, 0, 0)
+        tl = decode_input_timeline("Xchart Sscore 1 0 0 nomods 0 3\n"
+            "0 1 1 48 0 2 0\n0 0 1.5 48 .5 2 0\nH 72 0\n",
+            SimpleNamespace(chart_key="Xchart", score_key="Sscore", rate=1))
+        self.assertEqual(validate_full_markers(tl, geom)["native_hold_drop_markers"], 1)
+        self.assertEqual([e.song_seconds for e in tl.events], [1, 1.5])
+        for marker in (InputMarker("hold_drop", 72, 0, note_subtype=99),
+                       InputMarker("hold_drop", 97, 0, note_subtype=0)):
+            with self.assertRaises(ValueError):
+                validate_full_markers(InputTimeline(tl.header, tl.events, (marker,)), geom)
+
+    def test_geometry_failure_retains_both_endpoint_statistics(self):
+        with self.assertRaises(GeometryMismatch) as ctx:
+            compare_geometry([(0, 1000, 2000), (1, 1200, None)],
+                             [(0, 1003, 1996, "hold"), (1, 1198, None, None)])
+        stats = ctx.exception.diagnostics
+        self.assertEqual(stats["heads"]["over_1ms"], 2)
+        self.assertEqual(stats["heads"]["max_abs_ms"], 3)
+        self.assertEqual(stats["tails"]["max_abs_ms"], 4)
+        self.assertEqual(stats["tails"]["median_signed_ms"], -4)
+        self.assertEqual(stats["heads"]["worst_endpoint"]["column"], 0)
+
+    def test_osu_quantization_diagnostic_does_not_relax_gate(self):
+        text = ("[TimingPoints]\n0,500,4,2,0,100,1,0\n[HitObjects]\n"
+                "64,192,1000,1,0,0:0:0:0:\n"
+                "192,192,1107,1,0,0:0:0:0:\n")
+        q = {}
+        _, _, raw, objects = osu_objects(text, quantization=q)
+        self.assertEqual(q["heads"]["count"], 2)
+        self.assertEqual(q["heads"]["over_1ms"], 1)
+        self.assertEqual(q["heads"]["over_half_local_row"], 0)
+        with self.assertRaises(GeometryMismatch):
+            compare_geometry(raw, objects)

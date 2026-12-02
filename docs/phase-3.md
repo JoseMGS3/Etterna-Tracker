@@ -367,3 +367,22 @@ One-row OSU holds remain pending because native conversion can collapse
 them into taps. Keep all physical presses/releases; native drop markers
 remain diagnostic only. Historical settings remain unknown; the preference
 is reported for context, not used as an eligibility gate.
+
+### Full-profile pilot v3: implicit normal-hold markers and geometry diagnostics
+
+Native Etterna Replay.cpp (2d706147cc4bcf95a8ceb24dc4f4129be207f803)
+serializes ordinary hold drops as H row column; omitted subtype is 0.
+The decoder now matches this rule, retains explicit subtype 1 for rolls,
+and leaves unknown explicit values for the existing rejection gate.
+No change to judging, replay input or marker ownership rules.
+
+For measurable endpoint mismatches the report now includes signed
+candidate-minus-imported deltas, counts over 1 ms, max/median and the
+worst endpoint for heads AND tails, even when the gate rejects the chart.
+OSU reports a local half-row rounding diagnostic; consistency with that
+bound is not proof of exact native timing. Rejected geometry also gets a
+separate replay clock diagnostic, without granting credit. The 1 ms gate
+is unchanged. Summary counts simulated ordinary hold drops and geometry
+rejections by source format. A fresh real-profile run is required to
+measure recovery; the previous 271 unknown-subtype failures are not
+assumed to all be valid.
