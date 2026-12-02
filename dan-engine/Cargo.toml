@@ -1,0 +1,12 @@
+[package]
+name = "etterna-dan-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+chart-pipeline = { git = "https://github.com/aleju03/mania-hub", rev = "ed96e5341fa5d73d13dbccbb2556c1aedee14a68", default-features = false, features = ["jit"] }
+dan-core = { git = "https://github.com/aleju03/mania-hub", rev = "ed96e5341fa5d73d13dbccbb2556c1aedee14a68" }
+leoblack-ett = { git = "https://github.com/aleju03/mania-hub", rev = "ed96e5341fa5d73d13dbccbb2556c1aedee14a68", default-features = false, features = ["jit"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
