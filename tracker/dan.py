@@ -1,6 +1,7 @@
 """Phase 3: deterministic chart verdicts and reference OD, not player credit."""
 import argparse
 from collections import Counter, defaultdict
+from contextlib import nullcontext
 import hashlib
 import json
 import math
@@ -11,6 +12,7 @@ import time
 from .__main__ import import_profile
 from .profile import discover_profiles
 from .ssr import Engine, UPSTREAM_REV
+from .state import StateCache, digest, file_digest
 from .vendor import chart_loader as loader
 from .vendor.stepmania_timing import SSCWarpTiming, convert_sm_timing, sm_requires_warp_timing
 
@@ -195,6 +197,67 @@ class DanEngine(Engine):
         return result
 
 
+class DanStateCache(StateCache):
+    """Reuse the phase 2 cache schema without changing SSR counters."""
+    def __init__(self, path):
+        super().__init__(path)
+        self.hits["dan"] = 0
+        self.misses["dan"] = 0
+
+
+def cacheable_verdict(result, od, rate):
+    if not isinstance(result, dict):
+        return False
+    if (result.get("version") != VERSION or result.get("upstream_revision") != UPSTREAM_REV
+            or result.get("od") != od or result.get("rate") != rate
+            or result.get("supported") is not True or result.get("companella_pending") is not False
+            or result.get("category") not in ("rice", "ln", "hybrid", "unrated")
+            or not isinstance(result.get("structurally_eligible"), bool)
+            or "primary" not in result or "rice" not in result or "ln" not in result):
+        return False
+    for side in ("primary", "rice", "ln"):
+        half = result[side]
+        if half is not None and (not isinstance(half, dict)
+                or not isinstance(half.get("raw_dan"), (int, float))
+                or not math.isfinite(half["raw_dan"])
+                or half.get("family") not in ("rice", "ln")):
+            return False
+    msd = result.get("msd")
+    if not isinstance(msd, dict) or msd.get("etternaVersion") != "0.72.3":
+        return False
+    values = msd.get("values")
+    if not isinstance(values, dict) or not set(("Overall", "Stream", "Jumpstream",
+            "Handstream", "Stamina", "JackSpeed", "Chordjack", "Technical", "LN")) <= values.keys():
+        return False
+    return all(isinstance(v, (int, float)) and math.isfinite(v) and v >= 0
+               for v in values.values())
+
+
+class CachedDanEngine:
+    """Cache raw chart verdicts, not OD selection or player eligibility."""
+    def __init__(self, engine, state):
+        self.engine = engine
+        self.state = state
+        self.namespace = digest([file_digest(engine.path), VERSION, UPSTREAM_REV,
+                                 OD_POLICY, file_digest(__file__)])
+        self.engine_runs = 0
+
+    def estimate(self, source, od, rate):
+        # Source includes original text or exact normalized timing and notes.
+        key = digest([self.namespace, source, od, rate, True])
+        hit = self.state.get("dan", key)
+        if cacheable_verdict(hit, od, rate):
+            return hit
+        if hit is not None:
+            self.state.hits["dan"] -= 1
+            self.state.misses["dan"] += 1
+        self.engine_runs += 1
+        result = self.engine.estimate(source, od, rate)
+        if cacheable_verdict(result, od, rate):
+            self.state.put("dan", key, result)
+        return result
+
+
 def classify_one(chart, rates, engine):
     source = chart_source(chart)
     initial = None
@@ -250,6 +313,7 @@ def main():
     p.add_argument("--etterna", required=True, type=Path)
     p.add_argument("--profile", type=Path)
     p.add_argument("--cache", type=Path, help="read-only Etterna cache.db")
+    p.add_argument("--state-cache", type=Path, help="Separate persistent Tracker SQLite cache")
     p.add_argument("--engine", type=Path, default=default_dan_engine())
     p.add_argument("--output", required=True, type=Path)
     p.add_argument("--limit-charts", type=int, default=0, help="0 = all resolved charts")
@@ -265,29 +329,41 @@ def main():
         if len(candidates) != 1:
             p.error("Specify --profile")
         profile = candidates[0]
-    if output.is_relative_to(root) or output.exists():
-        p.error("use a new output file outside Etterna")
+    profile = profile.resolve()
+    engine_path = args.engine.resolve()
+    source_cache = (args.cache or root / "Cache" / "cache.db").resolve()
+    protected = (profile, source_cache, engine_path)
+    if output.is_relative_to(root) or output.exists() or output in protected:
+        p.error("use a new output file outside Etterna and separate from input files")
+    state_path = args.state_cache.resolve() if args.state_cache else None
+    if state_path and (state_path.is_relative_to(root) or state_path in (*protected, output)):
+        p.error("state cache must be outside Etterna and separate from inputs, engine and report")
     if not args.engine.is_file():
         p.error("build with cargo build --release --manifest-path dan-engine/Cargo.toml")
     start = time.perf_counter()
-    report = import_profile(root, profile, args.cache)
-    charts = report["charts"]
-    rates = defaultdict(set)
-    if args.played_rates:
-        for play in report["scores"]:
-            rates[play["chart_key"]].add(play["rate"])
-    selected = sample_keys(charts, args.limit_charts)
-    results = {}
-    with DanEngine(args.engine) as engine:
-        for i, key in enumerate(selected, 1):
-            chart = charts[key]
-            try:
-                results[key] = classify_one(chart, rates[key], engine)
-            except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
-                results[key] = {"status": "unresolved", "error": str(exc),
-                                "reference_od": None, "player_dan_credit": None}
-            if i % 20 == 0 or i == len(selected):
-                print(f"Dan: {i}/{len(selected)}", file=sys.stderr)
+    with DanStateCache(state_path) if state_path else nullcontext() as state:
+        report = import_profile(root, profile, args.cache, state=state)
+        charts = report["charts"]
+        rates = defaultdict(set)
+        if args.played_rates:
+            for play in report["scores"]:
+                rates[play["chart_key"]].add(play["rate"])
+        selected = sample_keys(charts, args.limit_charts)
+        results = {}
+        engine_runs = 0
+        with DanEngine(args.engine) as engine:
+            worker = CachedDanEngine(engine, state) if state else engine
+            for i, key in enumerate(selected, 1):
+                chart = charts[key]
+                try:
+                    results[key] = classify_one(chart, rates[key], worker)
+                except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
+                    results[key] = {"status": "unresolved", "error": str(exc),
+                                    "reference_od": None, "player_dan_credit": None}
+                if i % 20 == 0 or i == len(selected):
+                    print(f"Dan: {i}/{len(selected)}", file=sys.stderr)
+            engine_runs = worker.engine_runs if state else None
+        state_summary = state.summary() if state else None
     calculated = [r for r in results.values() if r["status"] == "calculated"]
     summary = {"resolved_input_charts": len(charts), "evaluated_charts": len(selected),
                "statuses": dict(Counter(r["status"] for r in results.values())),
@@ -299,6 +375,9 @@ def main():
                "candidate_charts_1x": sum(bool(r["rate_verdicts"]["1"]["chart_dan_candidate_sides"]) for r in calculated),
                "seconds": round(time.perf_counter() - start, 3),
                "player_dan_credit": None, "provisional": True}
+    if state_summary is not None:
+        summary["state_cache"] = state_summary
+        summary["dan_engine_runs"] = engine_runs
     with output.open("x", encoding="utf-8") as f:
         json.dump({"schema": VERSION, "upstream_revision": UPSTREAM_REV,
                    "summary": summary, "charts": results}, f, indent=2, allow_nan=False)
