@@ -5,6 +5,7 @@ from tracker.families import assign_families, geometry, equivalent
 from tracker.state import StateCache, CachedEngine, cached_normalizer
 from tracker.ssr import SKILLSETS, select_rating_plays
 from tracker.charts import Chart
+from tracker.validate_profile import stable_report, family_review
 
 
 def notes():
@@ -96,6 +97,37 @@ class CacheTests(unittest.TestCase):
                 c = normalizer(entry)
                 self.assertNotEqual(a["notes"], c["notes"])
                 self.assertEqual(db.misses["chart"], 2)
+
+    
+class AcceptanceTests(unittest.TestCase):
+    def test_only_instrumentation_is_ignored(self):
+        a = {"summary": {"state_cache": {"hits": 0}}, "ssr_summary": {"calc_runs": 5},
+             "scores": [{"score_key": "S", "ssr": {"goal": .98}}]}
+        b = {"summary": {"state_cache": {"hits": 1}}, "ssr_summary": {"calc_runs": 0},
+             "scores": [{"score_key": "S", "ssr": {"goal": .98}}]}
+        self.assertEqual(stable_report(a), stable_report(b))
+        b["scores"][0]["ssr"]["goal"] = .99
+        self.assertNotEqual(stable_report(a), stable_report(b))
+        self.assertIn("state_cache", a["summary"])
+
+    def test_family_audit_checks_pairs_and_pool(self):
+        a = notes()
+        b = [(c, h + 100, None if t is None else t + 100) for c, h, t in a]
+        report = {"charts": {"A": {"notes": a, "chart_family": "F"},
+                             "B": {"notes": b, "chart_family": "F"}},
+                  "scores": []}
+        for key, rate, score, overall in [("A", 1, "S1", 20), ("A", 1.1, "S2", 21),
+                                           ("B", 1, "S3", 22)]:
+            report["scores"].append({"chart_key": key, "chart_family": "F",
+                "score_key": score, "rate": rate,
+                "ssr": {"goal": .98, "values": {"Overall": overall}}})
+        rows, stats = family_review(report)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(stats["non_equivalent_pairs"], 0)
+        self.assertEqual(stats["selected_with_family_cap"], 2)
+        self.assertEqual(stats["selected_with_chartkey_cap_only"], 3)
+        report["charts"]["B"]["notes"] = [(3, 0, None)]
+        self.assertEqual(family_review(report)[1]["non_equivalent_pairs"], 1)
 
 
 if __name__ == "__main__":
