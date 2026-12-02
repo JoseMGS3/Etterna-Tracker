@@ -1,0 +1,178 @@
+"""Audit Etterna replay clocks against the original SM/SSC timing.
+
+No scores are rejudged. Compare independent chart timestamps with the
+recorded offset identity from Player::Step:
+    note_song_seconds = event_song_seconds - recorded_offset * rate
+TimingData::GetTimeFromRowFast subtracts global_offset * rate.
+The written header is a snapshot, not proof that offsets stayed fixed.
+"""
+import argparse
+from collections import Counter
+import json
+import math
+from pathlib import Path
+from statistics import median
+
+from .__main__ import import_profile
+from .profile import discover_profiles
+from .replay_events import load_input_timeline, inspect_timeline
+from .dan import chart_source
+from .state import StateCache
+from .vendor import chart_loader as loader
+from .vendor.stepmania_timing import (
+    SSCWarpTiming, convert_sm_timing, sm_requires_warp_timing, note_row,
+)
+
+
+def sm_row_clock(data, chart):
+    timing = data if data["format"] == "sm" else chart
+    if data["format"] == "sm":
+        native = data.get("xdc1_sm_timing")
+        if native is None and sm_requires_warp_timing(timing["bpms"], timing["stops"]):
+            native = {k: timing[k] for k in ("bpms", "stops", "delays", "offset")}
+        if native is not None:
+            native = convert_sm_timing(**native)
+    else:
+        native = chart.get("xdc1_warp_timing")
+    if native is None:
+        native = {k: timing[k] for k in ("bpms", "stops", "delays", "offset")}
+        native["warps"] = timing.get("warps", [])
+        native["fakes"] = timing.get("fakes", [])
+    if "error" in native:
+        raise ValueError(native["error"])
+    if not native["bpms"]:
+        raise ValueError("missing chart BPM")
+    clock = SSCWarpTiming(**native)
+    # Only anchor recorded events to actual source note heads. Exclude
+    # lifts, mines, tails and unjudgeable rows from this initial check.
+    anchors = {}
+    for beat, symbols in loader._parse_sm_rows(chart["note_data"]):
+        if len(symbols) != 4:
+            raise ValueError("not a 4K source")
+        if not clock.is_judgable(beat):
+            continue
+        row = note_row(beat)
+        for column, symbol in enumerate(symbols):
+            if symbol in ("1", "2", "4"):
+                key = (column, row)
+                if key in anchors:
+                    raise ValueError("duplicate source note row")
+                anchors[key] = clock.seconds(beat)
+    if not anchors:
+        raise ValueError("no playable source anchors")
+    return anchors
+
+
+def source_anchors(chart):
+    # Same strict source and file identity checks as the Dan estimator.
+    chart_source(chart)
+    if chart["format"] == "osu":
+        raise ValueError("osu loader row quantization not implemented")
+    data = loader.load_chart_file(Path(chart["path"]))
+    matches = [c for c in data["charts"] if c["index"] == chart["chart_index"]]
+    if len(matches) != 1:
+        raise ValueError("chart index unresolved")
+    import hashlib
+    if hashlib.sha256(Path(chart["path"]).read_bytes()).hexdigest() != chart["file_sha256"]:
+        raise ValueError("chart changed during clock import")
+    return sm_row_clock(data, matches[0])
+
+
+def clock_residuals(timeline, anchors):
+    """Report observed differences, never fit or apply a correction."""
+    raw = []
+    rows = set()
+    h = timeline.header
+    unmatched = 0
+    for e in timeline.events:
+        if not e.is_press or e.nearest_row < 0:
+            continue
+        key = (e.column, e.nearest_row)
+        expected = anchors.get(key)
+        if expected is None:
+            unmatched += 1
+            continue
+        observed = e.song_seconds - e.nearest_offset_seconds * h.rate
+        raw.append((observed - expected) * 1000)
+        rows.add(key)
+    out = {"anchors": len(raw), "unique_anchors": len(rows),
+           "unmatched_press_references": unmatched,
+           "header_global_offset_ms_at_rate": h.global_offset * h.rate * 1000,
+           "header_song_offset_seconds": h.song_offset}
+    if not raw:
+        return out
+    corrected = [r + out["header_global_offset_ms_at_rate"] for r in raw]
+    out.update(raw_median_ms=median(raw), raw_min_ms=min(raw), raw_max_ms=max(raw),
+               global_corrected_median_ms=median(corrected),
+               global_corrected_max_abs_ms=max(map(abs, corrected)),
+               global_corrected_within_1ms=sum(abs(r) <= 1 for r in corrected),
+               global_corrected_within_3ms=sum(abs(r) <= 3 for r in corrected))
+    return out
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--etterna", type=Path, required=True)
+    p.add_argument("--profile", type=Path)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--state-cache", type=Path)
+    args = p.parse_args()
+    root, output = args.etterna.resolve(), args.output.resolve()
+    profile = args.profile
+    if profile is None:
+        profiles = discover_profiles(root)
+        if len(profiles) != 1:
+            p.error("Specify --profile")
+        profile = profiles[0]
+    profile = profile.resolve()
+    if output.exists() or output.is_relative_to(root) or output == profile:
+        p.error("use a new output outside Etterna and the profile")
+    cache = args.state_cache.resolve() if args.state_cache else None
+    if cache and (cache.is_relative_to(root) or cache in (profile, output)):
+        p.error("state cache must be separate from Etterna, profile and output")
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    import zlib
+    with StateCache(cache) if cache else nullcontext() as state:
+        report = import_profile(root, profile, state=state)
+    clocks = {}
+    results = {}
+    for play in report["scores"]:
+        key = play["chart_key"]
+        result = {"chart_key": key, "rate": play["rate"], "player_dan_credit": None}
+        results[play["score_key"]] = result
+        try:
+            path = play["replay_paths"].get("InputDataCompressed")
+            if not path:
+                raise ValueError("compressed InputData unavailable")
+            path = Path(path).resolve()
+            if not path.is_relative_to(root / "Save"):
+                raise ValueError("input path outside Save")
+            timeline = load_input_timeline(path, SimpleNamespace(**play), compressed=True)
+            result["timeline"] = inspect_timeline(timeline, 4)
+            if key not in clocks:
+                chart = report["charts"].get(key)
+                try:
+                    clocks[key] = source_anchors(chart) if chart else "chart unavailable"
+                except (OSError, ValueError, KeyError, TypeError, IndexError, NotImplementedError) as exc:
+                    clocks[key] = str(exc)
+            anchors = clocks[key]
+            if isinstance(anchors, str):
+                raise ValueError(anchors)
+            result["clock"] = clock_residuals(timeline, anchors)
+            result["status"] = "measured" if result["clock"]["anchors"] else "no_anchors"
+        except (OSError, ValueError, EOFError, OverflowError, zlib.error) as exc:
+            result.update(status="unresolved", error=str(exc))
+    summary = {"scores": len(results),
+               "statuses": dict(Counter(r["status"] for r in results.values())),
+               "unresolved_reasons": dict(Counter(r["error"] for r in results.values() if "error" in r)),
+               "player_dan_credit": None}
+    with output.open("x", encoding="utf-8") as f:
+        json.dump({"schema": "replay-clock-audit-v1", "summary": summary,
+                   "scores": results}, f, indent=2, allow_nan=False)
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
