@@ -147,6 +147,8 @@ class ImportTests(unittest.TestCase):
                                              (2, 408, None), (3, 710, None)]}
         self.assertEqual(offset_equivalence(a, b), (8, 10))
         self.assertIsNone(offset_equivalence(a, {**b, "original_od": 8.5}))
+        self.assertEqual(offset_equivalence(a, {**b, "original_od": 8.5},
+                                            compare_od=False), (8, 10))
         altered = dict(b, notes=[(1, 108, 320), *b["notes"][1:]])
         self.assertIsNone(offset_equivalence(a, altered))
         altered = dict(b, notes=[*b["notes"][:2], (3, 408, None), b["notes"][3]])
@@ -168,6 +170,34 @@ class ImportTests(unittest.TestCase):
         self.assertTrue(any(v["offset_range_ms"] in ([8, 8], [-8, -8])
                             for v in chart["variants"]))
         self.assertEqual(report["summary"]["matched_4k_charts"], 1)
+
+    def test_resolve_equivalent_osu_and_sm_keeps_od_unresolved(self):
+        second = self.root / "copy.osu"
+        second.write_text(
+            "osu file format v14\n[General]\nMode:3\n[Difficulty]\n"
+            "CircleSize:4\nOverallDifficulty:8.5\n[HitObjects]\n"
+            "64,192,100,1,0,0:0:0:0:\n"
+            "192,192,600,128,0,1100:0:0:0:0:\n"
+            "448,192,1600,1,0,0:0:0:0:\n")
+        with closing(sqlite3.connect(self.cache)) as db, db:
+            db.execute("INSERT INTO steps VALUES('Xexample','copy.osu','','',3,5,1,'dance-single')")
+        report = import_profile(self.root, self.profile)
+        self.assertEqual(report["scores"][0]["chart_status"], "matched_geometry")
+        self.assertTrue(report["scores"][0]["chart_od_ambiguous"])
+        chart = report["charts"]["Xexample"]
+        self.assertIsNone(chart["reference_od"])
+        self.assertIsNone(chart["original_od"])
+        self.assertTrue(chart["od_ambiguous"])
+        self.assertEqual({v["original_od"] for v in chart["variants"]}, {None, 8.5})
+        self.assertIn("native SSR only", report["chart_issues"]["Xexample"][0])
+        self.assertEqual(report["summary"]["matched_4k_charts"], 1)
+        # Differing OD must not mask a genuine change of note geometry.
+        second.write_text(second.read_text().replace("448,192,1600", "320,192,1600"))
+        status, chart, issues = resolve_chart(build_index(self.root), "Xexample")
+        self.assertEqual(status, "ambiguous")
+        self.assertIsNone(chart)
+        self.assertIn("relative note timing or hold structure differs", issues)
+        self.assertIn("different OD policies or original OD values", issues)
 
     def test_resolve_duplicate_different_structure(self):
         second = self.root / "different.sm"

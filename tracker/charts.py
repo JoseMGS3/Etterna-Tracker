@@ -219,13 +219,14 @@ def normalize(entry):
 
 
 # Integer-ms conversion can round an otherwise constant shift differently.
-# Require every head and tail to fit one shift, and never merge differing OD.
+# Require every head and tail to fit one shift. OD can be checked separately
+# when matching geometry for the native MinaCalc SSR.
 MAX_OFFSET_SPREAD_MS = 2
 
 
-def offset_equivalence(a, b):
+def offset_equivalence(a, b, *, compare_od=True):
     """Return (min_shift, max_shift) for equivalent geometry, else None."""
-    if a["original_od"] != b["original_od"]:
+    if compare_od and a["original_od"] != b["original_od"]:
         return None
     if len(a["notes"]) != len(b["notes"]) or not a["notes"]:
         return None
@@ -270,28 +271,41 @@ def resolve_chart(index, key):
     if not successes:
         return "unresolved", None, errors
     # Require pairwise agreement; a chain of near-matches is not enough.
-    same = all(offset_equivalence(a, b) is not None
-               for i, a in enumerate(successes) for b in successes[i + 1:])
-    if not same:
+    same_geometry = all(offset_equivalence(a, b, compare_od=False) is not None
+                        for i, a in enumerate(successes) for b in successes[i + 1:])
+    od_ambiguous = len({c["original_od"] for c in successes}) > 1
+    if not same_geometry:
         details = [f"{c['path']} (index={c['chart_index']}, OD={c['original_od']}, "
                    f"notes={len(c['notes'])}, first={c['notes'][0]}, last={c['notes'][-1]})"
                    for c in successes]
-        reason = ("different OD policies or original OD values"
-                  if len({c["original_od"] for c in successes}) > 1
-                  else "relative note timing or hold structure differs")
+        reasons = ["relative note timing or hold structure differs"]
+        if od_ambiguous:
+            reasons.append("different OD policies or original OD values")
         return "ambiguous", None, errors + [
-            "Same ChartKey resolves to differing charts", reason] + details
+            "Same ChartKey resolves to differing charts", *reasons] + details
     if errors:
         return "unresolved", None, errors + ["Not all 4K candidates could be checked"]
     # Retain all source paths and timing shifts; canonical geometry is not
     # proof of the original played copy and must not be used blindly for replays.
     ordered = sorted(successes, key=lambda c: (c["path"], c["chart_index"] or 0))
-    chosen = ordered[0]
+    chosen = dict(ordered[0])
     chosen["variants"] = [
-        {**variant_metadata(c), "offset_range_ms": list(offset_equivalence(chosen, c))}
+        {**variant_metadata(c), "offset_range_ms": list(
+            offset_equivalence(chosen, c, compare_od=False))}
         for c in ordered
     ]
     chosen["source_ambiguous"] = len(ordered) > 1
+    chosen["od_ambiguous"] = od_ambiguous
+    if od_ambiguous:
+        # Canonical notes can feed native SSR, not establish the played OD.
+        # Keep the original OD of each source in its variant metadata.
+        chosen["reference_od"] = None
+        chosen["original_od"] = None
+        return "matched_geometry", chosen, [
+            "Equivalent geometry; played OD unresolved (native SSR only)",
+            *[f"{v['path']} (OD={v['original_od']}, shift={v['offset_range_ms']})"
+              for v in chosen["variants"]]
+        ]
     if len(ordered) > 1 and any(c["notes"] != chosen["notes"] for c in ordered[1:]):
         return "matched_offset", chosen, []
     return "matched_cache", chosen, errors
