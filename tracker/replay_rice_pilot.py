@@ -1,6 +1,7 @@
 """Pilot real-profile Rice replay simulations; no player Dan credit.
 
-Only taps (mines ignored), one unambiguous source, clock audit <=1ms, balanced inputs,
+Only taps and roll heads (mines ignored), one unambiguous source,
+clock audit <=1ms, balanced inputs,
 native-valid passed scores and clean played-rate Dan verdicts. This is a
 diagnostic, not proof of historical chart identity or osu! client parity.
 """
@@ -28,7 +29,7 @@ from .vendor import chart_loader as loader
 from .vendor.stepmania_timing import note_row
 from .vibro import interpret_vibro
 
-SCHEMA = "replay-rice-pilot-v2"
+SCHEMA = "replay-rice-pilot-v3"
 REFERENCE_ODS = (8, 8.5, 9)
 # These are pending geometry transformations, not additional user-approved
 # invalid-score modifiers. Do not pretend unknown transforms are verified.
@@ -60,17 +61,61 @@ def compare_heads(notes, anchors):
     return max(diffs)
 
 
+def simfile_roll_rows(rows):
+    """Preserve source roll identity; reject normal holds and malformed pairs."""
+    active, rolls, mines = {}, {}, set()
+    for beat, symbols in rows:
+        if len(symbols) != 4 or any(s not in "01M43" for s in symbols.upper()):
+            raise ValueError("pilot requires taps/mines/rolls (no lifts or normal holds)")
+        row = note_row(beat)
+        for col, symbol in enumerate(symbols.upper()):
+            key = (col, row)
+            if symbol == "M":
+                if key in mines:
+                    raise ValueError("duplicate source mine row")
+                mines.add(key)
+            elif symbol == "4":
+                if col in active:
+                    raise ValueError("overlapping rolls")
+                active[col] = row
+            elif symbol == "3":
+                if col not in active:
+                    raise ValueError("orphan roll tail")
+                start = active.pop(col)
+                if row <= start or (col, start) in rolls:
+                    raise ValueError("invalid roll span")
+                rolls[col, start] = row
+            elif symbol == "1" and col in active:
+                raise ValueError("tap overlaps roll")
+    if active:
+        raise ValueError("unclosed roll")
+    return mines, rolls
+
+
+def flatten_roll_heads(notes, anchors, rolls):
+    """Verify head type correspondence in lane order before removing tails."""
+    original = sorted(notes, key=lambda n: (n[0], n[1]))
+    rows = sorted(anchors, key=lambda k: (k[0], anchors[k]))
+    if len(original) != len(rows) or not rolls.keys() <= anchors.keys():
+        raise ValueError("roll/head geometry differs from import")
+    for (c, _, tail), key in zip(original, rows):
+        if c != key[0] or (tail is not None) != (key in rolls):
+            raise ValueError("roll head type differs from import")
+    flattened = [(c, h, None) for c, h, _ in original]
+    return flattened, compare_heads(flattened, anchors)
+
+
 def pure_tap_geometry(chart):
     if chart.get("source_ambiguous") or chart.get("od_ambiguous"):
         raise ValueError("ambiguous chart source")
     if chart.get("warnings") or chart.get("zero_duration_holds"):
         raise ValueError("chart normalization warnings")
     notes = chart["notes"]
-    if any(t is not None for _, _, t in notes):
-        raise ValueError("pilot requires pure taps")
     kind, original, _, _ = chart_source(chart)
-    mine_rows = set()
+    mine_rows, rolls = set(), {}
     if kind == "original_osu":
+        if any(t is not None for _, _, t in notes):
+            raise ValueError("pilot requires pure osu taps")
         lines = sections(original).get("HitObjects", [])
         if not lines or len(lines) != len(set(lines)):
             raise ValueError("duplicate or missing osu hit objects")
@@ -90,19 +135,12 @@ def pure_tap_geometry(chart):
         matches = [c for c in data["charts"] if c["index"] == chart["chart_index"]]
         if len(matches) != 1:
             raise ValueError("chart index unresolved")
-        for beat, symbols in loader._parse_sm_rows(matches[0]["note_data"]):
-            if len(symbols) != 4 or any(s not in "01M" for s in symbols.upper()):
-                raise ValueError("pilot requires simfile taps/mines (no lifts or holds)")
-            for col, symbol in enumerate(symbols.upper()):
-                if symbol == "M":
-                    key = (col, note_row(beat))
-                    if key in mine_rows:
-                        raise ValueError("duplicate source mine row")
-                    mine_rows.add(key)
+        mine_rows, rolls = simfile_roll_rows(
+            loader._parse_sm_rows(matches[0]["note_data"]))
     anchors = source_anchors(chart)
     if mine_rows.intersection(anchors):
         raise ValueError("source mine overlaps playable head")
-    maximum = compare_heads(notes, anchors)
+    _, maximum = flatten_roll_heads(notes, anchors, rolls)
     # SM/SSC: evaluate the unrounded row clock rather than integer-ms
     # normalization. OSU: retain original hit-object times (no fitted shift).
     if kind == "original_osu":
@@ -112,11 +150,12 @@ def pure_tap_geometry(chart):
     judge_notes = sorted(judge_notes, key=lambda n: (n[1], n[0]))
     if hashlib.sha256(Path(chart["path"]).read_bytes()).hexdigest() != chart["file_sha256"]:
         raise ValueError("chart changed during geometry validation")
-    return anchors, judge_notes, maximum, mine_rows
+    return anchors, judge_notes, maximum, mine_rows, rolls
 
 
-def validate_markers(timeline, anchors, mine_rows):
-    """Mine markers are evidence, not scored objects or fabricated misses."""
+def validate_markers(timeline, anchors, mine_rows, rolls=None):
+    """Ignore verified mine and roll-body markers; never invent input."""
+    rolls = rolls or {}
     ignored = 0
     for marker in timeline.markers:
         key = (marker.column, marker.row)
@@ -127,8 +166,16 @@ def validate_markers(timeline, anchors, mine_rows):
         elif marker.kind == "miss":
             if key not in anchors:
                 raise ValueError("unmatched miss marker")
+        elif marker.kind == "hold_drop":
+            # Native subtype 1 is Roll. Only accept markers inside a
+            # verified roll span in the same lane. No tail/body judgment.
+            if marker.note_subtype != 1 or not any(
+                c == marker.column and start <= marker.row <= end
+                for (c, start), end in rolls.items()
+            ):
+                raise ValueError("unmatched or non-roll hold marker")
         else:
-            raise ValueError("pilot requires no hold markers")
+            raise ValueError("unsupported replay marker")
     return ignored
 
 
@@ -189,8 +236,6 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 continue
             if geometry_modifiers(*mods):
                 raise ValueError("geometry-changing modifier pending validation")
-            if any(m.kind not in ("mine", "miss") for m in timeline.markers):
-                raise ValueError("pilot requires no hold markers")
             chart = report["charts"].get(ck)
             if not chart:
                 raise ValueError("chart unavailable")
@@ -202,11 +247,13 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             geometry = geometries[ck]
             if isinstance(geometry, str):
                 raise ValueError(geometry)
-            anchors, notes, maximum, mine_rows = geometry
+            anchors, notes, maximum, mine_rows, rolls = geometry
             result.update(format=chart["format"], geometry_max_delta_ms=maximum,
                           note_count=len(notes), file_sha256=chart["file_sha256"])
             result["source_mines"] = len(mine_rows)
-            result["ignored_mine_markers"] = validate_markers(timeline, anchors, mine_rows)
+            result["source_rolls"] = len(rolls)
+            result["ignored_mine_markers"] = validate_markers(timeline, anchors, mine_rows, rolls)
+            result["ignored_roll_drop_markers"] = sum(m.kind == "hold_drop" for m in timeline.markers)
             clock = clock_residuals(timeline, anchors, mine_rows=mine_rows)
             result["clock"] = clock
             # Check the clock/timeline before invoking the Dan engine.
@@ -231,7 +278,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 raise ValueError("pilot requires clean vibro verdict")
             result.update(od=od, od_source=verdict["od_source"],
                           chart_category=row["category"], raw_dan=row["primary"]["raw_dan"],
-                          reference_comparison=(rate == 1 and od in REFERENCE_ODS))
+                          reference_comparison=(rate == 1 and od in REFERENCE_ODS and not rolls))
             if reference_only and not result["reference_comparison"]:
                 result["status"] = "not_selected"
                 continue
@@ -249,6 +296,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                "reference_comparisons": dict(Counter(str(r["od"]) for r in results.values()
                    if r["status"] == "simulated" and r["reference_comparison"])),
                "simulated_scores_with_mines": sum(r["status"] == "simulated" and r["source_mines"] > 0 for r in results.values()),
+               "simulated_scores_with_rolls": sum(r["status"] == "simulated" and r["source_rolls"] > 0 for r in results.values()),
                "player_dan_credit": None}
     return {"schema": SCHEMA, "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
@@ -265,7 +313,7 @@ def main():
     p.add_argument("--node", default="node")
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--limit", type=int, default=0, help="0 = all eligible scores")
-    p.add_argument("--reference-only", action="store_true", help="only 1x OD8/8.5/9")
+    p.add_argument("--reference-only", action="store_true", help="only 1x OD8/8.5/9 without rolls")
     p.add_argument("--score-key", action="append", help="restrict to specific score keys")
     args = p.parse_args()
     root, output, upstream = args.etterna.resolve(), args.output.resolve(), args.upstream.resolve()

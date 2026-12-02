@@ -1,6 +1,7 @@
 import unittest
 from tracker.replay_rice_pilot import (compare_heads, geometry_modifiers,
-                                       reject_native, validate_markers)
+                                       reject_native, validate_markers, simfile_roll_rows,
+                                       flatten_roll_heads)
 from tracker.replay_events import InputEvent, InputMarker, InputHeader, InputTimeline
 from tracker.replay_clock import clock_residuals, invalid_score_modifiers
 
@@ -41,6 +42,38 @@ class RicePilotTests(unittest.TestCase):
         t = InputTimeline(h, events[:2] + (InputEvent(1, True, 2, 96, 0, 1, 0),),
                           ())
         self.assertEqual(clock_residuals(t, anchors, mine_rows=mines)["unmatched_press_references"], 1)
+
+    def test_rolls_as_single_taps(self):
+        mines, rolls = simfile_roll_rows([(0, "4100"), (1, "0M00"), (2, "3000")])
+        self.assertEqual(rolls, {(0, 0): 96})
+        self.assertEqual(mines, {(1, 48)})
+        anchors = {(0, 0): 1, (1, 0): 1}
+        flattened, maximum = flatten_roll_heads(
+            [(0, 1000, 2000), (1, 1000, None)], anchors, rolls)
+        self.assertEqual(flattened, [(0, 1000, None), (1, 1000, None)])
+        self.assertEqual(maximum, 0)
+        with self.assertRaisesRegex(ValueError, "type differs"):
+            flatten_roll_heads([(0, 1000, None), (1, 1000, 2000)], anchors, rolls)
+        for rows in ([(0, "2000"), (2, "3000")], [(0, "4000")],
+                     [(0, "3000")]):
+            with self.assertRaises(ValueError):
+                simfile_roll_rows(rows)
+        h = InputHeader("X", "S", 1, 0, 0, "nomods", 0, 3)
+        events = (InputEvent(0, True, 1, 0, 0, 2, 1),
+                  InputEvent(0, False, 1.05, 0, .05, 2, 1),
+                  InputEvent(0, True, 1.1, 0, .1, 2, 1),
+                  InputEvent(0, False, 1.15, 0, .15, 2, 1))
+        timeline = InputTimeline(h, events, (InputMarker("hold_drop", 48, 0, note_subtype=1),))
+        self.assertEqual(validate_markers(timeline, anchors, mines, rolls), 0)
+        from tracker.replay_judge import prepare_request
+        request = prepare_request(timeline, flattened, 8, clock_residuals(timeline, anchors),
+                                  chart_category="rice")
+        self.assertEqual(len(request["events"]), 4)
+        self.assertTrue(all(n[2] is None for n in request["notes"]))
+        for marker in (InputMarker("hold_drop", 48, 0, note_subtype=0),
+                       InputMarker("hold_drop", 97, 0, note_subtype=1)):
+            with self.assertRaisesRegex(ValueError, "non-roll"):
+                validate_markers(InputTimeline(h, events, (marker,)), anchors, mines, rolls)
 
     def test_nomines_policy(self):
         self.assertEqual(invalid_score_modifiers("NoMines", "nomines"), [])

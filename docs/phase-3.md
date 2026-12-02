@@ -278,7 +278,8 @@ validation against the osu! client.
 Run the read-only diagnostic with the existing native Dan engine, pinned
 Mania Hub checkout and separate Tracker state cache. For initial manual
 comparison to the user's custom windows, use `--reference-only` (1x,
-OD8/8.5/9). Omit that switch for all pure-tap eligible rates. Optional
+OD8/8.5/9 without rolls). Omit that switch for eligible Rice rates,
+including validated roll heads. Optional
 `--limit 12` limits successful simulations, not attempted scores;
 `--score-key` selects specific profile entries. The first sample is in
 profile order, not a stratified or statistically representative sample.
@@ -291,7 +292,8 @@ The pilot freshly imports the profile, checks all current-source heads
 against the independent row clock (<=1 ms), checks replay identity and
 clock residuals, checks native validity and sequence, and obtains the
 played-rate Dan verdict from the existing engine/cache. It intentionally
-excludes holds, mines, ambiguous sources and adjusted/unknown vibro.
+excludes normal holds, ambiguous sources and adjusted/unknown vibro.
+See the current mine/roll policy below.
 SM/SSC uses unrounded row-clock heads; OSU uses original hit-object
 milliseconds only when the candidate row clock agrees. This does not
 prove historical chart identity, exact Etterna OSU loader parity or
@@ -315,10 +317,16 @@ A score with NoMines is not automatically valid or credited. Mines
 remain part of the original Etterna score and source identity.
 This relaxes the earlier pure-tap pilot restriction on mines only.
 The existing phase 1 normalizer already pairs roll heads (4) with hold
-ends (3) exactly like holds (2) for chart difficulty. Real rolls require
-repeated presses; a literal LN simulation may penalize valid roll
-play. Keep roll source identity and actual input, but defer Dan replay
-credit for roll-containing charts until an explicit conversion policy
-is agreed and validated. Do not fabricate sustained input, omit roll
-notes or grant automatic credit. Normal holds still require the
-head/tail geometry gate. Lifts remain unsupported by this pilot.
+ends (3) exactly like holds (2) for chart difficulty. Under the revised
+user-approved accuracy policy, a roll becomes one tap at its head.
+No body or tail judgment, no extra judgments for repulses, no synthesized
+events. All actual inputs remain available to judge other nearby notes.
+Pilot v3 verifies source roll pairing and head type correspondence
+against normalized notes, accepts only roll-subtype drop markers inside
+the matching source span, and reports converted roll counts separately.
+Original chart difficulty and OD remain unchanged (rolls as LN geometry).
+Roll-containing scores are not reference comparisons to Custom Windows,
+whose hold weights differ; omit --reference-only to simulate eligible
+Rice charts containing rolls. Real normal holds, LN and Hybrid still
+require a separate integration. All simulated credit remains null.
+Lifts remain unsupported by this pilot.

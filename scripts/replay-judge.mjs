@@ -110,6 +110,12 @@ if (process.argv.includes("--self-test")) {
     global_offset:0,header_modifiers:"nomods",notes:[[0,1000,null]],
     events:[event(0,true,1000),event(0,false,1010)]};
   assert.equal(judge(base).accuracy_percent,100);
+  // A converted roll head is one tap; additional real presses do not
+  // generate another judgment or a hold-body/hold-tail penalty.
+  const rollHead = {...base,events:[event(0,true,1000),event(0,false,1050),
+    event(0,true,1100),event(0,false,1150)]};
+  assert.deepEqual(judge(rollHead).counts,[0,1,0,0,0,0,0]);
+  assert.deepEqual(judge({...rollHead,chart_category:"hybrid"}).counts,[0,1,0,0,0,0,0]);
   assert.deepEqual(judge({...base,events:[event(1,true,1000),event(1,false,1010)]}).counts,
     [0,0,0,0,0,0,1]);
   // Same 25 ms song-clock deviation is inside the 1.5x MAX window,
