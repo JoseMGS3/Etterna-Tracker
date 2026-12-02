@@ -21,6 +21,9 @@ def replay_paths(root, key):
         p = Path(root) / "Save" / name / key
         if p.is_file():
             result[name] = str(p)
+    compressed = Path(root) / "Save" / "InputData" / (key + "z")
+    if compressed.is_file():
+        result["InputDataCompressed"] = str(compressed)
     return result
 
 
