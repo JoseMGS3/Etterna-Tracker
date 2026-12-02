@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from tracker.profile import read_profile
-from tracker.charts import build_index, resolve_chart
+from tracker.charts import build_index, resolve_chart, resolve_path
 from tracker.__main__ import import_profile
 
 XML = """<Stats><PlayerScores><Chart Key="Xexample" Song="Test">
@@ -96,6 +96,21 @@ class ImportTests(unittest.TestCase):
         scores, issues = read_profile(self.profile)
         self.assertEqual(scores[0].song, "曲 é")
         self.assertEqual(issues, [])
+
+    def test_virtual_song_paths(self):
+        path = self.root / "Songs" / "Pack" / "Song" / "chart.sm"
+        path.parent.mkdir(parents=True)
+        path.write_text(SM)
+        for cached_path in ("/Songs/Pack/Song/chart.sm",
+                            r"\Songs\Pack\Song\chart.sm",
+                            "Songs/Pack/Song/chart.sm"):
+            with self.subTest(path=cached_path):
+                with closing(sqlite3.connect(self.cache)) as db, db:
+                    db.execute("UPDATE steps SET STEPFILENAME=?", (cached_path,))
+                status, chart, issues = resolve_chart(build_index(self.root), "Xexample")
+                self.assertEqual(status, "matched_cache", issues)
+                self.assertEqual(Path(chart["path"]), path.resolve())
+        self.assertEqual(resolve_path(self.root, str(path.resolve())), path.resolve())
 
     def test_matching_and_hold(self):
         status, chart, issues = resolve_chart(build_index(self.root), "Xexample")

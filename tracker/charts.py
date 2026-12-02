@@ -36,12 +36,21 @@ def norm(value):
 
 
 def resolve_path(root, filename):
-    p = Path(str(filename or "").replace("\\", "/"))
     if not filename:
         raise ValueError("Cache row has no step filename")
-    if p.is_absolute() and p.is_file():
+    raw = str(filename).replace("\\", "/")
+    p = Path(raw)
+    # Etterna's virtual paths start at the installation root, not the drive.
+    # Strip the virtual root before constructing a platform-specific Path.
+    if raw.startswith("/") and not raw.startswith("//"):
+        if p.is_absolute() and p.is_relative_to(Path(root)):
+            return p
+        return Path(root) / raw.lstrip("/")
+    if p.is_absolute():
         return p
-    return Path(root) / str(p).lstrip("/")
+    if p.drive:
+        raise ValueError("Drive-relative step filename is ambiguous")
+    return Path(root) / p
 
 
 def damaged_text(value):
