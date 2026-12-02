@@ -330,3 +330,27 @@ whose hold weights differ; omit --reference-only to simulate eligible
 Rice charts containing rolls. Real normal holds, LN and Hybrid still
 require a separate integration. All simulated credit remains null.
 Lifts remain unsupported by this pilot.
+
+### Phase 3.7: full-profile pilot
+
+```powershell
+python -m tracker.replay_profile --etterna "$Etterna" --profile "$Profile" --upstream reference-mania-hub --state-cache tracker-state.sqlite3 --output replay-profile-pilot.json
+```
+
+No rate filter unless explicitly requested. The previous Rice CLI remains
+available. The new geometry gate compares every playable source head and
+normal hold/roll tail with the imported chart (<=1 ms), retaining
+unrounded SM/SSC row times or original OSU object times. OSU holds need
+explicit current Save/Preferences.ini LiftsOnOsuHolds=0/false and the
+native candidate row clock must agree on heads AND tails; this is not
+proof of historical preferences or shared OSU song timing. Warps/fakes
+intersecting holds, malformed or overlapping geometry, lifts, unresolved
+native markers, and failed clock/sequence/eligibility gates stay pending.
+Fake objects and mines are ignored; roll heads are taps for scoring only.
+Native hold-drop markers are checked for ownership, never substituted
+for key releases. All original events reach the upstream judge. Mode
+comes from played-rate Dan verdict: Rice V1, LN/Hybrid V2. Chart geometry
+for difficulty/OD remains unchanged. Report includes per-score source
+hold/roll counts, tail delta, metadata, categories and judgment totals.
+No player credit or rating. Passing the gate is provisional, not proof
+of osu client parity or historical chart/tail identity.

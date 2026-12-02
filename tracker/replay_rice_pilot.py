@@ -191,7 +191,10 @@ def reject_native(play):
 
 
 def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
-          selected_keys=None):
+          selected_keys=None, full=False):
+    if full:
+        from .replay_geometry import full_geometry, osu_lifts_disabled, validate_full_markers
+        lifts_disabled = osu_lifts_disabled(root)
     plays = report["scores"]
     rates = defaultdict(set)
     for p in plays:
@@ -241,19 +244,31 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 raise ValueError("chart unavailable")
             if ck not in geometries:
                 try:
-                    geometries[ck] = pure_tap_geometry(chart)
+                    geometries[ck] = (full_geometry(chart, lifts_disabled=lifts_disabled)
+                                      if full else pure_tap_geometry(chart))
                 except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
                     geometries[ck] = str(exc)
             geometry = geometries[ck]
             if isinstance(geometry, str):
                 raise ValueError(geometry)
-            anchors, notes, maximum, mine_rows, rolls = geometry
+            if full:
+                anchors, notes = geometry.anchors, geometry.notes
+                maximum, mine_rows, rolls = geometry.head_delta_ms, geometry.mines, geometry.rolls
+                result["geometry_tail_max_delta_ms"] = geometry.tail_delta_ms
+                result.update(validate_full_markers(timeline, geometry))
+                if timeline.header.rate != rate:
+                    raise ValueError("profile and replay rate differ")
+            else:
+                anchors, notes, maximum, mine_rows, rolls = geometry
+                result["ignored_mine_markers"] = validate_markers(timeline, anchors, mine_rows, rolls)
+                result["ignored_roll_drop_markers"] = sum(m.kind == "hold_drop" for m in timeline.markers)
             result.update(format=chart["format"], geometry_max_delta_ms=maximum,
-                          note_count=len(notes), file_sha256=chart["file_sha256"])
-            result["source_mines"] = len(mine_rows)
-            result["source_rolls"] = len(rolls)
-            result["ignored_mine_markers"] = validate_markers(timeline, anchors, mine_rows, rolls)
-            result["ignored_roll_drop_markers"] = sum(m.kind == "hold_drop" for m in timeline.markers)
+                          note_count=len(notes), file_sha256=chart["file_sha256"],
+                          source_mines=len(mine_rows), source_rolls=len(rolls),
+                          source_holds=sum(t is not None for _, _, t in notes),
+                          chart_name=chart.get("chart_name"), description=chart.get("description"),
+                          difficulty=chart.get("difficulty"), date_time=play.get("date_time"),
+                          wife_score=play.get("wife_score"))
             clock = clock_residuals(timeline, anchors, mine_rows=mine_rows)
             result["clock"] = clock
             # Check the clock/timeline before invoking the Dan engine.
@@ -271,24 +286,27 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             if verdict["od_source"].startswith("fallback"):
                 raise ValueError("reference OD unresolved")
             row = verdict["rate_verdicts"].get(format(rate, ".15g"))
-            if not row or row["category"] != "rice" or "rice" not in row["chart_dan_candidate_sides"]:
-                raise ValueError("not an eligible Rice verdict at played rate")
+            categories = ("rice", "ln", "hybrid") if full else ("rice",)
+            if (not row or row["category"] not in categories
+                    or not row["chart_dan_candidate_sides"]):
+                raise ValueError("not an eligible verdict at played rate")
             vibro = interpret_vibro(row)["vibro_display_status"]
             if vibro != "clean":
                 raise ValueError("pilot requires clean vibro verdict")
             result.update(od=od, od_source=verdict["od_source"],
                           chart_category=row["category"], raw_dan=row["primary"]["raw_dan"],
-                          reference_comparison=(rate == 1 and od in REFERENCE_ODS and not rolls))
+                          reference_comparison=(rate == 1 and od in REFERENCE_ODS and not rolls
+                                                and not result["source_holds"] and row["category"] == "rice"))
             if reference_only and not result["reference_comparison"]:
                 result["status"] = "not_selected"
                 continue
-            request = prepare_request(timeline, notes, od, clock, chart_category="rice",
+            request = prepare_request(timeline, notes, od, clock, chart_category=row["category"],
                                       profile_modifiers=play.get("modifiers"))
             response = judge.judge(request)
             result.update(status="simulated", simulation=response)
             simulated += 1
             if simulated % 20 == 0:
-                print(f"Rice pilot: {simulated} simulated", file=sys.stderr)
+                print(f"Replay pilot: {simulated} simulated", file=sys.stderr)
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError, EOFError, zlib.error) as exc:
             result["reason"] = str(exc)
     summary = {"considered": len(results), "statuses": dict(Counter(r["status"] for r in results.values())),
@@ -298,12 +316,21 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                "simulated_scores_with_mines": sum(r["status"] == "simulated" and r["source_mines"] > 0 for r in results.values()),
                "simulated_scores_with_rolls": sum(r["status"] == "simulated" and r["source_rolls"] > 0 for r in results.values()),
                "player_dan_credit": None}
-    return {"schema": SCHEMA, "upstream_revision": UPSTREAM_REV, "provisional": True,
+    if full:
+        good = [r for r in results.values() if r["status"] == "simulated"]
+        summary.update(simulated_categories=dict(Counter(r["chart_category"] for r in good)),
+                       simulated_formats=dict(Counter(r["format"] for r in good)),
+                       simulated_scores_with_holds=sum(r["source_holds"] > 0 for r in good),
+                       simulated_hold_objects=sum(r["source_holds"] for r in good),
+                       total_judgments=sum(r["simulation"]["total_judgments"] for r in good),
+                       osu_lifts_disabled_current=lifts_disabled)
+    return {"schema": "replay-profile-pilot-v1" if full else SCHEMA,
+            "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__)
+def main(*, full=False):
+    p = argparse.ArgumentParser(description="Full profile replay pilot" if full else __doc__)
     p.add_argument("--etterna", type=Path, required=True)
     p.add_argument("--profile", type=Path)
     p.add_argument("--cache", type=Path)
@@ -341,7 +368,7 @@ def main():
             worker = CachedDanEngine(native, state) if state else native
             result = pilot(report, root, worker, judge, limit=args.limit,
                            reference_only=args.reference_only,
-                           selected_keys=set(args.score_key or ()))
+                           selected_keys=set(args.score_key or ()), full=full)
     with output.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, indent=2, ensure_ascii=True, allow_nan=False)
     print(json.dumps(result["summary"], indent=2))

@@ -56,7 +56,7 @@ def mark_modifier_policy(result, *modifier_strings):
     result["player_dan_credit"] = None
 
 
-def sm_row_clock(data, chart):
+def sm_timing_clock(data, chart):
     timing = data if data["format"] == "sm" else chart
     if data["format"] == "sm":
         native = data.get("xdc1_sm_timing")
@@ -74,7 +74,11 @@ def sm_row_clock(data, chart):
         raise ValueError(native["error"])
     if not native["bpms"]:
         raise ValueError("missing chart BPM")
-    clock = SSCWarpTiming(**native)
+    return SSCWarpTiming(**native)
+
+
+def sm_row_clock(data, chart):
+    clock = sm_timing_clock(data, chart)
     # Only anchor recorded events to actual source note heads. Exclude
     # lifts, mines, tails and unjudgeable rows from this initial check.
     anchors = {}

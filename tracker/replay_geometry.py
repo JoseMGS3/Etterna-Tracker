@@ -1,0 +1,242 @@
+"""Strict full-replay geometry gate. No historical identity claim.
+
+SM/SSC: use independent native-candidate row clock for both endpoints.
+OSU: preserve original hit object timestamps, only accept source objects
+whose native-candidate endpoints agree within 1ms. OSU holds additionally
+require explicit current LiftsOnOsuHolds=false; old settings are unknown.
+"""
+from dataclasses import dataclass
+import hashlib
+import math
+from pathlib import Path
+
+from .dan import chart_source
+from .replay_clock import sm_timing_clock, source_anchors
+from .replay_osu_clock import sections, native_stoi, osu_bpms, ms_to_row, f32
+from .vendor import chart_loader as loader
+from .vendor.stepmania_timing import note_row, SSCWarpTiming
+
+
+@dataclass
+class Geometry:
+    anchors: dict
+    notes: list
+    mines: set
+    rolls: dict
+    holds: dict
+    head_delta_ms: float
+    tail_delta_ms: float
+
+
+def compare_geometry(imported, objects):
+    """Objects: (lane, head_ms, tail_ms, subtype); subtype None/hold/roll."""
+    imported = sorted(imported, key=lambda n: (n[0], n[1]))
+    objects = sorted(objects, key=lambda n: (n[0], n[1]))
+    if not imported or len(imported) != len(objects):
+        raise ValueError("source object count differs from import")
+    head_max = tail_max = 0.0
+    for (c, h, t), (col, head, tail, subtype) in zip(imported, objects):
+        if c != col or (t is None) != (tail is None):
+            raise ValueError("source lane or note type differs from import")
+        delta = abs(h - head)
+        if not math.isfinite(delta) or delta > 1.000001:
+            raise ValueError("chart head geometry differs by over 1ms")
+        head_max = max(head_max, delta)
+        if tail is not None:
+            delta = abs(t - tail)
+            if not math.isfinite(delta) or delta > 1.000001 or tail <= head:
+                raise ValueError("chart tail geometry differs by over 1ms or invalid duration")
+            tail_max = max(tail_max, delta)
+    return head_max, tail_max
+
+
+def simfile_objects(rows, clock):
+    """Return source row identities and independent head/tail clock."""
+    active, heads, mines, rolls, holds, objects = {}, {}, set(), {}, {}, []
+    occupied = set()
+    for beat, raw in rows:
+        symbols = raw.upper()
+        if len(symbols) != 4 or any(s not in "01234MF" for s in symbols):
+            raise ValueError("unsupported simfile symbol (including lifts)")
+        row = note_row(beat)
+        for c, symbol in enumerate(symbols):
+            if symbol == "0":
+                continue
+            key = (c, row)
+            if key in occupied:
+                raise ValueError("duplicate source row")
+            occupied.add(key)
+            if symbol == "M":
+                mines.add(key)
+            elif symbol == "F":
+                continue
+            elif symbol in ("1", "2", "4"):
+                if c in active:
+                    raise ValueError("overlapping source notes")
+                playable = clock.is_judgable(beat)
+                time = clock.seconds(beat)
+                if symbol == "1":
+                    if playable:
+                        heads[key] = time
+                        objects.append((c, time * 1000, None, None))
+                else:
+                    active[c] = (row, time, symbol, playable)
+            elif symbol == "3":
+                if c not in active:
+                    raise ValueError("orphan hold/roll tail")
+                start, time, kind, playable = active.pop(c)
+                if row <= start:
+                    raise ValueError("invalid source hold/roll span")
+                if not playable:
+                    # No hidden hold re-entry assumptions across unjudgeable rows.
+                    raise ValueError("unjudgeable hold/roll head")
+                if not clock.is_judgable(beat):
+                    raise ValueError("unjudgeable hold/roll tail")
+                if any(a <= row and b > start for a, b in
+                       (*clock.warps.items(), *clock.fakes.items())):
+                    raise ValueError("hold/roll intersects warp or fake segment")
+                tail = clock.seconds(beat)
+                if tail <= time:
+                    raise ValueError("nonpositive hold/roll duration")
+                heads[c, start] = time
+                spans = holds if kind == "2" else rolls
+                spans[c, start] = row
+                objects.append((c, time * 1000, tail * 1000,
+                                "hold" if kind == "2" else "roll"))
+    if active:
+        raise ValueError("unclosed source hold/roll")
+    return heads, mines, rolls, holds, objects
+
+
+def osu_objects(text, *, lifts_disabled=False):
+    data = sections(text)
+    lines = data.get("HitObjects", [])
+    if not lines or len(lines) != len(set(lines)):
+        raise ValueError("duplicate or missing osu objects")
+    if len({line.split(":", 1)[0] for line in lines}) != len(lines):
+        raise ValueError("osu native object key collision")
+    original = []
+    for line in lines:
+        fields = line.split(",")
+        if len(fields) < 5:
+            raise ValueError("invalid osu object")
+        kind = native_stoi(fields[3])
+        x, head = native_stoi(fields[0]), native_stoi(fields[2])
+        if not 0 <= x < 512:
+            raise ValueError("invalid osu lane")
+        if kind == 128:
+            if len(fields) < 6:
+                raise ValueError("missing osu hold end")
+            tail = native_stoi(fields[5])
+            if not lifts_disabled:
+                raise ValueError("osu holds require explicit LiftsOnOsuHolds=0")
+            if tail <= head:
+                raise ValueError("nonpositive osu hold duration")
+        elif kind & 1 and not kind & 128:
+            tail = None
+        else:
+            raise ValueError("unsupported osu object type")
+        original.append((x // 128, head, tail))
+    first = min(h for _, h, _ in original)
+    bpms = osu_bpms(data.get("TimingPoints", []))
+    clock = SSCWarpTiming(bpms=[(r / 48, bpm) for r, bpm in sorted(bpms.items())],
+                          stops=[], delays=[], warps=[], offset=-f32(first / 1000))
+    anchors, holds, candidate, last = {}, {}, [], {}
+    for c, h, t in sorted(original, key=lambda n: (n[0], n[1])):
+        row = ms_to_row(h - first, bpms)
+        end = row if t is None else ms_to_row(t - first, bpms)
+        if c in last and row <= last[c]:
+            raise ValueError("osu native row overlap or collision")
+        if t is not None and end <= row:
+            raise ValueError("osu hold collapses in native rows")
+        last[c] = end
+        time = clock.seconds(row / 48)
+        anchors[c, row] = time
+        if t is not None:
+            holds[c, row] = end
+        candidate.append((c, time * 1000,
+                          None if t is None else clock.seconds(end / 48) * 1000,
+                          None if t is None else "hold"))
+    return anchors, holds, original, candidate
+
+
+def osu_lifts_disabled(root):
+    """Read current preference only; never change installation settings."""
+    path = Path(root) / "Save" / "Preferences.ini"
+    if not path.is_file():
+        return False
+    try:
+        rows = path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError):
+        return False
+    values = [s.split("=", 1)[1].strip().casefold() for s in rows
+              if "=" in s and s.split("=", 1)[0].strip().casefold() == "liftsonosuholds"]
+    return len(values) == 1 and values[0] in ("0", "false")
+
+
+def full_geometry(chart, *, lifts_disabled=False):
+    if chart.get("source_ambiguous") or chart.get("od_ambiguous"):
+        raise ValueError("ambiguous chart source")
+    if chart.get("warnings") or chart.get("zero_duration_holds"):
+        raise ValueError("chart normalization warnings")
+    kind, original, _, _ = chart_source(chart)
+    mines, rolls = set(), {}
+    if kind == "original_osu":
+        anchors, holds, raw, objects = osu_objects(original, lifts_disabled=lifts_disabled)
+        if sorted(raw, key=lambda n: (n[0], n[1])) != sorted(
+                (tuple(n) for n in chart["notes"]), key=lambda n: (n[0], n[1])):
+            raise ValueError("original osu geometry differs from import")
+        if anchors != source_anchors(chart):
+            raise ValueError("osu head clock disagrees with independent audit")
+        notes = raw
+    else:
+        data = loader.load_chart_file(Path(chart["path"]))
+        matches = [c for c in data["charts"] if c["index"] == chart["chart_index"]]
+        if len(matches) != 1:
+            raise ValueError("chart index unresolved")
+        selected = matches[0]
+        anchors, mines, rolls, holds, objects = simfile_objects(
+            loader._parse_sm_rows(selected["note_data"]), sm_timing_clock(data, selected))
+        if anchors != source_anchors(chart):
+            raise ValueError("simfile head clock disagrees with independent audit")
+        notes = [(c, h, t if subtype == "hold" else None)
+                 for c, h, t, subtype in objects]
+    head_delta, tail_delta = compare_geometry(chart["notes"], objects)
+    if mines.intersection(anchors):
+        raise ValueError("source mine overlaps playable head")
+    if hashlib.sha256(Path(chart["path"]).read_bytes()).hexdigest() != chart["file_sha256"]:
+        raise ValueError("chart changed during geometry validation")
+    return Geometry(anchors, sorted(notes, key=lambda n: (n[1], n[0])),
+                    mines, rolls, holds, head_delta, tail_delta)
+
+
+def validate_full_markers(timeline, geometry):
+    """Validate native marker ownership; judgment uses raw inputs, not markers."""
+    counts = {"ignored_mine_markers": 0, "ignored_roll_drop_markers": 0,
+              "native_hold_drop_markers": 0}
+    for e in timeline.events:
+        if e.nearest_row >= 0 and e.note_type == 5:
+            raise ValueError("lift reference unsupported")
+    for m in timeline.markers:
+        key = (m.column, m.row)
+        if m.kind == "mine" and key in geometry.mines:
+            counts["ignored_mine_markers"] += 1
+        elif m.kind == "miss" and key in geometry.anchors:
+            expected_type = 2 if key in geometry.holds or key in geometry.rolls else 1
+            if m.note_type != expected_type:
+                raise ValueError("miss marker note type differs from source")
+            if expected_type == 2 and m.note_subtype != int(key in geometry.rolls):
+                raise ValueError("miss marker hold subtype differs from source")
+        elif m.kind == "hold_drop":
+            if m.note_subtype not in (0, 1):
+                raise ValueError("unknown hold drop subtype")
+            spans = geometry.rolls if m.note_subtype == 1 else geometry.holds
+            owners = sum(c == m.column and start <= m.row <= end
+                         for (c, start), end in spans.items())
+            if owners != 1:
+                raise ValueError("hold drop marker ownership unresolved")
+            counts["ignored_roll_drop_markers" if m.note_subtype == 1
+                   else "native_hold_drop_markers"] += 1
+        else:
+            raise ValueError("unmatched replay marker")
+    return counts
