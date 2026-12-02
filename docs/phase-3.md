@@ -205,7 +205,11 @@ The report also contains 6 scores with Left, 1 Right, 1 NoHolds, and
 Use a new output filename (e.g. replay-clock-audit-v3.json);
 the report structure remains replay-clock-audit-v2.
 
-### ScoreV2 diagnostic worker (initial integration)
+### Replay diagnostic worker (ScoreV1/ScoreV2)
+
+Ordinary 4K Dan credit uses the upstream Rice 96% stable / LN 97% V2
+bars, with reduced credit down to 91% in either currency. Credit is
+not yet implemented; these are the intended unmodified upstream rules.
 
 The worker scripts/replay-judge.mjs loads the original MIT-licensed
 mania-replay-judgement.ts from the pinned upstream Git object, strips
@@ -218,7 +222,17 @@ The Python adapter tracker/replay_judge.py requires a passing clock
 diagnostic and exact unshifted song-clock notes provided by the caller.
 It preserves raw event seconds; the worker adds global_offset * rate
 then converts to milliseconds, with upstream rate-scaled hit windows
-and stable-scorev2 rules. No rate division, invented release, legacy
+and category-selected mechanics. The user-approved Etterna policy uses
+the verified Dan verdict category at the played rate: rice -> stable
+(ScoreV1), ln/hybrid -> stable-scorev2. Unrated or missing categories
+are rejected, never guessed from hold ratio or accuracy. This is our
+Etterna adaptation, not upstream's original client/mod detection.
+The worker returns both stable and ScoreV2 accuracy currencies from
+the selected counts; no second simulation or best-of-mode selection.
+Hybrid secondary credit, if eligible under upstream rules, uses the
+appropriate currency. Expected judgment count is one per object in
+stable, one per tap and two per hold in ScoreV2. Protocol v2.
+No rate division, invented release, legacy
 frame rounding or simulated sampling. Nonmonotonic or unbalanced
 input, forbidden modifiers, ambiguous lane overlaps and missing
 judgment components are rejected. Exact simultaneous input order

@@ -1,4 +1,4 @@
-"""Diagnostic bridge from InputData to the pinned Mania Tracker ScoreV2 worker.
+"""Diagnostic bridge from InputData to the pinned Mania Tracker replay judge.
 
 The caller must supply exact, chronological, unshifted song-clock notes
 (column, head_ms, tail_ms_or_None) and a freshly measured clock diagnostic.
@@ -13,12 +13,22 @@ import subprocess
 from .replay_clock import invalid_score_modifiers
 from .replay_events import inspect_timeline
 
-VERSION = "replay-judge-v1"
+VERSION = "replay-judge-v2"
 UPSTREAM_REV = "ed96e5341fa5d73d13dbccbb2556c1aedee14a68"
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "replay-judge.mjs"
 
 
-def prepare_request(timeline, notes, od, clock, *, profile_modifiers=None):
+def scoring_mode(chart_category):
+    """Use the verified category of the played-rate Dan verdict."""
+    if chart_category == "rice":
+        return "stable"
+    if chart_category in ("ln", "hybrid"):
+        return "stable-scorev2"
+    raise ValueError("missing or unsupported chart classification")
+
+
+def prepare_request(timeline, notes, od, clock, *, chart_category, profile_modifiers=None):
+    scoring_mode(chart_category)
     header = timeline.header
     if not (math.isfinite(header.rate) and 0.4 < header.rate < 2.5):
         raise ValueError("unsupported rate")
@@ -38,6 +48,7 @@ def prepare_request(timeline, notes, od, clock, *, profile_modifiers=None):
         raise ValueError("unsupported input sequence")
     return {
         "clock": "unshifted_song_ms", "key_count": 4,
+        "chart_category": chart_category,
         "rate": header.rate, "od": od, "global_offset": header.global_offset,
         "header_modifiers": header.modifiers, "profile_modifiers": profile_modifiers,
         "notes": list(notes),
@@ -89,9 +100,14 @@ class ReplayJudge:
         if "error" in result:
             raise ValueError(result["error"])
         counts = result.get("counts")
-        expected = sum(1 if n[2] is None else 2 for n in request["notes"])
+        mode = scoring_mode(request["chart_category"])
+        expected = sum(2 if n[2] is not None and mode == "stable-scorev2" else 1
+                       for n in request["notes"])
         accuracy = result.get("accuracy_percent")
-        if (result.get("accuracy_mode") != "stable-scorev2"
+        v1 = result.get("accuracy_v1_percent")
+        v2 = result.get("accuracy_v2_percent")
+        if (result.get("accuracy_mode") != mode
+                or result.get("chart_category") != request["chart_category"]
                 or result.get("status") != "simulated"
                 or result.get("rate") != request["rate"]
                 or result.get("od") != request["od"]
@@ -99,8 +115,9 @@ class ReplayJudge:
                 or any(type(c) is not int or c < 0 for c in counts)
                 or counts[0] != 0 or sum(counts) != expected
                 or result.get("total_judgments") != expected
-                or not isinstance(accuracy, (int, float))
-                or not math.isfinite(accuracy) or not 0 <= accuracy <= 100
+                or any(not isinstance(v, (int, float)) or not math.isfinite(v)
+                       or not 0 <= v <= 100 for v in (accuracy, v1, v2))
+                or accuracy != (v1 if mode == "stable" else v2)
                 or "player_dan_credit" not in result
                 or result["player_dan_credit"] is not None):
             raise ValueError("invalid replay judge response")

@@ -1,4 +1,4 @@
-// ScoreV2 diagnostic worker. Node >=22.13; no npm dependencies.
+// Category-selected ScoreV1/ScoreV2 diagnostic worker. Node >=22.13; no npm dependencies.
 // Upstream MIT: https://github.com/aleju03/mania-hub/blob/ed96e5341fa5d73d13dbccbb2556c1aedee14a68/LICENSE
 // Execute the immutable reference source directly from its Git object.
 // Notes must be on the unshifted 1x song clock, milliseconds.
@@ -10,7 +10,7 @@ import readline from "node:readline";
 import assert from "node:assert/strict";
 
 const REV = "ed96e5341fa5d73d13dbccbb2556c1aedee14a68";
-const VERSION = "replay-judge-v1";
+const VERSION = "replay-judge-v2";
 const root = process.argv[2];
 if (!root) throw Error("Usage: node scripts/replay-judge.mjs <mania-hub checkout> [--self-test]");
 const src = execFileSync("git", ["-C", root, "show",
@@ -30,6 +30,9 @@ function finite(v) {
 function judge(r) {
   if (!r || r.clock !== "unshifted_song_ms" || r.key_count !== 4)
     throw Error("expected 4K unshifted song clock");
+  const category = r.chart_category;
+  if (!["rice", "ln", "hybrid"].includes(category))
+    throw Error("missing or unsupported chart classification");
   const rate = finite(r.rate), od = finite(r.od), offset = finite(r.global_offset);
   if (!(rate > 0.4 && rate < 2.5) || od < 0 || od > 10)
     throw Error("unsupported rate or OD");
@@ -75,7 +78,7 @@ function judge(r) {
   });
   if (state !== 0) throw Error("unreleased key at end of recorded input");
   // No fabricated releases, sampled frames, sorting of input or rate division.
-  const ruleset = getManiaReplayRuleset(false, ["SV2"], false, rate);
+  const ruleset = getManiaReplayRuleset(false, category === "rice" ? [] : ["SV2"], false, rate);
   const windows = getManiaReplayHitWindows(od, ruleset);
   const end = notes.reduce((m,n) => Math.max(m,n.endTime), -Infinity);
   const segments = buildReplaySegments(frames, 4, Math.max(last,end + windows.miss * 1.5));
@@ -89,18 +92,21 @@ function judge(r) {
     }
   }
   const total = counts.reduce((a,b)=>a+b,0);
-  const expected = notes.reduce((a,n)=>a+(n.isHold?2:1),0);
+  const expected = notes.reduce((a,n)=>a+(n.isHold && category !== "rice" ? 2 : 1),0);
   if (total !== expected || simulated.noteStates.length !== notes.length)
     throw Error("judgment count does not cover all note components");
   return {version:VERSION, upstream_revision:REV, accuracy_mode:ruleset.accuracyMode,
-    rate, od, windows, counts, total_judgments:total,
+    chart_category:category, rate, od, windows, counts, total_judgments:total,
     accuracy_percent:finite(calculateReplayAccuracy(counts,ruleset.accuracyMode)),
+    // Both currencies from the selected mechanics, NOT two simulations.
+    accuracy_v1_percent:finite(calculateReplayAccuracy(counts,"stable")),
+    accuracy_v2_percent:finite(calculateReplayAccuracy(counts,"stable-scorev2")),
     status:"simulated", player_dan_credit:null};
 }
 
 if (process.argv.includes("--self-test")) {
   const event = (column,is_press,ms)=>({column,is_press,song_seconds:ms/1000});
-  const base = {clock:"unshifted_song_ms",key_count:4,od:5,rate:1,
+  const base = {clock:"unshifted_song_ms",key_count:4,chart_category:"rice",od:5,rate:1,
     global_offset:0,header_modifiers:"nomods",notes:[[0,1000,null]],
     events:[event(0,true,1000),event(0,false,1010)]};
   assert.equal(judge(base).accuracy_percent,100);
@@ -108,16 +114,29 @@ if (process.argv.includes("--self-test")) {
     [0,0,0,0,0,0,1]);
   // Same 25 ms song-clock deviation is inside the 1.5x MAX window,
   // but outside the 1x MAX window. -200 ms global offset shifts by -300 ms.
-  const fast = {...base,rate:1.5,global_offset:-0.2,
+  const fast = {...base,chart_category:"ln",rate:1.5,global_offset:-0.2,
     events:[event(0,true,1325),event(0,false,1340)]};
   assert.equal(judge(fast).windows.perfect,29.5);
   assert.equal(judge(fast).counts[1],1);
-  assert.equal(judge({...base,events:[event(0,true,1025),event(0,false,1040)]}).counts[2],1);
+  const rice300 = judge({...base,events:[event(0,true,1025),event(0,false,1040)]});
+  assert.equal(rice300.accuracy_mode,"stable");
+  assert.equal(rice300.windows.perfect,16.5);
+  assert.equal(rice300.counts[2],1);
+  assert.equal(rice300.accuracy_percent,100);
+  assert.equal(rice300.accuracy_v1_percent,100);
+  assert.ok(Math.abs(rice300.accuracy_v2_percent - 300/305*100)<1e-9);
+  assert.equal(judge({...base,chart_category:"hybrid"}).accuracy_mode,"stable-scorev2");
   assert.equal(judge({...base,rate:0.75,events:[event(0,true,1015),event(0,false,1030)]}).counts[2],1);
   // Separate head and tail, and upstream body-break cap.
-  const hold = {...base,notes:[[0,1000,2000]],
+  const hold = {...base,chart_category:"ln",notes:[[0,1000,2000]],
     events:[event(0,true,1030),event(0,false,2025)]};
   assert.deepEqual(judge(hold).counts,[0,1,1,0,0,0,0]);
+  assert.equal(judge({...hold,chart_category:"hybrid"}).total_judgments,2);
+  const riceHold = judge({...hold,chart_category:"rice"});
+  assert.equal(riceHold.accuracy_mode,"stable");
+  assert.equal(riceHold.total_judgments,1);
+  assert.throws(()=>judge({...base,chart_category:"unrated"}),/classification/);
+  assert.throws(()=>judge({...base,chart_category:undefined}),/classification/);
   const broken = {...hold,events:[event(0,true,1000),event(0,false,1200),
     event(0,true,1800),event(0,false,2000)]};
   assert.deepEqual(judge(broken).counts,[0,1,0,0,0,1,0]);
