@@ -8,6 +8,7 @@ from collections import Counter
 import gzip
 import json
 import math
+import zlib
 from pathlib import Path
 
 from .__main__ import replay_paths
@@ -130,7 +131,7 @@ def audit_score(root, score):
             text = read_text(p, compressed=name == "InputDataCompressed")
             row = parse_input(text, score) if is_input else parse_replay(text, name == "ReplaysV2")
             evidence[name] = {"status": "parsed", **row}
-        except (OSError, EOFError, ValueError, OverflowError) as exc:
+        except (OSError, EOFError, ValueError, OverflowError, zlib.error) as exc:
             evidence[name] = {"status": "unresolved", "error": str(exc)}
     # Prefer the full input data, but do not claim exact reconstruction.
     usable = [k for k in ("InputDataCompressed", "InputData", "ReplaysV2", "Replays")
