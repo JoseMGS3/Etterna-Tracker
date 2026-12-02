@@ -103,6 +103,24 @@ compare the charts objects exactly and check warm dan_engine_runs = 0
 for a fully cacheable sample. Then extend to the full profile. There
 is no automatic eviction yet; the worker still starts even on a warm run.
 
+## Vibro presentation
+
+Raw vibro_status, vibro and ln_vibro are unchanged. The report adds
+vibro_detection_method (sectional, alternative, unknown) and
+vibro_display_status (clean, adjusted, excluded, unknown). For the pinned
+4K worker, the presence of MSD vibroAnalysis identifies the sectional
+branch, rather than guessing from the mixed classifier's LN ratio.
+The absence of that block is expected for the alternative branch.
+A positive detector takes priority, and incomplete evidence or an
+alternative pattern clustering failure is not displayed as clean.
+Clean means no vibro detected by the applicable algorithm, not proof
+that vibro cannot exist. The summary counts final rate verdicts, not
+bootstrap calculations. Eligibility and raw calculator values are
+unchanged. Presentation annotations are generated after cache access;
+they are not persisted in the raw verdict cache. The one-time integration
+edit to dan.py changes its existing adapter hash, but subsequent edits
+limited to tracker/vibro.py do not invalidate raw Dan entries.
+
 ## Remaining phase 3
 
 - CI builds/tests on Windows and Linux, followed by smoke test on actual profile.
