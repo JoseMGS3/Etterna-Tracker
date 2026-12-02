@@ -208,13 +208,22 @@ def normalize(entry):
         notes = chart_loader.normalize_chart_notes(data, selected, tap_marker=None)
     if not notes:
         raise ValueError("Empty chart")
+    # Etterna's osu loader treats zero-length holds as taps. Integer-ms
+    # normalization can also collapse a short SM/SSC hold to zero duration.
+    # Preserve its head; do not invent a release time or delete the note.
+    zero_holds = sum(tail is not None and tail == head for _, head, tail in notes)
+    if zero_holds:
+        notes = [(col, head, None if tail == head else tail)
+                 for col, head, tail in notes]
     if raw != path.read_bytes():
         raise ValueError("Chart changed while reading")
     return {**entry.to_dict(), "format": fmt,
             "chart_index": None if selected is None else selected["index"],
             "original_od": od, "reference_od": od,
             "file_sha256": hashlib.sha256(raw).hexdigest(),
-            "notes": notes, "warnings": [str(w.message) for w in captured],
+            "notes": notes, "zero_duration_holds": zero_holds,
+            "warnings": [str(w.message) for w in captured] + (
+                [f"Normalized {zero_holds} zero-duration hold(s) as taps"] if zero_holds else []),
             "key_source": "etterna_cache", "key_independently_verified": False}
 
 

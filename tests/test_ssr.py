@@ -60,6 +60,11 @@ class SsrTests(unittest.TestCase):
             self.assertEqual(set(response["rows"][0]["values"]), set(SKILLSETS))
             self.assertGreater(response["rows"][0]["values"]["Overall"], 0)
             self.assertEqual(response["rows"][0], response["rows"][3])
+            collapsed = [(c, t, t) for c, t, _ in notes]
+            self.assertEqual(engine.compute(collapsed, 1.0, [0.93, 0.98, 0.99, 0.93]),
+                             response)
+            bad = engine.compute([(0, 100, 99)], 1.0, [0.93])
+            self.assertIn("hold tail precedes head", bad["error"])
 
 
 if __name__ == "__main__":

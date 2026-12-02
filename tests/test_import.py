@@ -261,6 +261,25 @@ class ImportTests(unittest.TestCase):
         self.assertTrue(any("CHARTKEY=1" in s for s in report["issues"]))
         json.dumps(report, ensure_ascii=False).encode("utf-8")
 
+    def test_zero_duration_osu_holds_preserve_heads(self):
+        path = self.root / "song.osu"
+        original = (
+            "osu file format v14\n[General]\nMode:3\n[Difficulty]\n"
+            "CircleSize:4\nOverallDifficulty:8.5\n[HitObjects]\n"
+            "64,0,19880,128,0,19880:1:0:0:0:\n"
+            "448,0,19987,128,0,20095:1:0:0:0:\n"
+            "192,0,20100,1,0,0:0:0:0:\n")
+        path.write_text(original)
+        with closing(sqlite3.connect(self.cache)) as db, db:
+            db.execute("UPDATE steps SET STEPFILENAME='song.osu'")
+        status, chart, issues = resolve_chart(build_index(self.root), "Xexample")
+        self.assertEqual(status, "matched_cache", issues)
+        self.assertEqual(chart["notes"], [(0, 19880, None), (3, 19987, 20095), (1, 20100, None)])
+        self.assertEqual(chart["zero_duration_holds"], 1)
+        self.assertEqual(chart["original_od"], 8.5)
+        self.assertIn("Normalized 1 zero-duration hold(s) as taps", chart["warnings"])
+        self.assertEqual(path.read_text(), original)
+
     def test_original_osu_od(self):
         (self.root / "song.osu").write_text(
             "osu file format v14\n[General]\nMode:3\n[Difficulty]\n"
