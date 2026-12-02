@@ -121,6 +121,30 @@ they are not persisted in the raw verdict cache. The one-time integration
 edit to dan.py changes its existing adapter hash, but subsequent edits
 limited to tracker/vibro.py do not invalidate raw Dan entries.
 
+## Replay inventory (phase 3.7, initial diagnostic)
+
+Etterna source reference:
+https://github.com/etternagame/etterna/blob/2d706147cc4bcf95a8ceb24dc4f4129be207f803/src/Etterna/Models/HighScore/Replay.cpp
+
+Run from the repository root with Etterna closed:
+
+```powershell
+python -m tracker.replay_audit --etterna "C:\Games\Etterna" --profile "C:\Games\Etterna\Save\LocalProfiles\00000002\Etterna.xml" --output replay-audit.json
+```
+
+The read-only audit recognizes InputData version 3, normally gzip-compressed
+with a trailing z on the score key, ReplaysV2 (rows, offsets, columns and
+hold drops), and legacy Replays (rows and offsets only). InputData carries
+press and release events, chart/score identity, rate, song/global offsets,
+modifiers and RNG seed. The audit validates the structure and checks
+chart key, score key and rate against the profile. It does not yet
+validate the complete timeline, modifiers, timing alignment, chart
+geometry or release ownership. Legacy replay headers cannot verify identity
+independently. A parsed replay is not a verified score. No ScoreV2 or
+player Dan credit is generated. Files are decompressed only in memory;
+nothing is written inside Etterna. The report includes counts, not raw
+keyboard events. Use a new output name outside Etterna.
+
 ## Remaining phase 3
 
 - CI builds/tests on Windows and Linux, followed by smoke test on actual profile.
