@@ -88,25 +88,24 @@ def aggregate_ssrs(values):
 
 
 def select_rating_plays(plays):
-    # ChartKey is the provisional family; true cross-key families are deferred.
-    # First keep best goal per chart/rate; then rank by Overall and cap at two.
+    # Upstream ranks Overall first, then goal; cap two plays per family.
     slots = {}
     for play in plays:
         ssr = play.get("ssr")
         if not ssr or ssr.get("rating_excluded") or ssr["values"]["Overall"] <= 0:
             continue
         key = (play["chart_key"], play["rate"])
-        quality = (ssr["goal"], ssr["values"]["Overall"])
+        quality = (ssr["values"]["Overall"], ssr["goal"])
         old = slots.get(key)
-        if old is None or quality > (old["ssr"]["goal"], old["ssr"]["values"]["Overall"]) or (
-                quality == (old["ssr"]["goal"], old["ssr"]["values"]["Overall"])
+        if old is None or quality > (old["ssr"]["values"]["Overall"], old["ssr"]["goal"]) or (
+                quality == (old["ssr"]["values"]["Overall"], old["ssr"]["goal"])
                 and play["score_key"] < old["score_key"]):
             slots[key] = play
     ranked = sorted(slots.values(), key=lambda p: (-p["ssr"]["values"]["Overall"],
                     -p["ssr"]["goal"], p["chart_key"], p["rate"], p["score_key"]))
     selected, counts = [], defaultdict(int)
     for play in ranked:
-        key = play["chart_key"]
+        key = play.get("chart_family") or play["chart_key"]
         if counts[key] < 2:
             selected.append(play)
             counts[key] += 1
@@ -135,7 +134,13 @@ def exclusion_reasons(play, row):
 
 
 def calculate_profile(report, engine, *, progress=None):
+    from .families import assign_families
+    families = assign_families(report["charts"])
+    for key, chart in report["charts"].items():
+        chart["chart_family"] = families[key]
     plays = report["scores"]
+    for play in plays:
+        play["chart_family"] = families.get(play["chart_key"])
     groups = defaultdict(list)
     for play in plays:
         play["ssr"] = None
@@ -175,7 +180,8 @@ def calculate_profile(report, engine, *, progress=None):
     report["ssr_summary"] = {
         "version": VERSION, "upstream_revision": UPSTREAM_REV,
         "provisional": True, "goal_source": "SSRNormPercent",
-        "family_policy": "ChartKey; maximum two rates per key",
+        "family_policy": "geometry-v1; maximum two plays per verified family",
+        "chart_families": len(set(families.values())),
         "statuses": dict(Counter(p["ssr_status"] for p in plays)),
         "chart_rate_groups": len(groups), "calc_runs": calc_runs,
         "rating_plays": len(selected), "ratings": ratings,
