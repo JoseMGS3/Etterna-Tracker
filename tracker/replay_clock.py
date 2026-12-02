@@ -25,6 +25,35 @@ from .vendor.stepmania_timing import (
 )
 
 
+# User-approved policy: these scores are invalid for personal Dan credit.
+# This is independent of the clock diagnostic and native Etterna validity.
+DAN_INVALID_MODIFIERS = ("Left", "Right", "NoHolds", "NoMines", "FailImmediateContinue")
+
+
+def invalid_score_modifiers(*modifier_strings):
+    """Return exact blocked tokens from either profile or replay header.
+
+    >>> invalid_score_modifiers("C1025, Hidden, Left", "right, Left")
+    ['Left', 'Right']
+    >>> invalid_score_modifiers("NoHolds, NoMines, FailImmediateContinue")
+    ['NoHolds', 'NoMines', 'FailImmediateContinue']
+    >>> invalid_score_modifiers(None, "Hidden, Dark, 50%Mini, C1025, 1.2xMusic")
+    []
+    >>> invalid_score_modifiers("SomeLeftSkin, RightSkin, NotNoHolds")
+    []
+    """
+    tokens = {token.strip().casefold() for value in modifier_strings
+              if isinstance(value, str) for token in value.split(",")}
+    return [mod for mod in DAN_INVALID_MODIFIERS if mod.casefold() in tokens]
+
+
+def mark_modifier_policy(result, *modifier_strings):
+    blocked = invalid_score_modifiers(*modifier_strings)
+    result["invalid_modifiers"] = blocked
+    result["player_dan_status"] = "invalid" if blocked else "pending"
+    result["player_dan_credit"] = None
+
+
 def sm_row_clock(data, chart):
     timing = data if data["format"] == "sm" else chart
     if data["format"] == "sm":
@@ -142,6 +171,7 @@ def main():
         key = play["chart_key"]
         result = {"chart_key": key, "rate": play["rate"], "player_dan_credit": None}
         results[play["score_key"]] = result
+        mark_modifier_policy(result, play.get("modifiers"))
         try:
             path = play["replay_paths"].get("InputDataCompressed")
             if not path:
@@ -152,6 +182,7 @@ def main():
             timeline = load_input_timeline(path, SimpleNamespace(**play), compressed=True)
             result["timeline"] = inspect_timeline(timeline, 4)
             result["header_modifiers"] = timeline.header.modifiers
+            mark_modifier_policy(result, play.get("modifiers"), timeline.header.modifiers)
             result["header_rng_seed"] = timeline.header.rng_seed
             chart = report["charts"].get(key)
             if chart:
@@ -172,6 +203,8 @@ def main():
     summary = {"scores": len(results),
                "statuses": dict(Counter(r["status"] for r in results.values())),
                "unresolved_reasons": dict(Counter(r["error"] for r in results.values() if "error" in r)),
+               "player_dan_statuses": dict(Counter(r["player_dan_status"] for r in results.values())),
+               "invalid_modifier_counts": dict(Counter(m for r in results.values() for m in r["invalid_modifiers"])),
                "player_dan_credit": None}
     with output.open("x", encoding="utf-8") as f:
         json.dump({"schema": "replay-clock-audit-v2", "summary": summary,
