@@ -108,16 +108,25 @@ def source_anchors(chart):
     return sm_row_clock(data, matches[0])
 
 
-def clock_residuals(timeline, anchors):
-    """Report observed differences, never fit or apply a correction."""
+def clock_residuals(timeline, anchors, *, mine_rows=None):
+    """Report differences without fitting; optionally omit verified mine refs.
+
+    Etterna NoteTypes.h: TapNoteType_Mine = 4. Only omit a reference if
+    its recorded type AND source row identify a mine, not an unmatched tap.
+    This affects the clock diagnostic only, never the original input events.
+    """
     raw = []
     rows = set()
     h = timeline.header
     unmatched = 0
+    ignored_mine_refs = 0
     for e in timeline.events:
         if not e.is_press or e.nearest_row < 0:
             continue
         key = (e.column, e.nearest_row)
+        if mine_rows is not None and e.note_type == 4 and key in mine_rows and key not in anchors:
+            ignored_mine_refs += 1
+            continue
         expected = anchors.get(key)
         if expected is None:
             unmatched += 1
@@ -129,6 +138,8 @@ def clock_residuals(timeline, anchors):
            "unmatched_press_references": unmatched,
            "header_global_offset_ms_at_rate": h.global_offset * h.rate * 1000,
            "header_song_offset_seconds": h.song_offset}
+    if mine_rows is not None:
+        out["ignored_mine_press_references"] = ignored_mine_refs
     if not raw:
         return out
     corrected = [r + out["header_global_offset_ms_at_rate"] for r in raw]

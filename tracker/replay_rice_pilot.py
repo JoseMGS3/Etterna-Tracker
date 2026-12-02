@@ -1,6 +1,6 @@
 """Pilot real-profile Rice replay simulations; no player Dan credit.
 
-Only pure taps, one unambiguous source, clock audit <=1ms, balanced inputs,
+Only taps (mines ignored), one unambiguous source, clock audit <=1ms, balanced inputs,
 native-valid passed scores and clean played-rate Dan verdicts. This is a
 diagnostic, not proof of historical chart identity or osu! client parity.
 """
@@ -25,9 +25,10 @@ from .replay_events import load_input_timeline
 from .replay_judge import ReplayJudge, prepare_request, UPSTREAM_REV
 from .replay_osu_clock import sections, native_stoi
 from .vendor import chart_loader as loader
+from .vendor.stepmania_timing import note_row
 from .vibro import interpret_vibro
 
-SCHEMA = "replay-rice-pilot-v1"
+SCHEMA = "replay-rice-pilot-v2"
 REFERENCE_ODS = (8, 8.5, 9)
 # These are pending geometry transformations, not additional user-approved
 # invalid-score modifiers. Do not pretend unknown transforms are verified.
@@ -68,6 +69,7 @@ def pure_tap_geometry(chart):
     if any(t is not None for _, _, t in notes):
         raise ValueError("pilot requires pure taps")
     kind, original, _, _ = chart_source(chart)
+    mine_rows = set()
     if kind == "original_osu":
         lines = sections(original).get("HitObjects", [])
         if not lines or len(lines) != len(set(lines)):
@@ -88,10 +90,18 @@ def pure_tap_geometry(chart):
         matches = [c for c in data["charts"] if c["index"] == chart["chart_index"]]
         if len(matches) != 1:
             raise ValueError("chart index unresolved")
-        for _, symbols in loader._parse_sm_rows(matches[0]["note_data"]):
-            if len(symbols) != 4 or any(s not in "01" for s in symbols):
-                raise ValueError("pilot requires plain simfile taps (no mines, lifts or holds)")
+        for beat, symbols in loader._parse_sm_rows(matches[0]["note_data"]):
+            if len(symbols) != 4 or any(s not in "01M" for s in symbols.upper()):
+                raise ValueError("pilot requires simfile taps/mines (no lifts or holds)")
+            for col, symbol in enumerate(symbols.upper()):
+                if symbol == "M":
+                    key = (col, note_row(beat))
+                    if key in mine_rows:
+                        raise ValueError("duplicate source mine row")
+                    mine_rows.add(key)
     anchors = source_anchors(chart)
+    if mine_rows.intersection(anchors):
+        raise ValueError("source mine overlaps playable head")
     maximum = compare_heads(notes, anchors)
     # SM/SSC: evaluate the unrounded row clock rather than integer-ms
     # normalization. OSU: retain original hit-object times (no fitted shift).
@@ -102,7 +112,24 @@ def pure_tap_geometry(chart):
     judge_notes = sorted(judge_notes, key=lambda n: (n[1], n[0]))
     if hashlib.sha256(Path(chart["path"]).read_bytes()).hexdigest() != chart["file_sha256"]:
         raise ValueError("chart changed during geometry validation")
-    return anchors, judge_notes, maximum
+    return anchors, judge_notes, maximum, mine_rows
+
+
+def validate_markers(timeline, anchors, mine_rows):
+    """Mine markers are evidence, not scored objects or fabricated misses."""
+    ignored = 0
+    for marker in timeline.markers:
+        key = (marker.column, marker.row)
+        if marker.kind == "mine":
+            if key not in mine_rows:
+                raise ValueError("unmatched mine marker")
+            ignored += 1
+        elif marker.kind == "miss":
+            if key not in anchors:
+                raise ValueError("unmatched miss marker")
+        else:
+            raise ValueError("pilot requires no hold markers")
+    return ignored
 
 
 def reject_native(play):
@@ -162,8 +189,8 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 continue
             if geometry_modifiers(*mods):
                 raise ValueError("geometry-changing modifier pending validation")
-            if any(m.kind != "miss" for m in timeline.markers):
-                raise ValueError("pilot requires no hold or mine markers")
+            if any(m.kind not in ("mine", "miss") for m in timeline.markers):
+                raise ValueError("pilot requires no hold markers")
             chart = report["charts"].get(ck)
             if not chart:
                 raise ValueError("chart unavailable")
@@ -175,12 +202,12 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             geometry = geometries[ck]
             if isinstance(geometry, str):
                 raise ValueError(geometry)
-            anchors, notes, maximum = geometry
+            anchors, notes, maximum, mine_rows = geometry
             result.update(format=chart["format"], geometry_max_delta_ms=maximum,
                           note_count=len(notes), file_sha256=chart["file_sha256"])
-            if any((m.column, m.row) not in anchors for m in timeline.markers):
-                raise ValueError("unmatched miss marker")
-            clock = clock_residuals(timeline, anchors)
+            result["source_mines"] = len(mine_rows)
+            result["ignored_mine_markers"] = validate_markers(timeline, anchors, mine_rows)
+            clock = clock_residuals(timeline, anchors, mine_rows=mine_rows)
             result["clock"] = clock
             # Check the clock/timeline before invoking the Dan engine.
             prepare_request(timeline, notes, 8, clock, chart_category="rice",
@@ -221,6 +248,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                "reasons": dict(Counter(r["reason"] for r in results.values() if "reason" in r)),
                "reference_comparisons": dict(Counter(str(r["od"]) for r in results.values()
                    if r["status"] == "simulated" and r["reference_comparison"])),
+               "simulated_scores_with_mines": sum(r["status"] == "simulated" and r["source_mines"] > 0 for r in results.values()),
                "player_dan_credit": None}
     return {"schema": SCHEMA, "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}

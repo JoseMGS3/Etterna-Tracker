@@ -299,3 +299,18 @@ release reconstruction. The report contains score keys, windows,
 counts and both accuracy currencies, no credit. Compare 1x reference
 scores against Etterna Custom Windows manually. LN/Hybrid integration
 requires a separate head/tail geometry gate.
+
+### Mine and roll conversion policy (user-approved)
+
+Mine objects and mine-hit markers do not contribute to osu!mania
+accuracy. Pilot v2 permits SM/SSC taps with mines; the mine row must be
+present in the selected source to accept a mine marker, and only a
+recorded mine-type press reference at that row may be omitted from the
+clock residual check. Every physical key event still reaches the replay
+simulator, including mine hits. NoMines remains an invalid modifier.
+This relaxes the earlier pure-tap pilot restriction on mines only.
+The existing phase 1 normalizer already pairs roll heads (4) with hold
+ends (3) exactly like holds (2). For Dan replay judging, rolls are LNs
+with their actual key transitions, not fabricated sustained input.
+Real hold/roll replay simulations remain pending the head/tail geometry
+gate. Lifts remain unsupported by this pilot.
