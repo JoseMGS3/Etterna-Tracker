@@ -28,14 +28,14 @@ Prism is stubbed only because the public TypeScript file is a declaration and
 the worker runs its separate Rust implementation. This is algorithmic parity,
 not a comparison to live production score records.
 
-Ten synthetic fixtures, five rates, ten normalized goals: 500 calculations,
-4,000 individual SSR comparisons. Includes rice, LN, hybrids, and dense/vibro
+Eleven synthetic fixtures, five rates, ten normalized goals: 550 calculations,
+4,400 individual SSR comparisons. Includes rice, LN, hybrids, and dense/vibro
 fixtures. Pass requires absolute error <=0.01 SSR, matching rounded goal and
 vibro status, adjustment and judgement share. Failures are printed as JSON;
-the process exits nonzero on discrepancies. Synthetic fixtures do not guarantee
-that all three vibro states will occur; inspect the status counts.
+the process exits nonzero on discrepancies. All three vibro states (clean, adjusted, excluded) must occur among synthetic fixtures,
+or the test fails. The localized burst fixture is designed to exercise adjusted.
 
-To add up to eight real charts (selected deterministically by ChartKey):
+To add up to eight real charts (sampled deterministically across chart formats and hold shares):
 
 ```powershell
 python -m tracker --etterna "C:\Games\Etterna" --output import-report-parity.json
@@ -82,6 +82,29 @@ normalization/calculation, not a persistent profile index or XML delta reader.
 There is no eviction policy yet. Do not commit local reports or SQLite files.
 Remove the separate tracker-state.sqlite3 file while the program is closed to
 reset the cache. No original Etterna files are changed.
+
+## Automated real-profile acceptance
+
+Close Etterna to avoid changes to the profile during validation.
+Run from the tracker root after building the engine and checking out the
+pinned reference:
+
+```powershell
+python -m tracker.validate_profile --etterna "C:\Games\Etterna" --reference ../mania-hub-reference --output-dir validation-real-01
+```
+
+Specify --profile when multiple profiles exist. Use a new output directory
+outside the Etterna installation each time. The program uses an isolated
+temporary SQLite cache (deleted afterward), compares all chart, score and
+rating results excluding only timing/cache counters, verifies that the warm
+run has zero engine calculations, and compares up to eight real charts to
+the reference. It also audits family pairwise geometry and the top-two cap.
+`summary.json` contains aggregate statistics suitable for sharing if desired;
+`family-review.local.json` and `parity.local.json` are private local details.
+The family audit checks the implemented invariants, not independent semantic
+identity; manually inspect multi-chart families before accepting them.
+A failed check causes a nonzero exit code; unresolved source charts are
+reported separately and are not automatically treated as engine errors.
 
 ## Acceptance still required
 
