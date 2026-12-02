@@ -32,7 +32,9 @@ try {
     const dest = path.join(tmp,file+".mjs");
     fs.mkdirSync(path.dirname(dest),{recursive:true});
     const src=fs.readFileSync(path.join(root,"algorithms",file+".ts"),"utf8");
-    fs.writeFileSync(dest,stripTypeScriptTypes(src,{mode:"transform"})
+    // These four upstream modules contain only erasable TypeScript syntax.
+    // Node 26 removed transform mode; strip works on both Node 22 and 26.
+    fs.writeFileSync(dest,stripTypeScriptTypes(src,{mode:"strip"})
       .replace(/(from\s*["'])(\.\.?\/[^"']+)(["'])/g,"$1$2.mjs$3"));
   }
   fs.mkdirSync(path.join(tmp,"msd"),{recursive:true});
