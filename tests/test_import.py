@@ -112,6 +112,34 @@ class ImportTests(unittest.TestCase):
                 self.assertEqual(Path(chart["path"]), path.resolve())
         self.assertEqual(resolve_path(self.root, str(path.resolve())), path.resolve())
 
+    def test_sm_native_metadata(self):
+        for desc, difficulty, meter, cached_diff, cached_meter in [
+            ("Mapper", "Hard", "5", 3, 5),
+            ("Mapper", "Heavy", "5", 3, 5),
+            ("Mapper", "Oni", "5", 4, 5),
+            ("SMANIAC", "Hard", "5", 4, 5),
+            ("Mapper", "Hard", "0", 3, 1),
+            ("Mapper", "Hard", "", 3, 1),
+            ("Mapper", "unknown", "5", 2, 5),
+        ]:
+            with self.subTest(desc=desc, difficulty=difficulty, meter=meter):
+                self.sm.write_text(SM.replace("dance-single::Hard:5:",
+                                             f"dance-single:{desc}:{difficulty}:{meter}:"))
+                with closing(sqlite3.connect(self.cache)) as db, db:
+                    db.execute("UPDATE steps SET CHARTNAME=?, DESCRIPTION=?, DIFFICULTY=?, METER=?",
+                               (desc, desc, cached_diff, cached_meter))
+                status, chart, issues = resolve_chart(build_index(self.root), "Xexample")
+                self.assertEqual(status, "matched_cache", issues)
+                self.assertEqual(chart["chart_index"], 0)
+
+    def test_sm_wrong_description_still_rejected(self):
+        self.sm.write_text(SM.replace("dance-single::", "dance-single:Mapper:"))
+        with closing(sqlite3.connect(self.cache)) as db, db:
+            db.execute("UPDATE steps SET CHARTNAME='Other', DESCRIPTION='Other'")
+        status, _, issues = resolve_chart(build_index(self.root), "Xexample")
+        self.assertEqual(status, "unresolved")
+        self.assertIn("file candidates=", issues[0])
+
     def test_matching_and_hold(self):
         status, chart, issues = resolve_chart(build_index(self.root), "Xexample")
         self.assertEqual(status, "matched_cache", issues)

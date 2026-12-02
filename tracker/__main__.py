@@ -49,6 +49,8 @@ def main():
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--output", type=Path, default=Path("import-report.json"))
+    parser.add_argument("--diagnostics-only", action="store_true",
+                        help="Write summary and errors without scores or note arrays")
     args = parser.parse_args()
     profile = args.profile
     if profile is None:
@@ -64,7 +66,9 @@ def main():
                 args.cache and output == args.cache.resolve()):
             parser.error("Write the report outside the Etterna installation and input files")
         with output.open("x", encoding="utf-8") as stream:
-            json.dump(report, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            payload = ({k: report[k] for k in ("summary", "issues", "chart_issues")}
+                       if args.diagnostics_only else report)
+            json.dump(payload, stream, ensure_ascii=False, indent=2, allow_nan=False)
         for issue in report["issues"]:
             print(f"Warning: {issue}", file=sys.stderr)
         print(json.dumps(report["summary"], indent=2))

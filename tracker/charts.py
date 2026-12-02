@@ -133,25 +133,58 @@ def original_osu_od(path):
     return od
 
 
+# Native Etterna SMLoader::LoadFromTokens and Steps::TidyUpData.
+_SM_DIFFICULTY_ALIASES = {
+    "basic": "easy", "light": "easy",
+    "another": "medium", "trick": "medium", "standard": "medium",
+    "difficult": "medium", "ssr": "hard", "maniac": "hard", "heavy": "hard",
+    "smaniac": "challenge", "expert": "challenge", "oni": "challenge",
+}
+
+
+def sm_metadata(chart):
+    description = norm(chart.get("description"))
+    difficulty = norm(chart.get("difficulty"))
+    difficulty = _SM_DIFFICULTY_ALIASES.get(difficulty, difficulty)
+    if difficulty == "hard" and description in ("smaniac", "challenge"):
+        difficulty = "challenge"
+    # Etterna's StringToInt reads an integer prefix (0 when absent).
+    raw_meter = str(chart.get("meter") or "").strip()
+    match = re.match(r"^[+-]?[0-9]+", raw_meter)
+    meter = int(match.group()) if match else (0 if raw_meter else 1)
+    if difficulty not in DIFFICULTIES:
+        difficulty = description if description in DIFFICULTIES else (
+            "beginner" if meter == 1 else "easy" if meter <= 3 else
+            "medium" if meter <= 6 else "hard")
+    return difficulty, max(1, meter), description, description
+
+
+def chart_metadata(data, chart):
+    if data["format"] == "sm":
+        return sm_metadata(chart)
+    return (norm(chart.get("difficulty")), int(chart.get("meter")),
+            norm(chart.get("chartname")), norm(chart.get("description")))
+
+
 def select_chart(data, entry):
     candidates = [c for c in data["charts"] if norm(c.get("stepstype")) == "dance-single"]
-    def matches(c):
-        if norm(c.get("difficulty")) != norm(entry.difficulty):
-            return False
+    matching, observed = [], []
+    for c in candidates:
         try:
-            if int(c.get("meter")) != entry.meter:
-                return False
+            difficulty, meter, name, desc = chart_metadata(data, c)
         except (ValueError, TypeError):
-            return False
-        if entry.chart_name and norm(c.get("chartname")) != norm(entry.chart_name):
-            return False
-        if entry.description and norm(c.get("description")) != norm(entry.description):
-            return False
-        return True
-    candidates = [c for c in candidates if matches(c)]
-    if len(candidates) != 1:
-        raise ValueError(f"Expected one matching 4K difficulty; got {len(candidates)}")
-    return candidates[0]
+            observed.append((c.get("index"), "invalid metadata"))
+            continue
+        observed.append((c.get("index"), difficulty, meter, name, desc))
+        if (difficulty == norm(entry.difficulty) and meter == entry.meter
+                and (not entry.chart_name or name == norm(entry.chart_name))
+                and (not entry.description or desc == norm(entry.description))):
+            matching.append(c)
+    if len(matching) != 1:
+        expected = (entry.difficulty, entry.meter, entry.chart_name, entry.description)
+        raise ValueError(f"Expected one matching 4K difficulty; got {len(matching)}; "
+                         f"cache={expected!r}; file candidates={observed!r}")
+    return matching[0]
 
 
 def normalize(entry):
@@ -206,7 +239,10 @@ def resolve_chart(index, key):
     # ChartKey does not fully encode hold duration or timing; keep ambiguity.
     identities = {(tuple(tuple(n) for n in c["notes"]), c["original_od"]) for c in successes}
     if len(identities) > 1:
-        return "ambiguous", None, errors + ["Same ChartKey resolves to differing charts"]
+        details = [f"{c['path']} (index={c['chart_index']}, OD={c['original_od']}, "
+                   f"notes={len(c['notes'])}, first={c['notes'][0]}, last={c['notes'][-1]})"
+                   for c in successes]
+        return "ambiguous", None, errors + ["Same ChartKey resolves to differing charts"] + details
     if errors:
         return "unresolved", None, errors + ["Not all 4K candidates could be checked"]
     chosen = sorted(successes, key=lambda c: (c["path"], c["chart_index"] or 0))[0]
