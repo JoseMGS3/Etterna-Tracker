@@ -1,0 +1,41 @@
+name: Phase 2 parity
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - run: python -m unittest discover -s tests -v
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - uses: actions/checkout@v4
+        with:
+          repository: aleju03/mania-hub
+          ref: ed96e5341fa5d73d13dbccbb2556c1aedee14a68
+          path: .parity-reference
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - run: cargo test --release --manifest-path engine/Cargo.toml
+      - run: cargo build --release --manifest-path engine/Cargo.toml
+      - run: python -m unittest discover -s tests -v
+        env:
+          TRACKER_SSR_ENGINE: ${{ github.workspace }}/engine/target/release/etterna-ssr-engine
+      - run: node scripts/validate-ssr.mjs .parity-reference engine/target/release/etterna-ssr-engine
