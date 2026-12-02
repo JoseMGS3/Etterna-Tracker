@@ -61,6 +61,33 @@ class OdTests(unittest.TestCase):
                         {"vibro_status": "excluded"}, {"vibro": True}]:
             self.assertEqual(chart_dan_candidates(dict(v, **changes)), [])
 
+    def test_upstream_open_rate_interval(self):
+        from tracker.dan import supported_rate
+        import math
+        for rate in (0.4, math.nextafter(0.4, 0.0), 2.5,
+                     math.nextafter(2.5, math.inf), 3.0, 0.0,
+                     math.nan, math.inf, -math.inf):
+            self.assertFalse(supported_rate(rate))
+        for rate in (math.nextafter(0.4, math.inf), 0.41, 0.45, 0.5,
+                     1.0, 2.0, 2.2, 2.49, math.nextafter(2.5, 0.0)):
+            self.assertTrue(supported_rate(rate))
+
+    def test_expanded_rates_reach_engine_without_changing_od(self):
+        class Fake:
+            def __init__(self):
+                self.calls = []
+
+            def estimate(self, source, od, rate):
+                self.calls.append((od, rate))
+                return verdict(half("rice", "8"))
+
+        engine = Fake()
+        with patch("tracker.dan.chart_source", return_value=("original_osu", "", None, [])):
+            r = classify_one({"original_od": 8.3}, [0.4, 0.45, 2.2, 2.49, 2.5, 3.0], engine)
+        self.assertEqual(engine.calls, [(8.3, 1.0), (8.3, 0.45), (8.3, 2.2), (8.3, 2.49)])
+        self.assertEqual(set(r["rate_errors"]), {"0.4", "2.5", "3"})
+        self.assertEqual(set(r["rate_verdicts"]), {"1", "0.45", "2.2", "2.49"})
+
     def test_od_freezes_after_one_recalculation(self):
         class Fake:
             calls = []
