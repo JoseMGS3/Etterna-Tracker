@@ -8,3 +8,5 @@ import-report*.json
 
 /tracker-state*.sqlite3
 /tracker-state*.sqlite3-*
+
+/validation-*/
