@@ -145,6 +145,26 @@ player Dan credit is generated. Files are decompressed only in memory;
 nothing is written inside Etterna. The report includes counts, not raw
 keyboard events. Use a new output name outside Etterna.
 
+## Replay clock audit (SM/SSC, experimental)
+
+```powershell
+python -m tracker.replay_clock --etterna "C:\Games\Etterna" --profile "C:\Games\Etterna\Save\LocalProfiles\00000002\Etterna.xml" --state-cache tracker-state-dan.sqlite3 --output replay-clock-audit.json
+```
+
+Player::Step records offset = (event_song_seconds - step_song_seconds) /
+music_rate. Recover the observed note time by subtracting offset * rate
+from the event time. TimingData::GetTimeFromRowFast applies the global
+offset as -global_offset * rate. Compare original row-clock timestamps
+with both raw and header-global-corrected observations; report residuals
+without fitting a new offset or generating judgments. Header offsets
+are snapshots, not evidence they were constant throughout a play.
+Measured means anchors were found, not that alignment passed. Source
+ambiguity, missing charts and unsupported sources remain unresolved.
+OSU sources require a separate audit of Etterna's MsToNoteRow and
+first-tap offset handling; do not apply the simfile clock to them.
+Timeline diagnostics retain unbalanced input, invalid columns and
+out-of-order events without repairing them. No ScoreV2 or Dan credit.
+
 ## Remaining phase 3
 
 - CI builds/tests on Windows and Linux, followed by smoke test on actual profile.
