@@ -1,13 +1,15 @@
 """Phase 1 command line diagnostic, not the final application."""
 import argparse
 from collections import Counter
+from contextlib import nullcontext
 import json
 import sys
 import sqlite3
 from pathlib import Path
 
 from .profile import discover_profiles, read_profile
-from .charts import build_index, resolve_chart
+from .charts import build_index, resolve_chart, normalize
+from .state import StateCache, CachedEngine, cached_normalizer
 
 
 def replay_paths(root, key):
@@ -22,14 +24,15 @@ def replay_paths(root, key):
     return result
 
 
-def import_profile(root, profile, cache=None):
+def import_profile(root, profile, cache=None, *, state=None):
     scores, issues = read_profile(profile)
     index = build_index(root, cache, issues=issues)
+    normalizer = cached_normalizer(state) if state is not None else normalize
     resolved = {}
     plays, charts = [], {}
     for score in scores:
         if score.chart_key not in resolved:
-            resolved[score.chart_key] = resolve_chart(index, score.chart_key)
+            resolved[score.chart_key] = resolve_chart(index, score.chart_key, normalizer=normalizer)
         status, chart, errors = resolved[score.chart_key]
         if chart is not None:
             charts[score.chart_key] = chart
@@ -49,7 +52,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--etterna", type=Path, required=True)
     parser.add_argument("--profile", type=Path)
-    parser.add_argument("--cache", type=Path)
+    parser.add_argument("--cache", type=Path, help="Etterna source cache.db (read only)")
+    parser.add_argument("--state-cache", type=Path, help="Separate persistent Tracker SQLite cache")
     parser.add_argument("--output", type=Path, default=Path("import-report.json"))
     parser.add_argument("--diagnostics-only", action="store_true",
                         help="Write summary and errors without scores or note arrays")
@@ -65,7 +69,6 @@ def main():
             parser.error("Specify --profile; found: " + ", ".join(map(str, candidates)))
         profile = candidates[0]
     try:
-        report = import_profile(args.etterna, profile, args.cache)
         output = args.output.resolve()
         protected = args.etterna.resolve()
         if output.is_relative_to(protected) or output == profile.resolve() or (
@@ -73,11 +76,23 @@ def main():
             parser.error("Write the report outside the Etterna installation and input files")
         if output.exists():
             parser.error(f"Report already exists: {output}")
+        state_path = args.state_cache.resolve() if args.state_cache else None
+        if state_path is not None and (state_path.is_relative_to(protected)
+                or state_path == output or state_path == profile.resolve()
+                or (args.cache and state_path == args.cache.resolve())
+                or (args.engine and state_path == args.engine.resolve())):
+            parser.error("State cache must be separate from Etterna, input files, engine and report")
+        with StateCache(state_path) if state_path else nullcontext() as state:
+            report = import_profile(args.etterna, profile, args.cache, state=state)
+            if args.ssr:
+                from .ssr import Engine, calculate_profile, default_engine
+                with Engine(args.engine or default_engine()) as engine:
+                    worker = CachedEngine(engine, state) if state else engine
+                    calculate_profile(report, worker, progress=lambda n, total: print(
+                        f"SSR: {n}/{total} chart/rate groups", file=sys.stderr))
+            if state:
+                report["summary"]["state_cache"] = state.summary()
         if args.ssr:
-            from .ssr import Engine, calculate_profile, default_engine
-            with Engine(args.engine or default_engine()) as engine:
-                calculate_profile(report, engine, progress=lambda n, total: print(
-                    f"SSR: {n}/{total} chart/rate groups", file=sys.stderr))
             # SSR output does not need the large note arrays.
             report["charts"] = {key: {k: v for k, v in chart.items() if k != "notes"}
                                 for key, chart in report["charts"].items()}
