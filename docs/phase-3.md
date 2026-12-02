@@ -183,6 +183,28 @@ have all compared references within 1 ms, versus 1455 uncorrected.
 ambiguous source/OD, and 165 have no resolved chart. These numbers
 describe the submitted real-profile audit, not a universal test result.
 
+### Real profile v2 findings
+
+3196 measured, 470 unresolved. The 2283 SM/SSC measurements retain
+the v1 aggregate counts. The new OSU candidate measured 913 scores
+across 346 charts; 893 have all compared references within 1 ms.
+Across both formats 3162 scores meet that diagnostic threshold, with
+6875224 of 6890222 matched references within 1 ms. 158 measured
+scores have unmatched press references (63285 references in total);
+3033 measured scores meet the 1 ms threshold with no unmatched
+press references. These are not eligibility or complete geometry tests.
+
+Remaining OSU candidate errors: 30 scores have fractional integer
+fields, 85 have nonpositive BPM, and one has a row collision.
+Follow-up changes implement native stoi integer-prefix semantics
+and validate nonpositive BPM after coalescing clamped offsets.
+A surviving nonpositive BPM remains unresolved; no invented fallback
+or fitted correction. Same-time native sort ordering remains unverified.
+The report also contains 6 scores with Left, 1 Right, 1 NoHolds, and
+1 NoMines. Their effects require validation before rejudging.
+Use a new output filename (e.g. replay-clock-audit-v3.json);
+the report structure remains replay-clock-audit-v2.
+
 ## Remaining phase 3
 
 - CI builds/tests on Windows and Linux, followed by smoke test on actual profile.
