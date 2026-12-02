@@ -20,7 +20,7 @@ const upstream = await import("data:text/javascript;base64," +
   Buffer.from(stripTypeScriptTypes(src, {mode:"strip"})).toString("base64"));
 const { getManiaReplayRuleset, getManiaReplayHitWindows, buildReplaySegments,
   simulateManiaReplayJudgements, calculateReplayAccuracy } = upstream;
-const blocked = new Set(["left", "right", "noholds", "nomines", "failimmediatecontinue"]);
+const blocked = new Set(["left", "right", "noholds", "failimmediatecontinue"]);
 
 function finite(v) {
   if (!Number.isFinite(v)) throw Error("nonfinite number");
@@ -142,7 +142,8 @@ if (process.argv.includes("--self-test")) {
   assert.deepEqual(judge(broken).counts,[0,1,0,0,0,1,0]);
   assert.ok(Math.abs(calculateReplayAccuracy([0,2762,2746,1712,633,142,182],
     "stable-scorev2")-83.360966)<1e-6);
-  assert.throws(()=>judge({...base,header_modifiers:"Hidden, Left"}),/invalid score modifier/);
+  assert.deepEqual(judge({...base,header_modifiers:"NoMines",profile_modifiers:"nomines"}),judge(base));
+  assert.throws(()=>judge({...base,header_modifiers:"NoMines, Left"}),/invalid score modifier/);
   assert.throws(()=>judge({...base,events:[event(0,true,1000)]}),/unreleased/);
   assert.throws(()=>judge({...base,events:[event(0,true,1000),event(0,true,1001)]}),/duplicate/);
   assert.throws(()=>judge({...base,events:[event(0,true,1000),event(0,false,999)]}),/nonmonotonic/);

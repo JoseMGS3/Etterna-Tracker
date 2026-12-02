@@ -35,7 +35,7 @@ REFERENCE_ODS = (8, 8.5, 9)
 TRANSFORMS = set("mirror shuffle supershuffle softshuffle backwards leftright "
                  "rightleft little wide big quick bmrize skippy echo stomp "
                  "planted floored twister nohands noquads nojumps nostretch "
-                 "norolls nomines noholds mines holdrolls invert".split())
+                 "norolls noholds mines holdrolls invert".split())
 
 
 def geometry_modifiers(*strings):

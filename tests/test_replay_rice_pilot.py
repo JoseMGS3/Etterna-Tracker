@@ -2,7 +2,7 @@ import unittest
 from tracker.replay_rice_pilot import (compare_heads, geometry_modifiers,
                                        reject_native, validate_markers)
 from tracker.replay_events import InputEvent, InputMarker, InputHeader, InputTimeline
-from tracker.replay_clock import clock_residuals
+from tracker.replay_clock import clock_residuals, invalid_score_modifiers
 
 
 class RicePilotTests(unittest.TestCase):
@@ -41,6 +41,13 @@ class RicePilotTests(unittest.TestCase):
         t = InputTimeline(h, events[:2] + (InputEvent(1, True, 2, 96, 0, 1, 0),),
                           ())
         self.assertEqual(clock_residuals(t, anchors, mine_rows=mines)["unmatched_press_references"], 1)
+
+    def test_nomines_policy(self):
+        self.assertEqual(invalid_score_modifiers("NoMines", "nomines"), [])
+        self.assertEqual(invalid_score_modifiers("NoMines, Left", "NoHolds"),
+                         ["Left", "NoHolds"])
+        self.assertEqual(geometry_modifiers("NoMines"), [])
+        self.assertEqual(geometry_modifiers("NoMines, Mirror"), ["mirror"])
 
     def test_modifier_and_validity(self):
         self.assertEqual(geometry_modifiers("C1025, Mirror", "Hidden, Shuffle"), ["mirror", "shuffle"])

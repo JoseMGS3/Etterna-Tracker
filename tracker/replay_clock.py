@@ -27,7 +27,7 @@ from .vendor.stepmania_timing import (
 
 # User-approved policy: these scores are invalid for personal Dan credit.
 # This is independent of the clock diagnostic and native Etterna validity.
-DAN_INVALID_MODIFIERS = ("Left", "Right", "NoHolds", "NoMines", "FailImmediateContinue")
+DAN_INVALID_MODIFIERS = ("Left", "Right", "NoHolds", "FailImmediateContinue")
 
 
 def invalid_score_modifiers(*modifier_strings):
@@ -36,7 +36,9 @@ def invalid_score_modifiers(*modifier_strings):
     >>> invalid_score_modifiers("C1025, Hidden, Left", "right, Left")
     ['Left', 'Right']
     >>> invalid_score_modifiers("NoHolds, NoMines, FailImmediateContinue")
-    ['NoHolds', 'NoMines', 'FailImmediateContinue']
+    ['NoHolds', 'FailImmediateContinue']
+    >>> invalid_score_modifiers("NoMines", "nomines")
+    []
     >>> invalid_score_modifiers(None, "Hidden, Dark, 50%Mini, C1025, 1.2xMusic")
     []
     >>> invalid_score_modifiers("SomeLeftSkin, RightSkin, NotNoHolds")

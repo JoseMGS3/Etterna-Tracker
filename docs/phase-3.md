@@ -307,10 +307,18 @@ accuracy. Pilot v2 permits SM/SSC taps with mines; the mine row must be
 present in the selected source to accept a mine marker, and only a
 recorded mine-type press reference at that row may be omitted from the
 clock residual check. Every physical key event still reaches the replay
-simulator, including mine hits. NoMines remains an invalid modifier.
+simulator, including mine hits. Under the revised user-approved policy,
+NoMines is allowed: it removes only objects already excluded from the
+osu!mania scoring model. NoMines is not a geometry blocker for Dan
+rejudging. Other eligibility and native validity checks still apply.
+A score with NoMines is not automatically valid or credited. Mines
+remain part of the original Etterna score and source identity.
 This relaxes the earlier pure-tap pilot restriction on mines only.
 The existing phase 1 normalizer already pairs roll heads (4) with hold
-ends (3) exactly like holds (2). For Dan replay judging, rolls are LNs
-with their actual key transitions, not fabricated sustained input.
-Real hold/roll replay simulations remain pending the head/tail geometry
-gate. Lifts remain unsupported by this pilot.
+ends (3) exactly like holds (2) for chart difficulty. Real rolls require
+repeated presses; a literal LN simulation may penalize valid roll
+play. Keep roll source identity and actual input, but defer Dan replay
+credit for roll-containing charts until an explicit conversion policy
+is agreed and validated. Do not fabricate sustained input, omit roll
+notes or grant automatic credit. Normal holds still require the
+head/tail geometry gate. Lifts remain unsupported by this pilot.
