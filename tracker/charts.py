@@ -1,4 +1,5 @@
 """Cache-backed local ChartKey index and Ethan normalization adapter."""
+from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass, asdict
 from pathlib import Path
@@ -24,6 +25,7 @@ class Chart:
     title: str
     artist: str
     stepstype: str
+    index_error: str | None = None
 
     def to_dict(self):
         return asdict(self)
@@ -42,7 +44,17 @@ def resolve_path(root, filename):
     return Path(root) / str(p).lstrip("/")
 
 
-def build_index(root, cache=None):
+def damaged_text(value):
+    return isinstance(value, str) and any(0xdc80 <= ord(c) <= 0xdcff for c in value)
+
+
+def display_text(value):
+    if not damaged_text(value):
+        return value
+    return value.encode("utf-8", errors="surrogateescape").decode("utf-8", errors="replace")
+
+
+def build_index(root, cache=None, *, issues=None):
     """Read Etterna's real chart keys; keep collisions, never guess by title."""
     root = Path(root).resolve()
     cache = Path(cache or root / "Cache" / "cache.db").resolve()
@@ -54,16 +66,43 @@ def build_index(root, cache=None):
              FROM steps st JOIN songs s ON s.ID=st.SONGID
              WHERE st.CHARTKEY IS NOT NULL AND st.CHARTKEY != ''"""
     index = {}
-    # mode=ro; never write to the game's cache.
+    damaged = Counter()
+    # Read non-UTF-8 TEXT without aborting the entire cache scan.
     with closing(sqlite3.connect(cache.as_uri() + "?mode=ro", uri=True)) as db:
+        db.text_factory = lambda raw: raw.decode("utf-8", errors="surrogateescape")
         for key, path, name, desc, diff, meter, title, artist, mode in db.execute(sql):
+            fields = dict(CHARTKEY=key, STEPFILENAME=path, CHARTNAME=name,
+                          DESCRIPTION=desc, DIFFICULTY=diff, METER=meter,
+                          TITLE=title, ARTIST=artist, STEPSTYPE=mode)
+            bad = {column for column, value in fields.items()
+                   if damaged_text(value)}
+            damaged.update(bad)
+            if "CHARTKEY" in bad or not isinstance(key, str) or not key:
+                continue
+            critical = bad - {"TITLE", "ARTIST", "CHARTKEY"}
+            problem = None
+            if critical:
+                problem = "Invalid UTF-8 in chart identification fields: " + ", ".join(sorted(critical))
+                filename = display_text(path) or ""
+            else:
+                try:
+                    filename = str(resolve_path(root, path))
+                except (OSError, ValueError) as exc:
+                    filename = display_text(path) or ""
+                    problem = f"Invalid cached step filename: {exc}"
             try:
                 difficulty = DIFFICULTIES[int(diff)]
             except (TypeError, ValueError, IndexError):
-                difficulty = norm(diff)
-            entry = Chart(key, str(resolve_path(root, path)), name or "", desc or "",
-                          difficulty, meter, title or "", artist or "", mode or "")
+                difficulty = norm(display_text(diff))
+            entry = Chart(key, filename, display_text(name) or "", display_text(desc) or "",
+                          difficulty, display_text(meter), display_text(title) or "",
+                          display_text(artist) or "", display_text(mode) or "", problem)
             index.setdefault(key, []).append(entry)
+    if issues is not None and damaged:
+        details = ", ".join(f"{column}={count}" for column, count in sorted(damaged.items()))
+        issues.append(f"Cache UTF-8 recovery: {details} affected row(s) per column. "
+                      "Invalid title/artist bytes replaced for display; damaged identification fields "
+                      "remain unresolved and damaged ChartKeys are skipped. Original cache unchanged.")
     return index
 
 
@@ -141,6 +180,9 @@ def resolve_chart(index, key):
     entries = index.get(key, [])
     if not entries:
         return "missing_chart", None, []
+    damaged_entries = [c for c in entries if c.index_error]
+    if damaged_entries:
+        return "unresolved", None, [f"{c.path}: {c.index_error}" for c in damaged_entries]
     four = [c for c in entries if norm(c.stepstype) == "dance-single"]
     if not four:
         return "non_4k", None, []

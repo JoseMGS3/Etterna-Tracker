@@ -1,5 +1,6 @@
 from contextlib import closing
 import gzip
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -112,6 +113,41 @@ class ImportTests(unittest.TestCase):
         self.sm.write_text(SM + SM)
         status, _, _ = resolve_chart(build_index(self.root), "Xexample")
         self.assertEqual(status, "unresolved")
+
+    def test_cache_invalid_title_and_artist(self):
+        with closing(sqlite3.connect(self.cache)) as db, db:
+            db.execute("UPDATE songs SET TITLE=CAST(? AS TEXT), ARTIST=CAST(? AS TEXT)",
+                       (b"164 - \xff\xfe remix", b"Artist \x80"))
+        report = import_profile(self.root, self.profile)
+        chart = report["charts"]["Xexample"]
+        self.assertEqual(chart["title"], "164 - \ufffd\ufffd remix")
+        self.assertEqual(chart["artist"], "Artist \ufffd")
+        self.assertEqual(report["scores"][0]["chart_status"], "matched_cache")
+        self.assertTrue(any("TITLE=1" in s and "ARTIST=1" in s for s in report["issues"]))
+        json.dumps(report, ensure_ascii=False).encode("utf-8")
+        with closing(sqlite3.connect(self.cache)) as db:
+            self.assertEqual(db.execute("SELECT CAST(TITLE AS BLOB) FROM songs").fetchone()[0],
+                             b"164 - \xff\xfe remix")
+
+    def test_cache_valid_unicode(self):
+        with closing(sqlite3.connect(self.cache)) as db, db:
+            db.execute("UPDATE songs SET TITLE=?, ARTIST=?", ("曲 é", "日本語"))
+        report = import_profile(self.root, self.profile)
+        self.assertEqual(report["charts"]["Xexample"]["title"], "曲 é")
+        self.assertEqual(report["charts"]["Xexample"]["artist"], "日本語")
+        self.assertEqual(report["issues"], [])
+
+    def test_cache_damaged_identifiers(self):
+        with closing(sqlite3.connect(self.cache)) as db, db:
+            db.execute("UPDATE steps SET STEPFILENAME=CAST(? AS TEXT)", (b"song\xff.sm",))
+            db.execute("INSERT INTO steps VALUES(CAST(? AS TEXT),'song.sm','','',3,5,1,'dance-single')",
+                       (b"X\xff",))
+        report = import_profile(self.root, self.profile)
+        self.assertEqual(report["scores"][0]["chart_status"], "unresolved")
+        self.assertEqual(report["summary"]["indexed_keys"], 1)
+        self.assertIn("STEPFILENAME", report["chart_issues"]["Xexample"][0])
+        self.assertTrue(any("CHARTKEY=1" in s for s in report["issues"]))
+        json.dumps(report, ensure_ascii=False).encode("utf-8")
 
     def test_original_osu_od(self):
         (self.root / "song.osu").write_text(

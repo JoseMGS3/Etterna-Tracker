@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 import json
 import sys
+import sqlite3
 from pathlib import Path
 
 from .profile import discover_profiles, read_profile
@@ -23,7 +24,7 @@ def replay_paths(root, key):
 
 def import_profile(root, profile, cache=None):
     scores, issues = read_profile(profile)
-    index = build_index(root, cache)
+    index = build_index(root, cache, issues=issues)
     resolved = {}
     plays, charts = [], {}
     for score in scores:
@@ -68,7 +69,7 @@ def main():
             print(f"Warning: {issue}", file=sys.stderr)
         print(json.dumps(report["summary"], indent=2))
         print(f"Report: {output}")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, sqlite3.Error) as exc:
         parser.exit(1, f"Import failed: {exc}\n")
 
 
