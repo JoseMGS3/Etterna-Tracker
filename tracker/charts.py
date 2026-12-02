@@ -261,7 +261,7 @@ def variant_metadata(chart):
                                   "original_od", "file_sha256")}
 
 
-def resolve_chart(index, key):
+def resolve_chart(index, key, *, normalizer=normalize):
     entries = index.get(key, [])
     if not entries:
         return "missing_chart", None, []
@@ -274,7 +274,7 @@ def resolve_chart(index, key):
     successes, errors = [], []
     for entry in four:
         try:
-            successes.append(normalize(entry))
+            successes.append(normalizer(entry))
         except (OSError, ValueError, KeyError, TypeError, IndexError, NotImplementedError) as exc:
             errors.append(f"{entry.path}: {exc}")
     if not successes:
