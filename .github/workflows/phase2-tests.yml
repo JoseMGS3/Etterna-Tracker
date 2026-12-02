@@ -1,0 +1,36 @@
+name: Phase 2 SSR
+on:
+  push:
+    paths:
+      - 'engine/**'
+      - 'tracker/**'
+      - 'tests/**'
+      - '.github/workflows/phase2-tests.yml'
+  workflow_dispatch:
+
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release --manifest-path engine/Cargo.toml
+      - run: cargo build --release --manifest-path engine/Cargo.toml
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:TRACKER_SSR_ENGINE = "$pwd/engine/target/release/etterna-ssr-engine.exe"
+          python -m unittest discover -s tests -v
+      - if: runner.os == 'Linux'
+        run: TRACKER_SSR_ENGINE="$PWD/engine/target/release/etterna-ssr-engine" python -m unittest discover -s tests -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssr-engine-${{ matrix.os }}
+          path: engine/target/release/etterna-ssr-engine${{ runner.os == 'Windows' && '.exe' || '' }}

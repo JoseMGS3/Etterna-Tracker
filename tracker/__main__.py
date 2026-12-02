@@ -53,7 +53,11 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("import-report.json"))
     parser.add_argument("--diagnostics-only", action="store_true",
                         help="Write summary and errors without scores or note arrays")
+    parser.add_argument("--ssr", action="store_true", help="Calculate provisional native SSRs")
+    parser.add_argument("--engine", type=Path, help="Path to the local SSR worker")
     args = parser.parse_args()
+    if args.ssr and args.diagnostics_only:
+        parser.error("--ssr and --diagnostics-only cannot be combined")
     profile = args.profile
     if profile is None:
         candidates = discover_profiles(args.etterna)
@@ -67,6 +71,16 @@ def main():
         if output.is_relative_to(protected) or output == profile.resolve() or (
                 args.cache and output == args.cache.resolve()):
             parser.error("Write the report outside the Etterna installation and input files")
+        if output.exists():
+            parser.error(f"Report already exists: {output}")
+        if args.ssr:
+            from .ssr import Engine, calculate_profile, default_engine
+            with Engine(args.engine or default_engine()) as engine:
+                calculate_profile(report, engine, progress=lambda n, total: print(
+                    f"SSR: {n}/{total} chart/rate groups", file=sys.stderr))
+            # SSR output does not need the large note arrays.
+            report["charts"] = {key: {k: v for k, v in chart.items() if k != "notes"}
+                                for key, chart in report["charts"].items()}
         with output.open("x", encoding="utf-8") as stream:
             payload = ({k: report[k] for k in ("summary", "issues", "chart_issues")}
                        if args.diagnostics_only else report)
@@ -74,6 +88,8 @@ def main():
         for issue in report["issues"]:
             print(f"Warning: {issue}", file=sys.stderr)
         print(json.dumps(report["summary"], indent=2))
+        if args.ssr:
+            print(json.dumps(report["ssr_summary"], indent=2))
         print(f"Report: {output}")
     except (OSError, ValueError, sqlite3.Error) as exc:
         parser.exit(1, f"Import failed: {exc}\n")

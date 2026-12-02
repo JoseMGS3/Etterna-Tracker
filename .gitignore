@@ -2,3 +2,6 @@ __pycache__/
 *.py[cod]
 .venv/
 import-report*.json
+/engine/target/
+/ssr-report*.json
+/diagnostics*.json
