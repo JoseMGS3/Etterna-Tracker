@@ -486,7 +486,35 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                              else "local_row_quantization")
                     result[field] = geometry.local_row_quantization
                 # A failed marker remains pending; expose its row distances.
-                result.update(validate_full_markers(timeline, geometry, diagnostics=result))
+                marker_diagnostics = {}
+                try:
+                    marker_counts = validate_full_markers(
+                        timeline, geometry, diagnostics=marker_diagnostics)
+                except ValueError as marker_error:
+                    from .replay_native_row_offset import recover_native_row_offset
+                    try:
+                        recovery = recover_native_row_offset(timeline, geometry)
+                    except ValueError as recovery_error:
+                        result["native_row_offset_failure"] = str(recovery_error)
+                        result.update(marker_diagnostics)
+                        raise marker_error
+                    if recovery is None:
+                        result.update(marker_diagnostics)
+                        raise
+                    timeline = recovery.timeline
+                    result["native_row_offset_recovery"] = recovery.evidence
+                    # A previously computed clock belongs to the old row map.
+                    historical_clock = None
+                    retry_diagnostics = {}
+                    try:
+                        marker_counts = validate_full_markers(
+                            timeline, geometry, diagnostics=retry_diagnostics)
+                    except ValueError:
+                        result.update(retry_diagnostics)
+                        raise
+                    marker_diagnostics = retry_diagnostics
+                result.update(marker_diagnostics)
+                result.update(marker_counts)
                 result["source_lift_rows"] = len(geometry.lifts)
                 if timeline.header.rate != rate:
                     raise ValueError("profile and replay rate differ")
@@ -630,6 +658,13 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r.get("hold_markers_outside_associated_span", 0) for r in good),
                        hold_markers_overriding_other_span=sum(
                            r.get("hold_markers_overriding_other_span", 0) for r in good),
+                       scores_with_native_row_offset_recovery=sum(
+                           "native_row_offset_recovery" in r for r in results.values()),
+                       simulated_scores_with_native_row_offset_recovery=sum(
+                           "native_row_offset_recovery" in r for r in good),
+                       native_row_offset_recovery_failures=dict(Counter(
+                           r["native_row_offset_failure"] for r in results.values()
+                           if "native_row_offset_failure" in r)),
                        cached_osu_simulated_scores=sum("cached_osu_timing" in r for r in good),
                        cached_osu_diagnostic_scores=sum(
                            r["status"]=="diagnostic_simulated" and "cached_osu_timing" in r
