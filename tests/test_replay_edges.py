@@ -1,0 +1,84 @@
+import os
+import unittest
+from dataclasses import replace
+from tracker.replay_events import InputHeader, InputEvent, InputTimeline, InputMarker
+from tracker.replay_edges import recover_isolated_edges, input_anomaly_details
+from tracker.replay_judge import prepare_request, ReplayJudge
+
+H = InputHeader("X","S",1,0,0,"nomods",0,3)
+NOTES = [(0,1162,1300),(1,1500,None)]
+CLOCK = {"anchors":2,"unmatched_press_references":0,"global_corrected_max_abs_ms":0.01}
+
+def event(c,press,ms,row=-1):
+    return InputEvent(c,press,ms/1000,row,0,1 if row >= 0 else 9,3)
+
+# Reduced Angel's Ladder timing pattern; no user chart/replay distributed.
+PREFIX = (event(1,True,-4754),event(2,True,-4745),event(0,True,-4730),
+          event(2,False,-4830),event(0,False,-4817),event(1,False,-4740),
+          event(0,True,-4680),event(2,True,-4661),event(2,False,-4580),
+          event(0,False,-4547))
+BODY = (event(0,True,1162,48),event(0,False,1300,48),
+        event(1,True,1500,96),event(1,False,1540,96))
+SUFFIX = (event(2,True,4000),)
+MARKS = (InputMarker("miss",120,3,1,3),)
+
+class IsolatedEdgesTests(unittest.TestCase):
+    def test_preroll_preserves_all_gameplay_events(self):
+        t = InputTimeline(H,PREFIX+BODY,MARKS)
+        fixed,audit = recover_isolated_edges(t,NOTES)
+        self.assertEqual(fixed.events,BODY)
+        self.assertEqual(fixed.markers,MARKS)
+        self.assertEqual(t.events,PREFIX+BODY)
+        self.assertEqual(audit["prefix_events"],10)
+        self.assertEqual(audit["suffix_events"],0)
+        self.assertEqual(input_anomaly_details(t,NOTES)["counts"]["same_lane_backwards"],2)
+
+    def test_postroll_and_both_edges(self):
+        for prefix in ((),PREFIX):
+            fixed,audit = recover_isolated_edges(InputTimeline(H,prefix+BODY+SUFFIX,MARKS),NOTES)
+            self.assertEqual(fixed.events,BODY)
+            self.assertEqual(audit["suffix_events"],1)
+            self.assertEqual(audit["prefix_events"],len(prefix))
+
+    def test_reject_in_gameplay_or_referenced_or_crossing_state(self):
+        cases = (
+            PREFIX[:-1]+BODY,  # key remains pressed across boundary
+            (replace(PREFIX[0],nearest_row=10),)+PREFIX[1:]+BODY,
+            tuple(replace(e,song_seconds=e.song_seconds+5.8) for e in PREFIX)+BODY,
+            BODY[:-1],  # actual scored press remains held
+            BODY[:-1]+(event(2,True,4000),),
+            BODY+(event(2,True,4000,200),),
+            (event(2,True,-5000),event(2,False,1200))+BODY,
+        )
+        for events in cases:
+            with self.subTest(events=events):
+                with self.assertRaises(ValueError):
+                    recover_isolated_edges(InputTimeline(H,events,()),NOTES)
+
+    def test_rate_and_offset_guard(self):
+        h = replace(H,rate=1.5,global_offset=0.2)
+        # Corrected edge is 100ms before first head: cannot remove it.
+        bad = (event(2,True,800),event(2,False,790))+BODY
+        with self.assertRaises(ValueError):
+            recover_isolated_edges(InputTimeline(h,bad,()),NOTES)
+
+    @unittest.skipUnless(os.environ.get("ETTERNA_REPLAY_REFERENCE"),
+                         "pinned upstream checkout not configured")
+    def test_pinned_worker_equivalence_valid_irrelevant_edges(self):
+        # The invalid original cannot be judged. Compare a legitimate
+        # chronological prefix/suffix with the same scoring projection.
+        prefix = (event(2,True,-4800),event(2,False,-4600))
+        suffix = (event(2,True,4000),event(2,False,4100))
+        with ReplayJudge(os.environ["ETTERNA_REPLAY_REFERENCE"]) as worker:
+            for category in ("rice","ln","hybrid"):
+                for rate,offset in ((1,0),(1.5,-0.2),(0.75,0.1)):
+                    h = replace(H,rate=rate,global_offset=offset)
+                    for od in (0,8.5,10):
+                        def req(events):
+                            return prepare_request(InputTimeline(h,events,()),NOTES,od,CLOCK,
+                                                   chart_category=category)
+                        self.assertEqual(worker.judge(req(prefix+BODY+suffix)),
+                                         worker.judge(req(BODY)))
+                        recovered,_ = recover_isolated_edges(
+                            InputTimeline(h,PREFIX+BODY+SUFFIX,()),NOTES)
+                        self.assertEqual(worker.judge(req(recovered.events)),worker.judge(req(BODY)))

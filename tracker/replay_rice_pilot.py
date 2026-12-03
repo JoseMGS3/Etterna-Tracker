@@ -416,6 +416,26 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 timeline, anchors, mine_rows=mine_rows,
                 lift_rows=geometry.lifts if full else None)
             result["clock"] = clock
+            if full and "input_diagnostic" in result and "input_order_policy" not in result:
+                from .replay_edges import recover_isolated_edges, input_anomaly_details
+                from .replay_origin import clock_passes
+                if clock_passes(clock):
+                    try:
+                        projected, evidence = recover_isolated_edges(timeline, notes)
+                        # All references/markers remain exactly as before.
+                        projected_clock = clock_residuals(projected, anchors, mine_rows=mine_rows,
+                                                          lift_rows=geometry.lifts)
+                        # A cross-lane merge can change floating summation order;
+                        # clock_residuals uses sorted median/min/max and counts.
+                        if projected_clock != clock:
+                            raise ValueError("edge projection changed clock evidence")
+                        validate_full_markers(projected, geometry)
+                    except ValueError as exc:
+                        result["input_edge_recovery_failure"] = str(exc)
+                        result["input_anomaly_details"] = input_anomaly_details(timeline, notes)
+                    else:
+                        timeline = projected
+                        result["input_edge_recovery"] = evidence
             # Check the clock/timeline before invoking the Dan engine.
             prepare_request(timeline, notes, 8, clock, chart_category="rice",
                             profile_modifiers=play.get("modifiers"))
@@ -511,13 +531,25 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            if "historical_origin_failure" in r)),
                        simulated_scores_with_resolved_source=sum(
                            "source_resolution" in r for r in good),
+                       simulated_scores_with_edge_recovery=sum(
+                           "input_edge_recovery" in r for r in good),
+                       input_edge_recovery_diagnostic_scores=sum(
+                           r["status"] == "diagnostic_simulated" and "input_edge_recovery" in r
+                           for r in results.values()),
+                       excluded_preroll_events=sum(
+                           r.get("input_edge_recovery", {}).get("prefix_events", 0) for r in good),
+                       excluded_postroll_events=sum(
+                           r.get("input_edge_recovery", {}).get("suffix_events", 0) for r in good),
+                       input_edge_recovery_failures=dict(Counter(
+                           r["input_edge_recovery_failure"] for r in results.values()
+                           if "input_edge_recovery_failure" in r)),
                        simulated_scores_with_reordered_inputs=sum(
                            "input_order_policy" in r for r in good),
                        native_validity_policies=dict(Counter(
                            r["native_validity_policy"] for r in results.values()
                            if "native_validity_policy" in r)),
                        osu_lifts_disabled_current=lifts_disabled)
-    return {"schema": "replay-profile-pilot-v8" if full else SCHEMA,
+    return {"schema": "replay-profile-pilot-v9" if full else SCHEMA,
             "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
 

@@ -531,3 +531,29 @@ times, rate, input events or Dan classification. Native-invalid scores
 remain diagnostic-only. Do not use alternate to resolve ambiguous
 source identity. Tests use generated tie points rather than publishing
 the user's chart/replay; real unravel audited separately.
+
+
+### v9: isolated pre-roll and post-roll input projection
+
+Angel's Ladder exposes two same-lane timestamp reversals within ten
+unreferenced pre-game input events. The complete prefix ends with all
+keys released, over 5708ms before the first head. Do not change the
+original replay or infer when those transitions really occurred.
+
+After the ordinary cross-lane merge and all geometry/marker/clock gates,
+try excluding only contiguous unreferenced edges more than one real
+second (scaled by rate, after recorded global offset) outside the
+first head / last endpoint. This is a conservative policy, not a native
+timing constant. Require alternating transitions in the excluded prefix,
+all keys up at each cut, strictly separated times across the cut, and
+no referenced events removed. A trailing unreleased key may be excluded
+only when its entire press belongs to the isolated suffix; never close
+a hold or invent a release. Reject malformed state, gameplay anomalies
+or incompatible remaining sequence. Select the smallest successful
+edge exclusion, not a score-maximizing variant. Recheck the complete
+clock evidence and markers. Record counts, boundary times and before/after
+state. For unresolved input sequences report bounded local anomaly details.
+No changes to worker, cache namespace, scoring formula or Dan credit.
+The pinned worker test compares valid chronological irrelevant edges
+with their exclusion for Rice/LN/Hybrid, multiple OD/rate/offset values.
+The invalid original itself cannot be scored by the strict worker.
