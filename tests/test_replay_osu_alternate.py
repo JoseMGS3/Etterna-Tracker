@@ -59,3 +59,43 @@ class AlternateTimingTests(unittest.TestCase):
                     replace(t,events=(replace(events[0],song_seconds=0.51),)+events[1:])):
             with self.assertRaises(ValueError):
                 verify_alternate_osu(bad,g)
+
+    def test_only_corroborated_early_tap_miss_overlap(self):
+        g=Geometry({(0,0):.5,(1,48):1.0},
+                   [(0,500,None),(1,1000,None)],set(),{}, {},0,0)
+        header=InputHeader("X","S",.85,-.5,0,"nomods",0,3)
+        hit=InputEvent(0,True,.5,0,0,1,3)
+        lift=InputEvent(0,False,.55,-1,0,9,3)
+        def early(offset,subtype=3):
+            return InputEvent(1,True,1.0+offset*header.rate,48,offset,1,subtype)
+        x=InputMarker("miss",48,1,1,3)
+        t=InputTimeline(header,(hit,lift,early(-.21)),(x,))
+        clock,proof=verify_alternate_osu(t,g)
+        self.assertLess(clock["global_corrected_max_abs_ms"],1e-8)
+        self.assertEqual(proof["press_miss_policy"],"native_early_tap_outside_window_v1")
+        self.assertEqual(proof["early_nonhit_press_miss"],
+                         [{"column":1,"row":48,"press_offsets_seconds":[-.21]}])
+        self.assertEqual(proof["uncovered_heads"],0)
+        for bad in (
+            replace(t,events=(hit,lift,early(-.18))),
+            replace(t,events=(hit,lift,early(-.181))),
+            replace(t,events=(hit,lift,early(.21))),
+            replace(t,events=(hit,lift,early(-.21,0))),
+            replace(t,events=(hit,lift,early(-.21),early(-.02))),
+            replace(t,markers=(x,x)),
+            replace(t,markers=()),
+            replace(t,events=(hit,lift,replace(early(-.21),song_seconds=.7))),
+        ):
+            # Removing X leaves a complete press-reference inventory, which
+            # is the unchanged legacy behavior, not this overlap recovery.
+            if not bad.markers:
+                _,ev=verify_alternate_osu(bad,g)
+                self.assertNotIn("press_miss_policy",ev)
+            else:
+                with self.assertRaises(ValueError):
+                    verify_alternate_osu(bad,g)
+        held=replace(g,holds={(1,48):96},notes=[(0,500,None),(1,1000,1500)])
+        with self.assertRaises(ValueError):
+            verify_alternate_osu(replace(t,events=(hit,lift,replace(
+                early(-.21),note_type=2,note_subtype=0)),
+                markers=(InputMarker("miss",48,1,2,0),)),held)
