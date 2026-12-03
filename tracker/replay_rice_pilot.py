@@ -318,6 +318,25 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 raise ValueError(str(geometry))
             if isinstance(geometry, str):
                 raise ValueError(geometry)
+            historical_clock = None
+            if full and chart["format"] == "osu":
+                from .replay_origin import clock_passes, recover_historical_osu_origin
+                base_clock = clock_residuals(timeline, geometry.anchors,
+                                             mine_rows=geometry.mines, lift_rows=geometry.lifts)
+                historical_clock = base_clock
+                if not clock_passes(base_clock):
+                    try:
+                        recovered, audit, evidence = recover_historical_osu_origin(timeline, geometry)
+                    except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                        result["historical_origin_failure"] = str(exc)
+                    else:
+                        # Per-score only. Do not replace cached chart geometry or
+                        # grant credit for a historically translated osu timeline.
+                        geometry, historical_clock = recovered, audit
+                        result["historical_origin"] = evidence
+                        result["historical_origin_base_clock"] = base_clock
+                        result["credit_eligible"] = False
+                        diagnostic_only = True
             if full:
                 anchors, notes = geometry.anchors, geometry.notes
                 maximum, mine_rows, rolls = geometry.head_delta_ms, geometry.mines, geometry.rolls
@@ -342,8 +361,9 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                           chart_name=chart.get("chart_name"), description=chart.get("description"),
                           difficulty=chart.get("difficulty"), date_time=play.get("date_time"),
                           wife_score=play.get("wife_score"))
-            clock = clock_residuals(timeline, anchors, mine_rows=mine_rows,
-                                    lift_rows=geometry.lifts if full else None)
+            clock = historical_clock if historical_clock is not None else clock_residuals(
+                timeline, anchors, mine_rows=mine_rows,
+                lift_rows=geometry.lifts if full else None)
             result["clock"] = clock
             # Check the clock/timeline before invoking the Dan engine.
             prepare_request(timeline, notes, 8, clock, chart_category="rice",
@@ -424,6 +444,12 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r.get("hold_markers_outside_associated_span", 0) for r in good),
                        hold_markers_overriding_other_span=sum(
                            r.get("hold_markers_overriding_other_span", 0) for r in good),
+                       historical_origin_diagnostic_scores=sum(
+                           r["status"] == "diagnostic_simulated" and "historical_origin" in r
+                           for r in results.values()),
+                       historical_origin_failures=dict(Counter(
+                           r["historical_origin_failure"] for r in results.values()
+                           if "historical_origin_failure" in r)),
                        simulated_scores_with_resolved_source=sum(
                            "source_resolution" in r for r in good),
                        simulated_scores_with_reordered_inputs=sum(
@@ -432,7 +458,7 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r["native_validity_policy"] for r in results.values()
                            if "native_validity_policy" in r)),
                        osu_lifts_disabled_current=lifts_disabled)
-    return {"schema": "replay-profile-pilot-v6" if full else SCHEMA,
+    return {"schema": "replay-profile-pilot-v7" if full else SCHEMA,
             "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
 

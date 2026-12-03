@@ -482,3 +482,28 @@ redistributing the uploaded map or replay. No change to score formulas,
 request preparation or Dan eligibility. Coverage may drop intentionally
 when provisional v5 recoveries lack evidence; compare retained simulation
 objects to v5, not raw marker counts.
+
+
+### v7: historical OSU row origin diagnostic
+
+Frontier Explorer (SHA256 2d05f5fb7584e6fa6219e8d5ddc1cb04647db053ee2b9a1918d843dd4c73f668),
+score Sf20a29b15df4e6007f7e6abd3f060c03b487bf6a, has 2101 press
+references to 2098 unique heads and 12 distinct X markers. Their typed
+union exactly matches all 2110 source heads with row shift +192.
+The recorded header offset -1.309s and constant 100 BPM give a
+historical first head at 3709ms, versus original OSU 3632ms.
+Residual max is 0.0188ms. The origin of the historical change is unknown.
+
+For already verified, unambiguous OSU source geometry only, after base
+clock failure, attempt an integer row translation. Require constant
+positive row interval, no special timing segments, complete and disjoint
+typed press/miss inventory, exact translated equality, and <=1ms
+header-based clock residual without fitting. Revalidate all markers.
+Use header-derived uniform note translation (retain raw OSU durations
+and sub-row intervals); inputs and original source untouched.
+No shared geometry cache mutation; no changes to Dan classification
+or scoring formulas. Historical simulations are diagnostic-only and
+explicitly ineligible for credit. No recovery of ambiguous sources or
+geometry parser failures, no general variable-BPM recovery. Historical
+tails and origin are not independently proven. Reduced test fixture
+models the measured shift without publishing user replay/chart.
