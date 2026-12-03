@@ -21,7 +21,7 @@ import struct
 from .charts import resolve_path
 from .dan import chart_source
 from .replay_geometry import Geometry, osu_objects, endpoint_summary
-from .replay_osu_clock import f32, osu_bpms, sections
+from .replay_osu_clock import f32, osu_bpms, sections, native_stoi
 from .replay_msvc_sort import MSVC_POLICY
 from .replay_osu_alternate import verify_alternate_osu
 
@@ -202,6 +202,29 @@ def normalize_cached_objects(text):
     return ("\n".join(result) if count else text),count
 
 
+def omit_combo_flagged_holds(text):
+    """Remove only exact type 132; keep original endpoint evidence."""
+    section=None
+    result=[]
+    removed=[]
+    for raw in text.splitlines():
+        line=raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section=line[1:-1]
+        elif section=="HitObjects" and line and not line.startswith("//"):
+            fields=line.split(",")
+            if len(fields)>=5 and fields[3].strip()=="132":
+                if len(fields)<6:
+                    raise ValueError("missing flagged osu hold end")
+                x,head,tail=(native_stoi(fields[i]) for i in (0,2,5))
+                if not 0<=x<512 or tail<=head:
+                    raise ValueError("invalid flagged osu hold")
+                removed.append((x//128,head,tail))
+                continue
+        result.append(raw)
+    return ("\n".join(result) if removed else text),removed
+
+
 def key_modes(anchors,holds,bpms,key):
     modes=[]
     rows=sorted(bpms)
@@ -295,6 +318,23 @@ def prepare_cached_geometry(root,chart):
     cached=cache_bpms(cache["BPMS"])
     original,policies,timing_evidence=extended_source_timing(text,cached,chart["path"])
     object_text,combo_holds=normalize_cached_objects(text)
+    try:
+        return _prove_cached_geometry(chart,cache,cached,original,policies,
+                                      timing_evidence,object_text,combo_holds)
+    except ValueError as exc:
+        if not combo_holds or str(exc)!="native ChartKey or lift mode not corroborated":
+            raise
+    # Three real source maps corroborate omission (not conversion to tap).
+    # Still require all independent gates for every chart and replay.
+    object_text,removed=omit_combo_flagged_holds(text)
+    if len(removed)!=combo_holds:
+        raise ValueError("flagged osu object inventory differs")
+    return _prove_cached_geometry(chart,cache,cached,original,policies,
+                                  timing_evidence,object_text,combo_holds,removed)
+
+
+def _prove_cached_geometry(chart,cache,cached,original,policies,
+                           timing_evidence,object_text,combo_holds,removed=()):
     raw_mapper=FloatRowClock(original)
     oa,oh,raw,_=osu_objects(object_text,bpms_override=original,row_mapper=raw_mapper.row)
     mapper=FloatRowClock(cached)
@@ -302,8 +342,11 @@ def prepare_cached_geometry(root,chart):
     a,h,notes,objects=osu_objects(object_text,bpms_override=cached,row_mapper=mapper.row,
                                    clock_out=clocks)
     clock=clocks[0]
-    if sorted(notes)!=sorted(raw) or sorted(notes)!=sorted(tuple(n) for n in chart["notes"]):
+    imported=[tuple(n) for n in chart["notes"]]
+    if sorted(notes)!=sorted(raw) or sorted([*notes,*removed])!=sorted(imported):
         raise ValueError("cached timing changed raw OSU endpoints")
+    if removed and min(n[1] for n in imported)!=min(n[1] for n in notes):
+        raise ValueError("flagged osu omission changes source origin")
     offset=float(cache["OFFSET"])
     if not math.isfinite(offset) or abs(offset+clock.seconds(0))>0.00000051:
         raise ValueError("cached song offset differs from source")
@@ -316,6 +359,11 @@ def prepare_cached_geometry(root,chart):
     evidence.update(timing_evidence)
     if combo_holds:
         evidence["combo_flagged_hold_candidates"]=combo_holds
+    if removed:
+        evidence.update(object_recovery="osu_type132_native_omission_v1",
+                        omitted_type132_count=len(removed),
+                        omitted_type132_endpoints=[list(n) for n in removed],
+                        imported_source_heads=len(imported))
     # Full quantization proof has already checked every head and tail
     # in native float row space. Record time differences without using
     # the old half-row gate, which assumes exact double arithmetic.
