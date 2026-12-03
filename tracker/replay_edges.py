@@ -280,6 +280,13 @@ def recover_neutral_edge_boundaries(timeline, notes):
         after=inspect_timeline(kept,4)
         if not clean(after):
             continue
+        if a:
+            # Do not salvage a discarded unknown initial state when a
+            # retained early press still spans the protected scoring guard.
+            pre_guard=tuple(e for e in kept.events
+                            if e.song_seconds+h.global_offset*h.rate < first-guard)
+            if not clean(inspect_timeline(replace(kept,events=pre_guard),4)):
+                continue
         suffix=inspect_timeline(replace(timeline,events=events[b:]),4)
         return kept,{"policy":"isolated_neutral_edge_boundaries_v3",
                      "guard_real_seconds":GUARD_REAL_SECONDS,
