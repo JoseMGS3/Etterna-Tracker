@@ -162,6 +162,69 @@ def clock_residuals(timeline, anchors, *, mine_rows=None, lift_rows=None):
     return out
 
 
+def row_offset_clock_decomposition(timeline, row_clock, offset_rows):
+    """Explain, but never correct, a post-row-offset SM clock residual.
+
+    The replay header preserves the song-time origin used when the score was
+    recorded. The current SM row clock has its own time at beat zero. A row
+    translation also changes the expected time by the elapsed time between
+    each event's old and translated rows. This reports the decomposition so
+    historical timing changes can be distinguished from parser drift.
+
+    No event time, chart offset, or clock anchor is modified.
+    """
+    if row_clock is None or not hasattr(row_clock, "seconds"):
+        return None
+    if not isinstance(offset_rows, int):
+        return None
+    header_offset = timeline.header.song_offset
+    if not math.isfinite(header_offset):
+        return None
+    try:
+        source_zero = row_clock.seconds(0.0)
+    except (ValueError, OverflowError):
+        return None
+    if not math.isfinite(source_zero):
+        return None
+
+    origin_delta_ms = (-header_offset - source_zero) * 1000.0
+    elapsed = []
+    for event in timeline.events:
+        if not event.is_press or event.nearest_row < 0:
+            continue
+        old_row = event.nearest_row - offset_rows
+        if old_row < 0:
+            continue
+        try:
+            before = row_clock.seconds(old_row / 48.0)
+            after = row_clock.seconds(event.nearest_row / 48.0)
+        except (ValueError, OverflowError):
+            continue
+        delta = (after - before) * 1000.0
+        if math.isfinite(delta):
+            elapsed.append(delta)
+    if not elapsed:
+        return None
+
+    predicted = [origin_delta_ms - delta for delta in elapsed]
+    return {
+        "policy": "sm_header_offset_vs_row_shift_v1",
+        "offset_rows": offset_rows,
+        "header_song_offset_seconds": header_offset,
+        "source_clock_zero_seconds": source_zero,
+        "header_to_source_origin_delta_ms": origin_delta_ms,
+        "row_offset_elapsed_ms": {
+            "count": len(elapsed),
+            "median": median(elapsed),
+            "min": min(elapsed),
+            "max": max(elapsed),
+        },
+        "predicted_post_offset_residual_ms": median(predicted),
+        "predicted_post_offset_min_ms": min(predicted),
+        "predicted_post_offset_max_ms": max(predicted),
+    }
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--etterna", type=Path, required=True)
