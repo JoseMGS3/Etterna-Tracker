@@ -8,7 +8,7 @@ from pathlib import Path
 from dataclasses import replace
 from tracker.replay_cached_timing import (
     FloatRowClock,cache_bpms,source_timing,prepare_cached_geometry,verify_cached_replay,
-    extended_source_timing,normalize_cached_objects,segment_row,omit_combo_flagged_holds)
+    extended_source_timing,normalize_cached_objects,segment_row,omit_combo_flagged_holds,precision_timing_matches)
 from tracker.replay_events import InputHeader,InputTimeline,InputEvent,InputMarker
 
 OSU="""osu file format v14
@@ -169,3 +169,60 @@ class CachedTimingTests(unittest.TestCase):
                 db.execute("UPDATE songs SET BPMS='0.000=121.000'")
             with self.assertRaisesRegex(ValueError,"corroborated"):
                 prepare_cached_geometry(root,chart)
+
+    def test_precision_recovery_keeps_native_chord_and_rejects_wrong_blob(self):
+        # A 0.000244 BPM serialization loss separates two notes that native
+        # float32 puts in the same row, changing both key and row count.
+        source=OSU.split("[HitObjects]")[0].replace("0,500,","0,499.999,")
+        source+="[HitObjects]\n64,192,500,1,0,0:0:0:0:\n"
+        source+="192,192,100505,1,0,0:0:0:0:\n320,192,100506,1,0,0:0:0:0:\n"
+        key="X"+hashlib.sha1(b"10001200110120").hexdigest()
+        cached={0:120.0}
+        matches=precision_timing_matches(source,cached)
+        self.assertEqual(len(matches),1)
+        bpm=dict(next(iter(matches)))[0]
+        self.assertGreater(bpm,120)
+        self.assertFalse(precision_timing_matches(source,{0:120.001}))
+        self.assertEqual(FloatRowClock({0:bpm}).row(100005,{0:bpm}),9601)
+        self.assertEqual(FloatRowClock(cached).row(100005,cached),9600)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            path=root/"Songs"/"pack"/"map.osu"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(source.encode())
+            chart={"chart_key":key,"path":str(path),"format":"osu","original_od":8,
+                   "notes":[[0,500,None],[1,100505,None],[2,100506,None]],
+                   "file_sha256":hashlib.sha256(path.read_bytes()).hexdigest()}
+            cache=root/"Cache"/"cache.db"
+            cache.parent.mkdir()
+            with closing(sqlite3.connect(cache)) as db, db:
+                db.executescript("""CREATE TABLE dbinfo(VERSION INTEGER);
+                   INSERT INTO dbinfo VALUES(248);
+                   CREATE TABLE songs(id INTEGER, offset REAL, bpms TEXT,
+                         stops TEXT, delays TEXT, warps TEXT, fakes TEXT);
+                   INSERT INTO songs VALUES(1,-0.5,'0.000=120.000','','','','');
+                   CREATE TABLE steps(id INTEGER, stepfilename TEXT, timingdataid INTEGER,
+                         serializednotedata BLOB, songid INTEGER, chartkey TEXT);""")
+                blob=struct.pack("<IfIf",1,0.,6,9601*60/(48*bpm))
+                db.execute("INSERT INTO steps VALUES(1,?,NULL,?,1,?)",
+                           ("/Songs/pack/map.osu",blob,key))
+            geo,proof=prepare_cached_geometry(root,chart)
+            self.assertEqual(proof["precision_recovery"],"osu_cache_source_precision_v1")
+            self.assertEqual(proof["serialized_rows"],2)
+            self.assertEqual(set(geo.anchors),{(0,0),(1,9601),(2,9601)})
+            self.assertLess(proof["serialized_rounded_clock_max_delta_ms"],1)
+            with closing(sqlite3.connect(cache)) as db, db:
+                db.execute("UPDATE steps SET SERIALIZEDNOTEDATA=?",
+                           (struct.pack("<IfIf",1,0.,5,9601*60/(48*bpm)),))
+            with self.assertRaises(ValueError):
+                prepare_cached_geometry(root,chart)
+
+    def test_precision_sequence_uses_native_segment_positions(self):
+        source=OSU.replace("0,500,4,2,0,100,1,0",
+            "0,500,4,2,0,100,1,0\n1000,250,4,2,0,100,1,0")
+        matches=precision_timing_matches(source,{0:120.0,97:240.0})
+        self.assertEqual(len(matches),1)
+        pairs,proof=next(iter(matches.items()))
+        self.assertEqual(dict(pairs),{0:120.0,97:240.0})
+        self.assertEqual(proof[0]["segment_rows_differ"],1)
+        self.assertFalse(precision_timing_matches(source,{0:120.0,97:241.0}))
