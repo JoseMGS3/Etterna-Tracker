@@ -1,3 +1,4 @@
+from contextlib import closing
 import hashlib
 import sqlite3
 import struct
@@ -48,20 +49,21 @@ class CachedTimingTests(unittest.TestCase):
                    "file_sha256":hashlib.sha256(path.read_bytes()).hexdigest()}
             cache=root/"Cache"/"cache.db"
             cache.parent.mkdir()
-            with sqlite3.connect(cache) as db:
+            with closing(sqlite3.connect(cache)) as db, db:
                 db.executescript("""CREATE TABLE dbinfo(VERSION INTEGER);
                    INSERT INTO dbinfo VALUES(248);
-                   CREATE TABLE songs(ID INTEGER, OFFSET REAL, BPMS TEXT,
-                         STOPS TEXT, DELAYS TEXT, WARPS TEXT, FAKES TEXT);
+                   CREATE TABLE songs(id INTEGER, offset REAL, bpms TEXT,
+                         stops TEXT, delays TEXT, warps TEXT, fakes TEXT);
                    INSERT INTO songs VALUES(1,-0.5,'0.000=120.000','','','','');
-                   CREATE TABLE steps(ID INTEGER, STEPFILENAME TEXT, TIMINGDATAID INTEGER,
-                         SERIALIZEDNOTEDATA BLOB, SONGID INTEGER, CHARTKEY TEXT);""")
+                   CREATE TABLE steps(id INTEGER, stepfilename TEXT, timingdataid INTEGER,
+                         serializednotedata BLOB, songid INTEGER, chartkey TEXT);""")
                 blob=struct.pack("<IfIfIf",1,0.,2,.5,4,1.5)
                 db.execute("INSERT INTO steps VALUES(1,?,NULL,?,1,?)",
                            ("/Songs/pack/map.osu",blob,key))
             geo,proof=prepare_cached_geometry(root,chart)
             self.assertEqual(geo.notes,[(0,500,None),(1,1000,1500),(2,2000,None)])
             self.assertEqual(geo.holds,{(1,48):96})
+            self.assertEqual(proof["cache_step_id"],1)
             self.assertEqual(proof["verified_endpoints"],4)
             self.assertEqual(proof["serialized_heads"],3)
             self.assertFalse(proof["native_lifts"])
@@ -79,12 +81,12 @@ class CachedTimingTests(unittest.TestCase):
                         replace(timeline,markers=(InputMarker("miss",145,2,1,3),))):
                 with self.assertRaises(ValueError):
                     verify_cached_replay(bad,geo,proof)
-            with sqlite3.connect(cache) as db:
+            with closing(sqlite3.connect(cache)) as db, db:
                 db.execute("UPDATE steps SET SERIALIZEDNOTEDATA=?",
                            (struct.pack("<IfIfIf",1,0.,2,.5,8,1.5),))
             with self.assertRaisesRegex(ValueError,"serialized note mask"):
                 prepare_cached_geometry(root,chart)
-            with sqlite3.connect(cache) as db:
+            with closing(sqlite3.connect(cache)) as db, db:
                 db.execute("UPDATE steps SET SERIALIZEDNOTEDATA=?",(blob,))
                 db.execute("UPDATE songs SET BPMS='0.000=121.000'")
             with self.assertRaisesRegex(ValueError,"corroborated"):

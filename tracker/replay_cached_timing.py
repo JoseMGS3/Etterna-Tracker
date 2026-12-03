@@ -156,9 +156,11 @@ def read_cache_row(root,chart):
             db.row_factory=sqlite3.Row
             if [r[0] for r in db.execute("SELECT VERSION FROM dbinfo")] != [248]:
                 raise ValueError("unsupported native cache version")
-            rows=db.execute("""SELECT st.ID, st.STEPFILENAME, st.TIMINGDATAID,
-                  st.SERIALIZEDNOTEDATA, s.OFFSET, s.BPMS, s.STOPS,
-                  s.DELAYS, s.WARPS, s.FAKES
+            rows=db.execute("""SELECT st.ID AS step_id, st.STEPFILENAME AS STEPFILENAME,
+                  st.TIMINGDATAID AS TIMINGDATAID,
+                  st.SERIALIZEDNOTEDATA AS SERIALIZEDNOTEDATA,
+                  s.OFFSET AS OFFSET, s.BPMS AS BPMS, s.STOPS AS STOPS,
+                  s.DELAYS AS DELAYS, s.WARPS AS WARPS, s.FAKES AS FAKES
                   FROM steps st JOIN songs s ON st.SONGID=s.ID
                   WHERE st.CHARTKEY=?""",(chart["chart_key"],)).fetchall()
             matches=[dict(r) for r in rows if r["STEPFILENAME"] and
@@ -246,7 +248,7 @@ def prepare_cached_geometry(root,chart):
         raise ValueError("cached float row proof incomplete")
     lift_rows={(c,r) for (c,_),r in h.items()} if lifts_enabled else set()
     native_holds={k:r-1 if lifts_enabled else r for k,r in h.items()}
-    evidence.update(policy=POLICY,cache_step_id=cache["ID"],cache_version=248,
+    evidence.update(policy=POLICY,cache_step_id=cache["step_id"],cache_version=248,
                     cache_bpms_sha256=hashlib.sha256(cache["BPMS"].encode()).hexdigest(),
                     cache_song_offset=offset,source_sort_policies=policies,
                     bpm_segments=len(cached),native_lifts=lifts_enabled,
