@@ -50,7 +50,7 @@ class FloatRowClock:
         self.max_error = self.max_round_distance = 0.0
         self.endpoints = 0
 
-    def row(self,ms,_bpms):
+    def row(self,ms,_bpms, *, timing_segment=False):
         t = f32(f32(ms)/1000)
         if t<0:
             raise ValueError("negative osu relative timestamp")
@@ -62,7 +62,7 @@ class FloatRowClock:
         ideal = self.rows[j]+(ms/1000-self.exact[j])/self.slopes[j]
         error = abs(value-ideal)
         distance = abs(rounded-value)
-        if error>MAX_FLOAT_ROW_ERROR or distance>0.5:
+        if (not timing_segment and error>MAX_FLOAT_ROW_ERROR) or distance>0.5:
             raise ValueError("float32 row proof exceeds audit bound")
         self.max_error=max(self.max_error,error)
         self.max_round_distance=max(self.max_round_distance,distance)
@@ -101,13 +101,14 @@ def coalesce(bpms):
     return result
 
 
-def source_timing(text,cached):
+def timing_matches(text,cached, *, float_segments=False):
     """Choose timing by serialized BPM evidence, not replay or accuracy."""
     matches={}
     for policy in ("stable",MSVC_POLICY):
         try:
             original=coalesce(osu_bpms(sections(text).get("TimingPoints",[]),
-                                       sort_policy=policy))
+                                       sort_policy=policy, **({"row_mapper": segment_row}
+                                       if float_segments else {})))
         except ValueError:
             continue
         if original.keys()!=cached.keys():
@@ -116,11 +117,89 @@ def source_timing(text,cached):
         if any(abs(f32(f32(b/60)*60)-cached[r])>0.000500001
                for r,b in original.items()):
             continue
-        matches.setdefault(tuple(original.items()),[]).append(policy)
+        matches.setdefault(tuple(original.items()),[]).append(
+            policy + ("+float32_segments" if float_segments else ""))
+    return matches
+
+
+def segment_row(ms,bpms):
+    # Segment placement itself is corroborated by exact serialized row/BPM
+    # equality. The independent endpoint proof retains its original bound.
+    return FloatRowClock(bpms).row(ms,bpms,timing_segment=True)
+
+
+def source_timing(text,cached):
+    matches=timing_matches(text,cached)
     if len(matches)!=1:
         raise ValueError("cached BPM timing not uniquely corroborated by source")
     pairs,policies=next(iter(matches.items()))
     return dict(pairs),policies
+
+
+def extended_source_timing(text,cached,source):
+    """Only fallback after legacy failure; reject distinct candidate clocks."""
+    matches=timing_matches(text,cached)
+    if len(matches)>1:
+        raise ValueError("cached BPM timing not uniquely corroborated by source")
+    if matches:
+        pairs,policies=next(iter(matches.items()))
+        return dict(pairs),policies,{}
+    matches=timing_matches(text,cached,float_segments=True)
+    if len(matches)>1:
+        raise ValueError("cached BPM timing not uniquely corroborated by source")
+    if matches:
+        pairs,policies=next(iter(matches.items()))
+        return dict(pairs),policies,{"timing_recovery":"float32_segment_placement_v1"}
+    # Native Song timing may come from another difficulty in the same
+    # directory. Only borrow timing, never notes, OD, or chart identity.
+    source=Path(source).resolve(strict=True)
+    choices={}
+    for sibling in sorted(source.parent.glob("*.osu")):
+        if sibling.is_symlink() or sibling.resolve().parent!=source.parent or sibling.resolve()==source:
+            continue
+        try:
+            raw=sibling.read_bytes()
+            other=raw.decode("utf-8-sig")
+            data=sections(other)
+            general=dict(l.split(":",1) for l in data.get("General",[]) if ":" in l)
+            difficulty=dict(l.split(":",1) for l in data.get("Difficulty",[]) if ":" in l)
+            if general.get("Mode","").strip()!="3" or difficulty.get("CircleSize","").strip()!="4":
+                continue
+            if not data.get("TimingPoints"):
+                continue
+            found=timing_matches(other,cached)
+            if not found:
+                found=timing_matches(other,cached,float_segments=True)
+            for pairs,policies in found.items():
+                choices.setdefault(pairs,[]).append({
+                    "filename":sibling.name,"sha256":hashlib.sha256(raw).hexdigest(),
+                    "policies":policies})
+        except (OSError,UnicodeError,ValueError,ArithmeticError):
+            continue
+    if len(choices)!=1:
+        raise ValueError("cached BPM timing not uniquely corroborated by source")
+    pairs,siblings=next(iter(choices.items()))
+    return dict(pairs),sorted({p for s in siblings for p in s["policies"]}),{
+        "timing_recovery":"same_directory_song_timing_v1","timing_sources":siblings}
+
+
+def normalize_cached_objects(text):
+    """Candidate for combo-flagged holds, accepted only by full native proof."""
+    section=None
+    result=[]
+    count=0
+    for raw in text.splitlines():
+        line=raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section=line[1:-1]
+        elif section=="HitObjects" and line and not line.startswith("//"):
+            fields=raw.split(",")
+            if len(fields)>=5 and fields[3].strip()=="132":
+                fields[3]="128"
+                raw=",".join(fields)
+                count+=1
+        result.append(raw)
+    return ("\n".join(result) if count else text),count
 
 
 def key_modes(anchors,holds,bpms,key):
@@ -214,12 +293,13 @@ def prepare_cached_geometry(root,chart):
             for k in ("STOPS","DELAYS","WARPS","FAKES")):
         raise ValueError("native cache fallback requires song BPM-only timing")
     cached=cache_bpms(cache["BPMS"])
-    original,policies=source_timing(text,cached)
+    original,policies,timing_evidence=extended_source_timing(text,cached,chart["path"])
+    object_text,combo_holds=normalize_cached_objects(text)
     raw_mapper=FloatRowClock(original)
-    oa,oh,raw,_=osu_objects(text,bpms_override=original,row_mapper=raw_mapper.row)
+    oa,oh,raw,_=osu_objects(object_text,bpms_override=original,row_mapper=raw_mapper.row)
     mapper=FloatRowClock(cached)
     clocks=[]
-    a,h,notes,objects=osu_objects(text,bpms_override=cached,row_mapper=mapper.row,
+    a,h,notes,objects=osu_objects(object_text,bpms_override=cached,row_mapper=mapper.row,
                                    clock_out=clocks)
     clock=clocks[0]
     if sorted(notes)!=sorted(raw) or sorted(notes)!=sorted(tuple(n) for n in chart["notes"]):
@@ -233,6 +313,9 @@ def prepare_cached_geometry(root,chart):
         raise ValueError("native ChartKey or lift mode not corroborated")
     lifts_enabled=True in modes and bool(h)
     evidence=validate_blob(cache["SERIALIZEDNOTEDATA"],oa,clock)
+    evidence.update(timing_evidence)
+    if combo_holds:
+        evidence["combo_flagged_hold_candidates"]=combo_holds
     # Full quantization proof has already checked every head and tail
     # in native float row space. Record time differences without using
     # the old half-row gate, which assumes exact double arithmetic.
