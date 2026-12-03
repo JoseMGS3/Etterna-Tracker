@@ -32,7 +32,8 @@ class OdTests(unittest.TestCase):
         self.assertEqual([od_for_half(half("ln", l)) for l in LN_LABELS], [8.0]*13 + [8.5]*4)
 
     def test_outside_ladder_and_boundary(self):
-        for h in [half("rice", "1", .49), half("rice", "kappa", 20.5),
+        for h in [half("rice", "1", .49), half("rice", "1", 0.0, "below"),
+                  half("rice", "kappa", 20.5),
                   half("ln", "17", 17.5), half("rice", "1", .5, "below"),
                   half("ln", "18", 18)]:
             self.assertIsNone(od_for_half(h))
