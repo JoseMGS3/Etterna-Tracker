@@ -118,15 +118,16 @@ def associate_hold_markers(timeline, geometry, *, diagnostics=None):
             if any(c["miss_marker_count"] != 1 or c["head_press_reference"]
                    for c in candidates):
                 raise ValueError("hold drop marker ownership unresolved")
-            choices = sorted({c["head_row"] for c in candidates})
-            record["candidate_heads"] = choices
+            choices = sorted({(col, subtype, c["head_row"]) for c in candidates})
+            record["candidate_heads"] = [choice[2] for choice in choices]
             pending.append((record, choices, "missed_head_expiry"))
         elif direct:
             direct_heads = sorted({head for head, _ in direct})
             if any(misses[col, head, subtype] for head in direct_heads):
                 raise ValueError("hold drop marker ownership unresolved")
+            choices = [(col, subtype, head) for head in direct_heads]
             record["candidate_heads"] = direct_heads
-            pending.append((record, direct_heads, "in_span"))
+            pending.append((record, choices, "in_span"))
         else:
             raise ValueError("hold drop marker ownership unresolved")
 
@@ -141,13 +142,10 @@ def associate_hold_markers(timeline, geometry, *, diagnostics=None):
 
     assignment = solutions[0]
     for index, (record, choices, policy) in enumerate(pending):
-        head = assignment[index]
+        _, _, head = assignment[index]
         record["policy"] = policy
         record["head_row"] = head
-        record["outside_span"] = not any(h == head for h, _ in
-                                         [(start, end) for start, end in
-                                          by_lane[record["column"], record["subtype"]]
-                                          if start <= record["row"] <= end])
+        record["outside_span"] = head not in record["direct_heads"]
         record["overrides_other_span"] = bool(
             record["direct_heads"] and record["outside_span"])
     return records
