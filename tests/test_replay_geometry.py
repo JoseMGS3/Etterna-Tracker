@@ -40,6 +40,18 @@ class FullGeometryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "overlap"):
             osu_objects(text + "64,192,1500,1,0,0:0:0:0:\n")
 
+    def test_osu_hold_with_new_combo_flag(self):
+        # Type 132 combines the hold bit (128) with the new-combo flag (4).
+        text = """[TimingPoints]
+0,500,4,2,0,100,1,0
+[HitObjects]
+64,192,1000,132,0,2000:0:0:0:0:
+"""
+        anchors, holds, raw, objects = osu_objects(text)
+        self.assertEqual(holds, {(0, 0): 96})
+        self.assertEqual(raw, [(0, 1000, 2000)])
+        self.assertEqual(compare_geometry(raw, objects), (0, 0))
+
     def test_markers_and_raw_inputs(self):
         geom = Geometry({(0, 48): 1, (1, 48): 1}, [(0, 1000, 2000),
                         (1, 1000, None)], set(), {(1, 48): 144},
