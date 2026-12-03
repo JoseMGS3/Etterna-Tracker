@@ -63,7 +63,7 @@ def ms_to_row(ms, bpms):
     return math.floor(abs(f32(row)) + 0.5)
 
 
-def osu_bpms(lines, *, sort_policy="stable"):
+def osu_bpms(lines, *, sort_policy="stable", row_mapper=ms_to_row):
     points = []
     # C++ begins from a lexicographically ordered map, then std::sort
     # by offset. Python stable sort is one candidate for same-time ties.
@@ -99,7 +99,7 @@ def osu_bpms(lines, *, sort_policy="stable"):
         raise ValueError("invalid Etterna osu BPM after coalescing")
     bpms = {0: next(iter(converted.values()))}
     for ms, bpm in converted.items():
-        row = ms_to_row(ms, bpms)
+        row = row_mapper(ms, bpms)
         if row != 0:
             bpms[row] = bpm
     return bpms
