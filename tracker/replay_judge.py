@@ -12,6 +12,7 @@ import subprocess
 
 from .replay_clock import invalid_score_modifiers
 from .replay_events import inspect_timeline
+from .state import digest, file_digest
 
 VERSION = "replay-judge-v2"
 UPSTREAM_REV = "ed96e5341fa5d73d13dbccbb2556c1aedee14a68"
@@ -95,30 +96,73 @@ class ReplayJudge:
         if not line:
             raise ValueError(f"replay judge terminated (exit={self.process.poll()})")
         result = json.loads(line)
-        if result.get("version") != VERSION or result.get("upstream_revision") != UPSTREAM_REV:
-            raise ValueError("unexpected replay judge version")
-        if "error" in result:
-            raise ValueError(result["error"])
-        counts = result.get("counts")
-        mode = scoring_mode(request["chart_category"])
-        expected = sum(2 if n[2] is not None and mode == "stable-scorev2" else 1
-                       for n in request["notes"])
-        accuracy = result.get("accuracy_percent")
-        v1 = result.get("accuracy_v1_percent")
-        v2 = result.get("accuracy_v2_percent")
-        if (result.get("accuracy_mode") != mode
-                or result.get("chart_category") != request["chart_category"]
-                or result.get("status") != "simulated"
-                or result.get("rate") != request["rate"]
-                or result.get("od") != request["od"]
-                or not isinstance(counts, list) or len(counts) != 7
-                or any(type(c) is not int or c < 0 for c in counts)
-                or counts[0] != 0 or sum(counts) != expected
-                or result.get("total_judgments") != expected
-                or any(not isinstance(v, (int, float)) or not math.isfinite(v)
-                       or not 0 <= v <= 100 for v in (accuracy, v1, v2))
-                or accuracy != (v1 if mode == "stable" else v2)
-                or "player_dan_credit" not in result
-                or result["player_dan_credit"] is not None):
-            raise ValueError("invalid replay judge response")
+        return validate_response(request, result)
+
+
+def validate_response(request, result):
+    if not isinstance(result, dict):
+        raise ValueError("invalid replay judge response")
+    if result.get("version") != VERSION or result.get("upstream_revision") != UPSTREAM_REV:
+        raise ValueError("unexpected replay judge version")
+    if "error" in result:
+        raise ValueError(result["error"])
+    counts = result.get("counts")
+    mode = scoring_mode(request["chart_category"])
+    expected = sum(2 if n[2] is not None and mode == "stable-scorev2" else 1
+                   for n in request["notes"])
+    accuracy = result.get("accuracy_percent")
+    v1 = result.get("accuracy_v1_percent")
+    v2 = result.get("accuracy_v2_percent")
+    if (result.get("accuracy_mode") != mode
+            or result.get("chart_category") != request["chart_category"]
+            or result.get("status") != "simulated"
+            or result.get("rate") != request["rate"]
+            or result.get("od") != request["od"]
+            or not isinstance(counts, list) or len(counts) != 7
+            or any(type(c) is not int or c < 0 for c in counts)
+            or counts[0] != 0 or sum(counts) != expected
+            or result.get("total_judgments") != expected
+            or any(not isinstance(v, (int, float)) or not math.isfinite(v)
+                   or not 0 <= v <= 100 for v in (accuracy, v1, v2))
+            or accuracy != (v1 if mode == "stable" else v2)
+            or "player_dan_credit" not in result
+            or result["player_dan_credit"] is not None):
+        raise ValueError("invalid replay judge response")
+    return result
+
+
+class CachedReplayJudge:
+    """Cache only validated successful responses for the exact judge request.
+
+    The caller still performs fresh source, replay, marker and eligibility
+    validation. No final score eligibility or profile metadata is cached.
+    """
+    def __init__(self, judge, state):
+        self.worker = judge
+        self.state = state
+        # Verify the pinned object is available even on an all-hit run.
+        source = subprocess.check_output([
+            "git", "-C", str(judge.upstream), "show",
+            UPSTREAM_REV + ":algorithms/replay-judge/mania-replay-judgement.ts"])
+        import hashlib
+        node_version = subprocess.check_output([judge.node, "--version"]).decode().strip()
+        import shutil
+        node_path = shutil.which(judge.node)
+        if not node_path:
+            raise FileNotFoundError(judge.node)
+        self.namespace = digest([VERSION, UPSTREAM_REV, file_digest(SCRIPT),
+                                 file_digest(__file__), node_version,
+                                 file_digest(node_path), hashlib.sha256(source).hexdigest()])
+
+    def judge(self, request):
+        key = digest([self.namespace, request])
+        hit = self.state.get("replay", key)
+        if hit is not None:
+            try:
+                return validate_response(request, hit)
+            except (ValueError, TypeError, KeyError):
+                self.state.hits["replay"] -= 1
+                self.state.misses["replay"] += 1
+        result = validate_response(request, self.worker.judge(request))
+        self.state.put("replay", key, result)
         return result

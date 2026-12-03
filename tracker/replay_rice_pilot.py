@@ -13,6 +13,7 @@ import json
 import math
 from pathlib import Path
 import sys
+import time
 from types import SimpleNamespace
 import zlib
 
@@ -332,6 +333,11 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 print(f"Replay pilot: {simulated} simulated", file=sys.stderr)
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError, EOFError, zlib.error) as exc:
             result["reason"] = str(exc)
+    return summarize_results(results, full=full,
+                             lifts_disabled=lifts_disabled if full else False)
+
+
+def summarize_results(results, *, full, lifts_disabled=False):
     summary = {"considered": len(results), "statuses": dict(Counter(r["status"] for r in results.values())),
                "reasons": dict(Counter(r["reason"] for r in results.values() if "reason" in r)),
                "reference_comparisons": dict(Counter(str(r["od"]) for r in results.values()
@@ -375,7 +381,19 @@ def main(*, full=False):
     p.add_argument("--limit", type=int, default=0, help="0 = all eligible scores")
     p.add_argument("--reference-only", action="store_true", help="only 1x OD8/8.5/9 without rolls")
     p.add_argument("--score-key", action="append", help="restrict to specific score keys")
+    p.add_argument("--workers", default="1", help="1..32 or auto (up to 8, leaves one logical CPU)")
+    p.add_argument("--no-replay-cache", action="store_true",
+                   help="bypass the simulation cache; retain chart/Dan cache")
     args = p.parse_args()
+    from .replay_parallel import worker_count, execute_profile
+    try:
+        workers = worker_count(args.workers)
+    except ValueError as exc:
+        p.error(str(exc))
+    if args.limit and workers != 1:
+        print("--limit uses one worker to preserve exact selection order", file=sys.stderr)
+        workers = 1
+    started = time.perf_counter()
     root, output, upstream = args.etterna.resolve(), args.output.resolve(), args.upstream.resolve()
     profile = args.profile
     if profile is None:
@@ -397,14 +415,24 @@ def main(*, full=False):
         report = import_profile(root, profile, args.cache, state=state)
         if args.score_key and not set(args.score_key) <= {p["score_key"] for p in report["scores"]}:
             p.error("unknown score key")
-        with DanEngine(args.engine) as native, ReplayJudge(upstream, args.node) as judge:
-            worker = CachedDanEngine(native, state) if state else native
-            result = pilot(report, root, worker, judge, limit=args.limit,
-                           reference_only=args.reference_only,
-                           selected_keys=set(args.score_key or ()), full=full)
+        if state and workers > 1:
+            # Enable WAL once, before independent processes open connections.
+            mode = state.db.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+            if mode.lower() != "wal":
+                p.error("parallel state cache requires SQLite WAL support")
+    # Never inherit/share a SQLite connection or subprocess pipe.
+    imported = time.perf_counter()
+    result = execute_profile(
+        report, root, args.engine.resolve(), upstream, args.node, state_path,
+        workers=workers, limit=args.limit, reference_only=args.reference_only,
+        selected_keys=set(args.score_key or ()), full=full,
+        replay_cache=not args.no_replay_cache)
+    result["performance"]["import_seconds"] = round(imported - started, 3)
+    result["performance"]["elapsed_seconds_before_write"] = round(time.perf_counter() - started, 3)
     with output.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, indent=2, ensure_ascii=True, allow_nan=False)
-    print(json.dumps(result["summary"], indent=2))
+    print(json.dumps({"summary": result["summary"], "performance": result["performance"]},
+                     indent=2))
     return 0 if result["summary"]["statuses"].get("simulated") else 1
 
 

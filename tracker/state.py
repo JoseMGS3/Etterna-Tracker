@@ -27,7 +27,7 @@ class StateCache:
         self.misses = {"chart": 0, "ssr": 0}
 
     def __enter__(self):
-        self.db = sqlite3.connect(self.path)
+        self.db = sqlite3.connect(self.path, timeout=60)
         try:
             # Reject unrelated SQLite databases instead of modifying them.
             tables = {r[0] for r in self.db.execute(

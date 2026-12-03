@@ -406,3 +406,29 @@ field distinguishes strict and local-quantization candidates; only
 completed simulations count toward coverage. Unowned hold markers remain
 pending but now include row/subtype and nearest same-lane spans. This is
 not an automatic minihold exception. Player credit remains null.
+
+
+### Parallel execution and replay response cache
+
+The v4 real-profile baseline is 2849/3666 simulated (2832 Rice, 6 LN,
+11 Hybrid), including 307 local-quantization recoveries and no change to
+2542 previous simulations. Keep all scoring and eligibility policies unchanged.
+
+Use `--workers auto` (up to eight, leaving one logical CPU), or specify
+1..32. Default remains one. Each spawn worker processes a balanced shard
+of whole ChartKeys, preserving every played rate and using its own Rust
+and Node pipes. The parent restores the original score order and summarizes
+once. Nonzero `--limit` stays serial. With `--state-cache`, connections
+use WAL for parallel execution and SQLite serializes short writes with
+a 60-second busy timeout. Use a local disk, not a network share.
+
+Successful replay judge responses are cached by the exact prepared request
+(notes, events, rate, OD, category, offsets, mods) plus the pinned reference,
+worker source, adapter and Node executable/version. Every run still
+performs fresh geometry, marker, clock, timeline and Dan eligibility checks.
+Cached responses pass the same response validator. Use
+`--no-replay-cache` to benchmark cold simulation without clearing chart
+or Dan caches. The first run fills the replay cache; old JSON reports
+are not imported as cache entries. The report's scoring schema is still
+v4; a separate performance field records actual workers, cache counters
+and timings. Compare summary/scores, excluding performance, for parity.

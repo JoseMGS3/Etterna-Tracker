@@ -209,6 +209,8 @@ class DanStateCache(StateCache):
         super().__init__(path)
         self.hits["dan"] = 0
         self.misses["dan"] = 0
+        self.hits["replay"] = 0
+        self.misses["replay"] = 0
 
 
 def cacheable_verdict(result, od, rate):
