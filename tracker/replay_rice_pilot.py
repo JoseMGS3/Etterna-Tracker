@@ -292,7 +292,34 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 if isinstance(prepared, str):
                     result["source_candidate_failure"] = prepared
                     raise ValueError("ambiguous chart source")
-                chart, chosen_geometry = resolve_candidates(prepared, timeline, result, play=play)
+                try:
+                    chart, chosen_geometry = resolve_candidates(prepared, timeline, result, play=play)
+                except ValueError as exc:
+                    if (str(exc) != "ambiguous chart source: multiple distinct candidates pass clock"
+                            or diagnostic_only or reference_only or limit):
+                        raise
+                    # Each isolated trial traverses the ordinary pilot again,
+                    # including source, clock, marker, input, OD and judge gates.
+                    # Single-candidate trials cannot recurse into this branch.
+                    from .replay_variant_trials import collect_variant_trials
+                    trials = []
+                    for candidate, _, _ in prepared:
+                        isolated = {"scores":[p for p in plays if p["chart_key"]==ck],
+                                    "charts":{},
+                                    "replay_candidates":{ck:[candidate]},
+                                    "chart_issues":report.get("chart_issues",{})}
+                        outcome = pilot(isolated,root,engine,judge,
+                                        full=True,selected_keys={sk})
+                        trials.append((candidate,outcome["scores"][sk]))
+                    try:
+                        ranges = collect_variant_trials(trials)
+                    except ValueError as failure:
+                        result["variant_trial_failure"] = str(failure)
+                        raise exc from failure
+                    result.update(status="simulated_ambiguous_variant",
+                                  variant_evidence=ranges,
+                                  credit_eligible=False)
+                    continue
                 if chart.get("key_source") == "osu_native_key_stable_v1":
                     from .replay_discovery import verify_discovered_replay
                     _, evidence = verify_discovered_replay(chart, chosen_geometry, timeline)
@@ -549,6 +576,10 @@ def summarize_results(results, *, full, lifts_disabled=False):
                "simulated_scores_with_rolls": sum(r["status"] == "simulated" and r["source_rolls"] > 0 for r in results.values()),
                "player_dan_credit": None}
     if full:
+        ambiguous = [r for r in results.values() if r["status"] == "simulated_ambiguous_variant"]
+        summary["ambiguous_variant_scores"] = len(ambiguous)
+        summary["ambiguous_variant_trials"] = sum(
+            len(r["variant_evidence"]["variant_simulations"]) for r in ambiguous)
         good = [r for r in results.values() if r["status"] == "simulated"]
         summary.update(simulated_categories=dict(Counter(r["chart_category"] for r in good)),
                        simulated_formats=dict(Counter(r["format"] for r in good)),
