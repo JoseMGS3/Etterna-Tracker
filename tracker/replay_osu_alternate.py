@@ -39,13 +39,16 @@ def verify_alternate_osu(timeline, geometry):
         raise ValueError("alternate osu head inventory incomplete or contradictory")
     overlap = press.keys() & misses.keys()
     outside = []
+    late_outside = []
     if overlap:
         # Native Player.cpp (2d706147): InputData is appended before
         # judgment; an early tap beyond MISS_WINDOW_BEGIN_SEC cannot hit.
         # GameConstantsAndTypes.h fixes that window at 0.18 real seconds.
-        # Only ordinary taps and clearly EARLY references are recovered.
-        # 1ms is a conservative additional guard, not a native window.
-        # Late references and hold heads need separate proof.
+        # Player.cpp lines 2112, 2156-2172 use fabsf(fNoteOffset)
+        # and a capped W5 window in BOTH directions for ordinary taps.
+        # A recorded reference outside the window is not a hit.
+        # Preserve the original 1ms additional guard on both sides.
+        # Hold heads have separate judgment rules and stay excluded.
         by_key = {k: [] for k in overlap}
         miss_subtypes = {(m.column, m.row): m.note_subtype
                          for m in timeline.markers if m.kind == "miss"}
@@ -56,14 +59,17 @@ def verify_alternate_osu(timeline, geometry):
             if (source[k] != 1 or e.note_type != 1
                     or e.note_subtype != miss_subtypes[k]
                     or not math.isfinite(e.nearest_offset_seconds)
-                    or e.nearest_offset_seconds >= -0.181):
+                    or abs(e.nearest_offset_seconds) <= 0.181):
                 raise ValueError("alternate osu head inventory incomplete or contradictory")
             by_key[k].append(e.nearest_offset_seconds)
         for k, offsets in sorted(by_key.items()):
             if not offsets:
                 raise ValueError("alternate osu head inventory incomplete or contradictory")
-            outside.append({"column": k[0], "row": k[1],
-                            "press_offsets_seconds": offsets})
+            for dest, group in ((outside,[v for v in offsets if v < 0]),
+                                (late_outside,[v for v in offsets if v > 0])):
+                if group:
+                    dest.append({"column": k[0], "row": k[1],
+                                 "press_offsets_seconds": group})
 
     clock = clock_residuals(timeline, geometry.anchors, mine_rows=geometry.mines,
                             lift_rows=geometry.lifts)
@@ -76,11 +82,14 @@ def verify_alternate_osu(timeline, geometry):
         "unique_miss_heads": len(misses), "uncovered_heads": 0,
         "note_translation_ms": 0, "clock": clock,
         "source_holds": len(geometry.holds)}
-    if outside:
-        evidence.update(press_miss_policy="native_early_tap_outside_window_v1",
+    if outside or late_outside:
+        evidence.update(press_miss_policy=("native_tap_outside_window_v2" if late_outside
+                                           else "native_early_tap_outside_window_v1"),
                         press_miss_reference_revision="2d706147cc4bcf95a8ceb24dc4f4129be207f803",
                         native_miss_window_seconds=0.18,
                         additional_guard_seconds=0.001,
                         early_nonhit_press_miss=outside,
                         unique_press_only_heads=len(press.keys()-misses.keys()))
+    if late_outside:
+        evidence["late_nonhit_press_miss"] = late_outside
     return clock, evidence
