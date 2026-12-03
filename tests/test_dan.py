@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tracker.dan import (RICE_LABELS, LN_LABELS, od_for_half, choose_reference_od,
-                         chart_dan_candidates, classify_one, chart_source,
+                         supported_half, chart_dan_candidates, classify_one, chart_source,
                          timing_points, synthetic_osu, sample_keys)
 
 
@@ -42,7 +42,7 @@ class OdTests(unittest.TestCase):
     def test_negative_raw_dan_is_floored_to_dan1(self):
         for family, expected_od in (("rice", 7.5), ("ln", 8.0)):
             h = half(family, "1", -2.5, "below")
-            self.assertTrue(__import__("tracker.dan", fromlist=["supported_half"]).supported_half(h))
+            self.assertTrue(supported_half(h))
             self.assertEqual(od_for_half(h), expected_od)
             self.assertEqual(choose_reference_od(verdict(h)),
                              (expected_od, "floored_to_dan1_at_1x"))
