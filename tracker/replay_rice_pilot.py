@@ -329,6 +329,13 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 if full:
                     result["chart_status"] = play.get("chart_status")
                     result["chart_issues"] = report.get("chart_issues", {}).get(ck, [])
+                    # Missing sources are not actionable replay defects.
+                    # Unresolved native candidates remain technical failures,
+                    # except diagnostic-only scores without an eligible source.
+                    if diagnostic_only:
+                        result.update(status="diagnostic_pending", credit_eligible=False)
+                    elif play.get("chart_status") == "missing_chart" and not candidates:
+                        result.update(status="unavailable_chart", credit_eligible=False)
                 raise ValueError("chart unavailable")
             if full:
                 result.update(format=chart["format"], file_sha256=chart["file_sha256"],
