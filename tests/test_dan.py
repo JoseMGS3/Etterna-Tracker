@@ -39,6 +39,42 @@ class OdTests(unittest.TestCase):
             self.assertEqual(choose_reference_od(verdict(h))[0], 9)
             self.assertEqual(chart_dan_candidates(verdict(h)), [])
 
+    def test_negative_raw_dan_is_floored_to_dan1(self):
+        for family, expected_od in (("rice", 7.5), ("ln", 8.0)):
+            h = half(family, "1", -2.5, "below")
+            self.assertTrue(__import__("tracker.dan", fromlist=["supported_half"]).supported_half(h))
+            self.assertEqual(od_for_half(h), expected_od)
+            self.assertEqual(choose_reference_od(verdict(h)),
+                             (expected_od, "floored_to_dan1_at_1x"))
+            self.assertEqual(chart_dan_candidates(verdict(h)), [family])
+
+        # The negative raw value determines the floor even if the upstream
+        # display label is inconsistent; the original evidence is not mutated.
+        h = half("rice", "2", -0.01, "below")
+        self.assertEqual(od_for_half(h), 7.5)
+        self.assertEqual(h["raw_dan"], -0.01)
+        self.assertEqual(h["label"], "2")
+
+    def test_classify_one_recalculates_at_dan1_reference_od(self):
+        class Fake:
+            def __init__(self):
+                self.calls = []
+            def estimate(self, source, od, rate):
+                self.calls.append((od, rate))
+                return verdict(half("rice", "1", -2.5, "below"))
+        engine = Fake()
+        with patch("tracker.dan.chart_source",
+                   return_value=("normalized_simfile", None, [], [])):
+            result = classify_one({"original_od": None}, [1.5], engine)
+        self.assertEqual(engine.calls, [(9.0, 1.0), (7.5, 1.0), (7.5, 1.5)])
+        self.assertEqual(result["reference_od"], 7.5)
+        self.assertEqual(result["od_source"], "floored_to_dan1_at_1x")
+        self.assertEqual(result["reference_dan_assignment"], {
+            "policy": "negative_raw_dan_floor_v1",
+            "family": "rice", "raw_dan_original": -2.5,
+            "assigned_label": "1"})
+        self.assertIsNone(result["player_dan_credit"])
+
     def test_hybrid_selects_highest_dan_not_highest_od(self):
         rice = half("rice", "alpha")
         ln = half("ln", "15")
