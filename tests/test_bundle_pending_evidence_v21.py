@@ -12,7 +12,7 @@ class PendingEvidenceBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "chart.osu"
-            source.write_text("[HitObjects]\n", encoding="utf-8")
+            source.write_bytes(b"[HitObjects]\n")
             archive_path = root / "evidence.zip"
             manifest = {"files": [], "missing_files": []}
             with zipfile.ZipFile(archive_path, "w") as archive:
