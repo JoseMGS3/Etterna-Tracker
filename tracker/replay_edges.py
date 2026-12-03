@@ -53,12 +53,16 @@ def recover_isolated_edges(timeline, notes):
     try:
         return _recover_isolated_edges(timeline, notes, allow_initial_release=False)
     except ValueError as original:
-        if not inspect_timeline(timeline, 4)["orphan_releases"]:
-            raise
+        failure = original
+        if inspect_timeline(timeline, 4)["orphan_releases"]:
+            try:
+                return _recover_isolated_edges(timeline, notes, allow_initial_release=True)
+            except ValueError as alternate:
+                failure = ValueError(f"{original}; initial-state audit: {alternate}")
         try:
-            return _recover_isolated_edges(timeline, notes, allow_initial_release=True)
-        except ValueError as alternate:
-            raise ValueError(f"{original}; initial-state audit: {alternate}") from alternate
+            return recover_neutral_edge_boundaries(timeline, notes)
+        except ValueError as boundary_failure:
+            raise failure from boundary_failure
 
 
 def _recover_isolated_edges(timeline, notes, *, allow_initial_release):
@@ -205,3 +209,88 @@ def input_anomaly_details(timeline, notes, *, limit=12):
         report("held_at_end", len(timeline.events)-1, prior[c])
     return {"counts": counts, "examples": examples, "first_head_ms": first,
             "last_endpoint_ms": last, "examples_limit": limit}
+
+
+def recover_neutral_edge_boundaries(timeline, notes):
+    """Find a neutral boundary inside an isolated unreferenced edge.
+
+    The maximal preroll/postroll block need not be a safe cut. Retain
+    all gameplay transitions, including a release after the guard for a
+    key pressed during gameplay. A discarded suffix may end with keys
+    down, since it starts neutral and lies strictly beyond every scoring
+    endpoint plus the guard. Never synthesize a release or reorder within
+    a retained lane. Preserve older accepted projections first.
+    """
+    h, events = timeline.header, timeline.events
+    before = inspect_timeline(timeline, 4)
+    if (clean(before) or not notes or not events or not 0.4 < h.rate < 2.5
+            or not math.isfinite(h.global_offset)
+            or before["outside_columns"] or before["outside_marker_columns"]):
+        raise ValueError("neutral edge proof requires valid bounds and columns")
+    first = min(n[1] for n in notes)/1000
+    last = max(n[1] if n[2] is None else n[2] for n in notes)/1000
+    if not all(map(math.isfinite,(first,last))) or last < first:
+        raise ValueError("invalid scoring bounds")
+    guard = GUARD_REAL_SECONDS*h.rate
+    times = [e.song_seconds+h.global_offset*h.rate for e in events]
+    if not all(map(math.isfinite,times)):
+        raise ValueError("nonfinite input time")
+    def unreferenced(e):
+        return e.nearest_row == -1 and e.nearest_offset_seconds == 0
+    # Require strict temporal separation as well as file-order contiguity.
+    n = len(events)
+    prior_max = [float("-inf")]
+    for t in times:
+        prior_max.append(max(prior_max[-1],t))
+    later_min = [float("inf")]*(n+1)
+    for i in range(n-1,-1,-1):
+        later_min[i] = min(later_min[i+1],times[i])
+    prefixes = [(0,[])]
+    for a,e in enumerate(events,1):
+        if times[a-1] >= first-guard or not unreferenced(e):
+            break
+        if a==n or prior_max[a]>=later_min[a]:
+            continue
+        try:
+            initial = _audit_unknown_initial_prefix(events[:a])
+        except ValueError:
+            continue
+        prefixes.append((a,initial))
+    suffixes = [n]
+    for b in range(n-1,-1,-1):
+        if times[b] <= last+guard or not unreferenced(events[b]):
+            break
+        if not b or prior_max[b]>=later_min[b]:
+            continue
+        diag=inspect_timeline(replace(timeline,events=events[b:]),4)
+        if not diag["duplicate_presses"] and not diag["orphan_releases"]:
+            suffixes.append(b)
+    # Smallest proven exclusion first, independent of score/accuracy.
+    for a,b,initial in sorted(((a,b,initial) for a,initial in prefixes
+                                for b in suffixes if a<b and (a or b<n)),
+                               key=lambda x:(x[0]+n-x[1],x[0],x[1])):
+        kept=replace(timeline,events=events[a:b])
+        reordered=False
+        if inspect_timeline(kept,4)["backwards_events"]:
+            try:
+                kept=canonicalize_cross_lane_order(kept)
+            except ValueError:
+                continue
+            reordered=True
+        after=inspect_timeline(kept,4)
+        if not clean(after):
+            continue
+        suffix=inspect_timeline(replace(timeline,events=events[b:]),4)
+        return kept,{"policy":"isolated_neutral_edge_boundaries_v3",
+                     "guard_real_seconds":GUARD_REAL_SECONDS,
+                     "first_head_ms":first*1000,"last_endpoint_ms":last*1000,
+                     "prefix_events":a,"suffix_events":n-b,
+                     "prefix_latest_ms":prior_max[a]*1000 if a else None,
+                     "suffix_earliest_ms":later_min[b]*1000 if b<n else None,
+                     "retained_events":len(kept.events),"cross_lane_merge":reordered,
+                     "before":before,"after":after,"excluded_referenced_events":0,
+                     "initial_release_audit":initial,
+                     "initial_release_columns":sorted(r["column"] for r in initial),
+                     "initial_release_count":len(initial),
+                     "discarded_suffix_held_at_end":suffix["held_at_end"]}
+    raise ValueError("no isolated neutral edge boundary")
