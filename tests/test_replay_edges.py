@@ -119,6 +119,19 @@ class IsolatedEdgesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             recover_isolated_edges(InputTimeline(H,body+(event(2,True,4000,200),),MARKS),NOTES)
 
+    def test_retained_release_crosses_guard_without_scoring_overlap(self):
+        # First head 1.162s; original guard begins at .162s.
+        early=(event(3,False,-4500),event(2,True,100),event(2,False,200))
+        t=InputTimeline(H,early+BODY,MARKS)
+        fixed,audit=recover_isolated_edges(t,NOTES)
+        self.assertEqual(fixed.events,early[1:]+BODY)
+        self.assertEqual(fixed.markers,MARKS)
+        self.assertEqual(audit["policy"],"isolated_neutral_retained_release_v4")
+        self.assertAlmostEqual(audit["retained_guard_crossing_releases"][0]["seconds_before_first_head_at_rate"],.962)
+        for release in (event(2,False,300),event(2,False,200,48)):
+            with self.assertRaises(ValueError):
+                recover_isolated_edges(InputTimeline(H,early[:2]+(release,)+BODY,MARKS),NOTES)
+
     def test_rate_and_offset_guard(self):
         h = replace(H,rate=1.5,global_offset=0.2)
         # Corrected edge is 100ms before first head: cannot remove it.
