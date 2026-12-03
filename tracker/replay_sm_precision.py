@@ -65,17 +65,29 @@ MAX_DECIMAL_SEGMENT_ERROR_ROWS = 0.025
 def verify_decimal_row_segments(data, selected, imported, objects, clock):
     """Prove legacy decimal timestamps versus the row-aligned BPM clock.
 
-    SM only, BPM only. All note endpoints must already be on native rows.
-    Reconstruct every original integer endpoint exactly and independently
-    calculate the timing change induced by rounding each BPM segment.
+    Ordinary SM/SSC positive BPM timing with optional positive stops.
+    All note endpoints must already be on native rows. Reconstruct every
+    original integer endpoint and independently compute the timing change
+    from rounding segments, including stop boundary inclusivity.
     The caller still checks corrected endpoints and the actual replay.
     """
     from .vendor.stepmania_timing import note_row
-    if (data["format"] != "sm" or data.get("xdc1_sm_timing")
-            or any(data.get(k) for k in ("stops","delays","warps","fakes"))
-            or clock.stops or clock.delays or clock.warps or clock.fakes):
-        raise ValueError("decimal row segment proof requires ordinary SM timing")
-    bpm = data["bpms"]
+    fmt = data["format"]
+    timing = data if fmt == "sm" else selected
+    if (fmt not in ("sm","ssc") or data.get("xdc1_sm_timing")
+            or selected.get("xdc1_warp_timing")
+            or any(timing.get(k) for k in ("delays","warps","fakes"))
+            or clock.delays or clock.warps or clock.fakes):
+        raise ValueError("decimal row segment proof requires ordinary positive timing")
+    bpm = timing["bpms"]
+    stops = timing.get("stops", [])
+    stop_rows = [note_row(b) for b,v in stops]
+    if (any(not math.isfinite(b) or not math.isfinite(v) or b<0 or v<=0
+             for b,v in stops)
+            or any(a>=b for a,b in zip(stop_rows,stop_rows[1:]))
+            or dict(zip(stop_rows,(v for _,v in stops))) != clock.stops):
+        raise ValueError("decimal stop segment proof failed")
+    extended = fmt == "ssc" or bool(stops)
     if not bpm or bpm[0][0] != 0 or any(
             not math.isfinite(b) or not math.isfinite(v) or b<0 or v<=0
             for b,v in bpm):
@@ -83,7 +95,8 @@ def verify_decimal_row_segments(data, selected, imported, objects, clock):
     rows = [note_row(b) for b,v in bpm]
     if any(a>=b for a,b in zip(rows,rows[1:])):
         raise ValueError("decimal BPM segment rows collide")
-    error = max(abs(b*48-r) for (b,v),r in zip(bpm,rows))
+    error = max([abs(b*48-r) for (b,v),r in zip(bpm,rows)] +
+                [abs(b*48-r) for (b,v),r in zip(stops,stop_rows)])
     if not 0 < error <= MAX_DECIMAL_SEGMENT_ERROR_ROWS:
         raise ValueError("decimal BPM segment row error outside proof bound")
     # Difference of integrated piecewise-linear clocks: each slope change
@@ -109,9 +122,12 @@ def verify_decimal_row_segments(data, selected, imported, objects, clock):
         for beat,old,native,part in endpoints:
             if abs(beat*48-note_row(beat))>1e-8:
                 raise ValueError("decimal row proof requires grid-aligned notes")
-            raw=loader._beat_to_seconds(beat,bpm,[],[],data["offset"])*1000
+            raw=loader._beat_to_seconds(beat,bpm,stops,[],timing["offset"])*1000
             delta=1000*math.fsum((max(0,beat-r)-max(0,beat-b))*ds
                                   for b,r,ds in changes)
+            if stops:
+                delta += 1000*math.fsum(v*(int(r<note_row(beat))-int(b<beat))
+                                        for (b,v),r in zip(stops,stop_rows))
             residual=abs(raw+delta-native)
             if (not all(map(math.isfinite,(raw,delta,native)))
                     or math.floor(raw+1e-7)!=old
@@ -126,7 +142,11 @@ def verify_decimal_row_segments(data, selected, imported, objects, clock):
         corrected.append((c,values[0],values[1] if len(values)==2 else None))
     if not sum(changed.values()):
         raise ValueError("no integer endpoint changed")
-    return corrected,{"policy":"simfile_decimal_bpm_rows_v1",
+    return corrected,{"policy":("simfile_decimal_positive_segments_v2" if extended
+                                else "simfile_decimal_bpm_rows_v1"),
+        **({"stop_segments":len(stops),
+            "non_grid_stop_segments":sum(abs(b*48-r)>1e-8 for (b,v),r in zip(stops,stop_rows))}
+           if extended else {}),
         "bpm_segments":len(bpm),
         "non_grid_bpm_segments":sum(abs(b*48-r)>1e-8 for (b,v),r in zip(bpm,rows)),
         "max_bpm_segment_error_rows":error,
