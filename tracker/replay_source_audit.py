@@ -78,7 +78,9 @@ def main():
                 candidates.setdefault(ident,c)
             trials = []
             for (sha,index),c in candidates.items():
-                source = {"file_sha256":sha,"chart_index":index,"path":str(c["path"]),
+                from .chart_variant import variant_key
+                source = {"variant_key":variant_key(sha,index),
+                          "file_sha256":sha,"chart_index":index,"path":str(c["path"]),
                           "format":c.get("format"),"original_od":c.get("original_od")}
                 if hashlib.sha256(Path(c["path"]).read_bytes()).hexdigest()!=sha:
                     raise ValueError("Source changed since import")
