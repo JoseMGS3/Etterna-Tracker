@@ -183,13 +183,15 @@ def osu_objects(text, *, quantization=None, clock_out=None, sort_policy="stable"
         x, head = native_stoi(fields[0]), native_stoi(fields[2])
         if not 0 <= x < 512:
             raise ValueError("invalid osu lane")
-        if kind == 128:
+        # Hit-object type is a bit field. New-combo and other flags may be
+        # combined with the hold bit (e.g. 132 = hold | new combo).
+        if kind & 128:
             if len(fields) < 6:
                 raise ValueError("missing osu hold end")
             tail = native_stoi(fields[5])
             if tail <= head:
                 raise ValueError("nonpositive osu hold duration")
-        elif kind & 1 and not kind & 128:
+        elif kind & 1:
             tail = None
         else:
             raise ValueError("unsupported osu object type")
