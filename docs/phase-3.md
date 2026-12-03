@@ -432,3 +432,26 @@ or Dan caches. The first run fills the replay cache; old JSON reports
 are not imported as cache entries. The report's scoring schema is still
 v4; a separate performance field records actual workers, cache counters
 and timings. Compare summary/scores, excluding performance, for parity.
+
+
+### v5 recovery
+
+Replay-only candidate retention preserves all normalized copies of a ChartKey
+when every cache candidate was readable. Select a unique candidate by the
+unfitted <=1ms replay clock; ties require identical scoring geometry and
+exact Dan input. Failed candidate parsing cannot prove another candidate
+was played. Classify by selected source, not just ChartKey.
+
+Native Player.cpp SetHoldJudgment records the current song row for
+miniholds, potentially outside the span. Unowned H markers are advisory
+only, require plausible lane/subtype/count/chart extent, and still require
+independent clock and input validation. They never assign a hold judgment.
+Explicit invalid or malformed native validity may be simulated for
+diagnosis only (diagnostic_simulated, credit_eligible false); genuinely
+absent XML EtternaValid follows HighScore.cpp default true. Failed grades
+remain excluded. Stable cross-lane timestamp merge is permitted only
+if every lane is chronological and all transitions remain balanced;
+no synthetic events or deletion. Record diagnostics for other inputs,
+missing chart resolution, and unmatched markers. Plain InputData is a
+fallback only when compressed input is absent. Auto uses up to four
+workers, half of logical CPUs; explicit worker counts remain available.

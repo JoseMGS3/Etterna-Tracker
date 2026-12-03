@@ -27,15 +27,17 @@ def replay_paths(root, key):
     return result
 
 
-def import_profile(root, profile, cache=None, *, state=None):
+def import_profile(root, profile, cache=None, *, state=None, replay_candidates=False):
     scores, issues = read_profile(profile)
     index = build_index(root, cache, issues=issues)
     normalizer = cached_normalizer(state) if state is not None else normalize
     resolved = {}
+    candidates = {} if replay_candidates else None
     plays, charts = [], {}
     for score in scores:
         if score.chart_key not in resolved:
-            resolved[score.chart_key] = resolve_chart(index, score.chart_key, normalizer=normalizer)
+            resolved[score.chart_key] = resolve_chart(index, score.chart_key, normalizer=normalizer,
+                                                     candidate_sink=candidates)
         status, chart, errors = resolved[score.chart_key]
         if chart is not None:
             charts[score.chart_key] = chart
@@ -48,7 +50,8 @@ def import_profile(root, profile, cache=None, *, state=None):
                         "matched_4k_charts": len(charts),
                         "statuses": dict(Counter(p["chart_status"] for p in plays))},
             "issues": issues, "chart_issues": {k: v[2] for k, v in resolved.items() if v[2]},
-            "scores": plays, "charts": charts}
+            "scores": plays, "charts": charts,
+            **({"replay_candidates": candidates} if replay_candidates else {})}
 
 
 def main():

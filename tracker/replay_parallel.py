@@ -13,7 +13,7 @@ from .replay_judge import ReplayJudge, CachedReplayJudge
 
 def worker_count(value):
     if value == "auto":
-        return max(1, min(8, (os.cpu_count() or 1) - 1))
+        return max(1, min(4, (os.cpu_count() or 1) // 2))
     try:
         count = int(value)
     except (ValueError, TypeError):
@@ -32,7 +32,7 @@ def partition_report(report, workers, selected_keys=None):
               if not selected_keys or any(p["score_key"] in selected_keys for p in plays)}
     if not groups:
         return []
-    shards = [{"scores": [], "charts": {}} for _ in range(min(workers, len(groups)))]
+    shards = [{"scores": [], "charts": {}, "replay_candidates": {}, "chart_issues": {}} for _ in range(min(workers, len(groups)))]
     costs = [0] * len(shards)
     charts = report["charts"]
     def cost(ck):
@@ -43,6 +43,9 @@ def partition_report(report, workers, selected_keys=None):
         shards[idx]["scores"].extend(groups[ck])
         if ck in charts:
             shards[idx]["charts"][ck] = charts[ck]
+        for field in ("replay_candidates", "chart_issues"):
+            if ck in report.get(field, {}):
+                shards[idx][field][ck] = report[field][ck]
         costs[idx] += cost(ck)
     return shards
 

@@ -301,7 +301,7 @@ def full_geometry(chart):
                     policy, quantization)
 
 
-def validate_full_markers(timeline, geometry, *, diagnostics=None):
+def validate_full_markers(timeline, geometry, *, diagnostics=None, advisory_holds=False):
     """Validate native marker ownership; judgment uses raw inputs, not markers."""
     counts = {"ignored_mine_markers": 0, "ignored_roll_drop_markers": 0,
               "native_hold_drop_markers": 0, "ignored_lift_markers": 0,
@@ -311,6 +311,10 @@ def validate_full_markers(timeline, geometry, *, diagnostics=None):
             if (e.column, e.nearest_row) not in geometry.lifts:
                 raise ValueError("unmatched lift reference")
             counts["lift_input_references"] += 1
+    from collections import Counter
+    hold_counts = Counter((m.column, m.note_subtype) for m in timeline.markers
+                          if m.kind == "hold_drop")
+    all_rows = [r for _, r in geometry.anchors] + list(geometry.holds.values()) + list(geometry.rolls.values())
     for m in timeline.markers:
         key = (m.column, m.row)
         if m.kind == "mine" and key in geometry.mines:
@@ -346,9 +350,27 @@ def validate_full_markers(timeline, geometry, *, diagnostics=None):
                              "marker_minus_tail_rows": m.row - end,
                              "duration_rows": end - start}
                             for start, end in nearest]}
-                raise ValueError("hold drop marker ownership unresolved")
+                # Native Player::SetHoldJudgment records current song row
+                # for miniholds, possibly after the tail. Do not assert an
+                # owner or use this marker to score. Require plausible lane,
+                # subtype, number and chart extent; caller independently
+                # validates the entire replay clock and input sequence.
+                lane_count = sum(c == m.column for c, _ in spans)
+                if (not advisory_holds or owners != 0 or not lane_count
+                        or hold_counts[m.column, m.note_subtype] > lane_count
+                        or not all_rows or not min(all_rows) <= m.row <= max(all_rows)):
+                    raise ValueError("hold drop marker ownership unresolved")
+                counts["unowned_hold_drop_markers"] = counts.get("unowned_hold_drop_markers", 0) + 1
+                continue
             counts["ignored_roll_drop_markers" if m.note_subtype == 1
                    else "native_hold_drop_markers"] += 1
         else:
+            if diagnostics is not None:
+                diagnostics["unmatched_marker_diagnostic"] = {
+                    "kind": m.kind, "column": m.column, "row": m.row,
+                    "note_type": m.note_type, "note_subtype": m.note_subtype,
+                    "source_head": key in geometry.anchors,
+                    "source_mine": key in geometry.mines,
+                    "source_lift": key in geometry.lifts}
             raise ValueError("unmatched replay marker")
     return counts

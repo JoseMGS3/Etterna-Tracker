@@ -13,7 +13,7 @@ from tracker.replay_judge import ReplayJudge, CachedReplayJudge
 class ReplayParallelTests(unittest.TestCase):
     def test_worker_count(self):
         with patch("tracker.replay_parallel.os.cpu_count", return_value=16):
-            self.assertEqual(worker_count("auto"), 8)
+            self.assertEqual(worker_count("auto"), 4)
         with patch("tracker.replay_parallel.os.cpu_count", return_value=1):
             self.assertEqual(worker_count("auto"), 1)
         self.assertEqual(worker_count("4"), 4)

@@ -261,7 +261,7 @@ def variant_metadata(chart):
                                   "original_od", "file_sha256")}
 
 
-def resolve_chart(index, key, *, normalizer=normalize):
+def resolve_chart(index, key, *, normalizer=normalize, candidate_sink=None):
     entries = index.get(key, [])
     if not entries:
         return "missing_chart", None, []
@@ -279,6 +279,10 @@ def resolve_chart(index, key, *, normalizer=normalize):
             errors.append(f"{entry.path}: {exc}")
     if not successes:
         return "unresolved", None, errors
+    # Preserve all independently normalized candidates for replay-only
+    # selection. Never expose a partial candidate set as exhaustive.
+    if candidate_sink is not None and len(successes) > 1 and not errors:
+        candidate_sink[key] = successes
     # Require pairwise agreement; a chain of near-matches is not enough.
     same_geometry = all(offset_equivalence(a, b, compare_od=False) is not None
                         for i, a in enumerate(successes) for b in successes[i + 1:])

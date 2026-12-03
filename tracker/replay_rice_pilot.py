@@ -201,7 +201,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
     rates = defaultdict(set)
     for p in plays:
         rates[p["chart_key"]].add(p["rate"])
-    results, geometries, verdicts = {}, {}, {}
+    results, geometries, verdicts, candidate_cache = {}, {}, {}, {}
     simulated = 0
     for play in plays:
         sk, ck, rate = play["score_key"], play["chart_key"], play["rate"]
@@ -217,6 +217,19 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 result.update(status="invalid", invalid_modifiers=blocked)
                 continue
             native = reject_native(play)
+            diagnostic_only = False
+            if full and native == "native validity not confirmed":
+                # HighScore.cpp Init defaults true; only genuinely absent
+                # fields inherit that default. Explicit false/malformed values
+                # may be simulated for diagnosis, never as eligible scores.
+                if play.get("valid") is None and play.get("valid_field_present") is False:
+                    result["native_validity_policy"] = "native_default_missing_field"
+                else:
+                    diagnostic_only = True
+                    result["native_validity_policy"] = ("explicit_false" if play.get("valid") is False
+                                                        else "missing_or_malformed")
+                    result["credit_eligible"] = False
+                native = reject_native(dict(play, valid=True))
             if native:
                 if native == "unsupported rate":
                     result["status"] = "invalid"
@@ -228,12 +241,29 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 result["status"] = "not_selected"
                 continue
             path = play["replay_paths"].get("InputDataCompressed")
+            compressed = bool(path)
+            if not path and full:
+                path = play["replay_paths"].get("InputData")
+                if path:
+                    result["input_source"] = "uncompressed"
             if not path:
                 raise ValueError("compressed InputData unavailable")
             path = Path(path).resolve()
             if not path.is_relative_to(root / "Save"):
                 raise ValueError("input path outside Save")
-            timeline = load_input_timeline(path, SimpleNamespace(**play), compressed=True)
+            timeline = load_input_timeline(path, SimpleNamespace(**play), compressed=compressed)
+            if full:
+                from .replay_events import inspect_timeline, canonicalize_cross_lane_order
+                diag = inspect_timeline(timeline, 4)
+                if any(diag[k] for k in diag if k != "event_count"):
+                    result["input_diagnostic"] = diag
+                if diag["backwards_events"]:
+                    try:
+                        timeline = canonicalize_cross_lane_order(timeline)
+                        result["input_order_policy"] = "stable_cross_lane_timestamp_merge"
+                    except ValueError as exc:
+                        # Keep the existing validation gate; expose the reason.
+                        result["input_order_recovery_failure"] = str(exc)
             mods = (play.get("modifiers"), timeline.header.modifiers)
             blocked = invalid_score_modifiers(*mods)
             if blocked:
@@ -242,22 +272,43 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             if geometry_modifiers(*mods):
                 raise ValueError("geometry-changing modifier pending validation")
             chart = report["charts"].get(ck)
+            chosen_geometry = None
+            geometry_key = ck
+            candidates = report.get("replay_candidates", {}).get(ck)
+            if full and candidates and (not chart or chart.get("source_ambiguous") or chart.get("od_ambiguous")):
+                from .replay_recovery import prepare_candidates, resolve_candidates
+                if ck not in candidate_cache:
+                    try:
+                        candidate_cache[ck] = prepare_candidates(candidates)
+                    except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                        candidate_cache[ck] = str(exc)
+                prepared = candidate_cache[ck]
+                if isinstance(prepared, str):
+                    result["source_candidate_failure"] = prepared
+                    raise ValueError("ambiguous chart source")
+                chart, chosen_geometry = resolve_candidates(prepared, timeline, result)
+                geometry_key = (ck, chart["file_sha256"], chart["chart_index"])
             if not chart:
+                if full:
+                    result["chart_status"] = play.get("chart_status")
+                    result["chart_issues"] = report.get("chart_issues", {}).get(ck, [])
                 raise ValueError("chart unavailable")
             if full:
                 result.update(format=chart["format"], file_sha256=chart["file_sha256"],
                               chart_name=chart.get("chart_name"), description=chart.get("description"),
                               difficulty=chart.get("difficulty"), date_time=play.get("date_time"),
                               wife_score=play.get("wife_score"))
-            if ck not in geometries:
+            if chosen_geometry is not None:
+                geometries[geometry_key] = chosen_geometry
+            if geometry_key not in geometries:
                 try:
-                    geometries[ck] = (full_geometry(chart)
+                    geometries[geometry_key] = (full_geometry(chart)
                                       if full else pure_tap_geometry(chart))
                 except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
                     # Keep measured geometry failures, not traceback frames.
-                    geometries[ck] = (exc.with_traceback(None) if full and
+                    geometries[geometry_key] = (exc.with_traceback(None) if full and
                                      isinstance(exc, GeometryMismatch) else str(exc))
-            geometry = geometries[ck]
+            geometry = geometries[geometry_key]
             if full and isinstance(geometry, GeometryMismatch):
                 result["geometry_diagnostic"] = geometry.diagnostics
                 if geometry.anchors is not None:
@@ -276,7 +327,8 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 if geometry.local_row_quantization:
                     result["local_row_quantization"] = geometry.local_row_quantization
                 # A failed marker remains pending; expose its row distances.
-                result.update(validate_full_markers(timeline, geometry, diagnostics=result))
+                result.update(validate_full_markers(timeline, geometry, diagnostics=result,
+                                                    advisory_holds=True))
                 result["source_lift_rows"] = len(geometry.lifts)
                 if timeline.header.rate != rate:
                     raise ValueError("profile and replay rate differ")
@@ -297,12 +349,12 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             # Check the clock/timeline before invoking the Dan engine.
             prepare_request(timeline, notes, 8, clock, chart_category="rice",
                             profile_modifiers=play.get("modifiers"))
-            if ck not in verdicts:
+            if geometry_key not in verdicts:
                 try:
-                    verdicts[ck] = classify_one(chart, rates[ck], engine)
+                    verdicts[geometry_key] = classify_one(chart, rates[ck], engine)
                 except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
-                    verdicts[ck] = str(exc)
-            verdict = verdicts[ck]
+                    verdicts[geometry_key] = str(exc)
+            verdict = verdicts[geometry_key]
             if isinstance(verdict, str):
                 raise ValueError(verdict)
             od = verdict["reference_od"]
@@ -327,7 +379,10 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             request = prepare_request(timeline, notes, od, clock, chart_category=row["category"],
                                       profile_modifiers=play.get("modifiers"))
             response = judge.judge(request)
-            result.update(status="simulated", simulation=response)
+            result.update(status="diagnostic_simulated" if diagnostic_only else "simulated",
+                          simulation=response)
+            if diagnostic_only:
+                continue
             simulated += 1
             if simulated % 20 == 0:
                 print(f"Replay pilot: {simulated} simulated", file=sys.stderr)
@@ -362,8 +417,17 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r["format"] for r in results.values() if "geometry_diagnostic" in r)),
                        simulated_geometry_policies=dict(Counter(
                            r["geometry_policy"] for r in good)),
+                       simulated_scores_with_advisory_hold_drops=sum(
+                           r.get("unowned_hold_drop_markers", 0) > 0 for r in good),
+                       simulated_scores_with_resolved_source=sum(
+                           "source_resolution" in r for r in good),
+                       simulated_scores_with_reordered_inputs=sum(
+                           "input_order_policy" in r for r in good),
+                       native_validity_policies=dict(Counter(
+                           r["native_validity_policy"] for r in results.values()
+                           if "native_validity_policy" in r)),
                        osu_lifts_disabled_current=lifts_disabled)
-    return {"schema": "replay-profile-pilot-v4" if full else SCHEMA,
+    return {"schema": "replay-profile-pilot-v5" if full else SCHEMA,
             "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
 
@@ -381,7 +445,7 @@ def main(*, full=False):
     p.add_argument("--limit", type=int, default=0, help="0 = all eligible scores")
     p.add_argument("--reference-only", action="store_true", help="only 1x OD8/8.5/9 without rolls")
     p.add_argument("--score-key", action="append", help="restrict to specific score keys")
-    p.add_argument("--workers", default="1", help="1..32 or auto (up to 8, leaves one logical CPU)")
+    p.add_argument("--workers", default="1", help="1..32 or auto (half logical CPUs, up to 4)")
     p.add_argument("--no-replay-cache", action="store_true",
                    help="bypass the simulation cache; retain chart/Dan cache")
     args = p.parse_args()
@@ -412,7 +476,7 @@ def main(*, full=False):
                        or state_path in (*protected, output)):
         p.error("state cache must be separate from input files and installations")
     with DanStateCache(state_path) if state_path else nullcontext() as state:
-        report = import_profile(root, profile, args.cache, state=state)
+        report = import_profile(root, profile, args.cache, state=state, replay_candidates=full)
         if args.score_key and not set(args.score_key) <= {p["score_key"] for p in report["scores"]}:
             p.error("unknown score key")
         if state and workers > 1:

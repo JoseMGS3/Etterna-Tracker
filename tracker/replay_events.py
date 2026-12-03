@@ -105,3 +105,29 @@ def inspect_timeline(timeline, key_count):
             "orphan_releases": orphan_releases, "outside_columns": outside_columns,
             "held_at_end": sorted(down),
             "outside_marker_columns": sum(not 0 <= m.column < key_count for m in timeline.markers)}
+
+
+def canonicalize_cross_lane_order(timeline, key_count=4):
+    """Only reorder across lanes, never within a physical key's history.
+
+    Etterna records a timestamp per event. A stable merge of independently
+    chronological key histories preserves every recorded transition and time.
+    Reject any state inconsistency, including an unreleased key at the end.
+    """
+    from dataclasses import replace
+    before = inspect_timeline(timeline, key_count)
+    if not before["backwards_events"]:
+        return timeline
+    previous = {}
+    for event in timeline.events:
+        if event.song_seconds < previous.get(event.column, float("-inf")):
+            raise ValueError("same-lane input timestamps go backwards")
+        previous[event.column] = event.song_seconds
+    ordered = replace(timeline, events=tuple(sorted(timeline.events,
+                                                     key=lambda e: e.song_seconds)))
+    after = inspect_timeline(ordered, key_count)
+    if any(after[k] for k in ("backwards_events", "duplicate_presses",
+                             "orphan_releases", "outside_columns",
+                             "outside_marker_columns", "held_at_end")):
+        raise ValueError("unsupported input sequence")
+    return ordered
