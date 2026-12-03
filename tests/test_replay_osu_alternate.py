@@ -76,10 +76,18 @@ class AlternateTimingTests(unittest.TestCase):
         self.assertEqual(proof["early_nonhit_press_miss"],
                          [{"column":1,"row":48,"press_offsets_seconds":[-.21]}])
         self.assertEqual(proof["uncovered_heads"],0)
+        late=replace(t,events=(hit,lift,early(.181461)))
+        _,late_proof=verify_alternate_osu(late,g)
+        self.assertEqual(late_proof["press_miss_policy"],"native_tap_outside_window_v2")
+        self.assertEqual(late_proof["late_nonhit_press_miss"],
+                         [{"column":1,"row":48,"press_offsets_seconds":[.181461]}])
+        self.assertFalse(late_proof["early_nonhit_press_miss"])
         for bad in (
             replace(t,events=(hit,lift,early(-.18))),
             replace(t,events=(hit,lift,early(-.181))),
-            replace(t,events=(hit,lift,early(.21))),
+            replace(t,events=(hit,lift,early(.181))),
+            replace(t,events=(hit,lift,early(.180801))),
+            replace(t,events=(hit,lift,early(.21),early(.02))),
             replace(t,events=(hit,lift,early(-.21,0))),
             replace(t,events=(hit,lift,early(-.21),early(-.02))),
             replace(t,markers=(x,x)),
