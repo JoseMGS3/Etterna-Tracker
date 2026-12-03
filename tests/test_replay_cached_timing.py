@@ -8,7 +8,7 @@ from pathlib import Path
 from dataclasses import replace
 from tracker.replay_cached_timing import (
     FloatRowClock,cache_bpms,source_timing,prepare_cached_geometry,verify_cached_replay,
-    extended_source_timing,normalize_cached_objects,segment_row)
+    extended_source_timing,normalize_cached_objects,segment_row,omit_combo_flagged_holds)
 from tracker.replay_events import InputHeader,InputTimeline,InputEvent,InputMarker
 
 OSU="""osu file format v14
@@ -115,6 +115,33 @@ class CachedTimingTests(unittest.TestCase):
             verify_cached_replay(timeline,flagged,flagged_proof)
             with self.assertRaises(ValueError):
                 verify_cached_replay(replace(timeline,markers=()),flagged,flagged_proof)
+            # A native cache may instead omit a type-132 object entirely.
+            # The imported endpoint inventory must account for precisely that LN.
+            extra="448,192,750,132,0,900:0:0:0:0:\n"
+            path.write_bytes((OSU+extra).encode())
+            chart["file_sha256"]=hashlib.sha256(path.read_bytes()).hexdigest()
+            chart["notes"].append([3,750,900])
+            omitted,omitted_proof=prepare_cached_geometry(root,chart)
+            self.assertEqual(omitted,geo)
+            self.assertEqual(omitted_proof["object_recovery"],"osu_type132_native_omission_v1")
+            self.assertEqual(omitted_proof["omitted_type132_endpoints"],[[3,750,900]])
+            self.assertEqual(omitted_proof["imported_source_heads"],4)
+            verify_cached_replay(timeline,omitted,omitted_proof)
+            with self.assertRaises(ValueError):
+                verify_cached_replay(replace(timeline,markers=timeline.markers+(
+                    InputMarker("miss",24,3,2,3),)),omitted,omitted_proof)
+            chart["notes"].pop()
+            with self.assertRaises(ValueError):
+                prepare_cached_geometry(root,chart)
+            chart["notes"].append([3,750,900])
+            with closing(sqlite3.connect(cache)) as db, db:
+                db.execute("UPDATE steps SET SERIALIZEDNOTEDATA=?",
+                           (struct.pack("<IfIfIfIf",1,0.,8,.25,2,.5,4,1.5),))
+            with self.assertRaises(ValueError):
+                prepare_cached_geometry(root,chart)
+            with closing(sqlite3.connect(cache)) as db, db:
+                db.execute("UPDATE steps SET SERIALIZEDNOTEDATA=?",(blob,))
+            chart["notes"].pop()
             # Prove shared song timing while retaining this source's own notes.
             path.write_bytes(OSU.replace("0,500,","0,600,").encode())
             chart["file_sha256"]=hashlib.sha256(path.read_bytes()).hexdigest()
