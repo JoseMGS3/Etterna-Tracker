@@ -63,7 +63,7 @@ def ms_to_row(ms, bpms):
     return math.floor(abs(f32(row)) + 0.5)
 
 
-def osu_bpms(lines):
+def osu_bpms(lines, *, sort_policy="stable"):
     points = []
     # C++ begins from a lexicographically ordered map, then std::sort
     # by offset. Python stable sort is one candidate for same-time ties.
@@ -72,7 +72,15 @@ def osu_bpms(lines):
         if len(fields) < 2:
             raise ValueError("invalid osu timing point")
         points.append((native_stoi(fields[0]), f32(float(fields[1]))))
-    points.sort(key=lambda p: p[0])
+    if sort_policy == "stable":
+        points.sort(key=lambda p: p[0])
+    else:
+        from .replay_msvc_sort import MSVC_POLICY, msvc_timing_sort
+        if sort_policy != MSVC_POLICY:
+            raise ValueError("unknown osu timing sort policy")
+        if len({p[0] for p in points}) == len(points):
+            raise ValueError("no equal-timestamp timing points")
+        points = msvc_timing_sort(points)
     converted = {}
     positive = 0.0
     for offset, length in points:
@@ -97,13 +105,13 @@ def osu_bpms(lines):
     return bpms
 
 
-def osu_row_anchors(text):
+def osu_row_anchors(text, *, sort_policy="stable"):
     data = sections(text)
     difficulty = dict(line.split(":", 1) for line in data.get("Difficulty", []) if ":" in line)
     general = dict(line.split(":", 1) for line in data.get("General", []) if ":" in line)
     if int(difficulty.get("CircleSize", "0")) != 4 or int(general.get("Mode", "0")) != 3:
         raise ValueError("not a 4K mania osu source")
-    bpms = osu_bpms(data.get("TimingPoints", []))
+    bpms = osu_bpms(data.get("TimingPoints", []), sort_policy=sort_policy)
     objects = []
     for line in sorted(set(data.get("HitObjects", []))):
         fields = line.split(",")

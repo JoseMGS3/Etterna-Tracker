@@ -507,3 +507,27 @@ explicitly ineligible for credit. No recovery of ambiguous sources or
 geometry parser failures, no general variable-BPM recovery. Historical
 tails and origin are not independently proven. Reduced test fixture
 models the measured shift without publishing user replay/chart.
+
+
+### v8: deterministic MSVC timing-point tie-order candidate
+
+Unravel (SHA256 4cd29d4ca6ffb47bdafe8fdf5e6a1b40752ed3bc9f4383d7206d0db5f1b486f8)
+has 118 timing points, 3623 heads, 117 holds and 53 X markers.
+The stable lexical sort candidate matches 28 typed head rows; the
+MSVC-style partition order matches all 3623. Observed residual max
+0.036375ms; original OSU endpoints remain within half a local row.
+This is evidence for an alternative loader ordering, not proof of
+the historical build's compiler version.
+
+Pin Microsoft STL revision 0cabaf3c7e0a73fe3040aabce40cd8833e80392b. The
+behavioral port supports the median/ninther partition and insertion
+ranges; unsupported heap fallback rejects. Only attempt after a failed
+v7 base clock/marker/geometry gate on an unambiguous OSU source.
+Keep historical v7 diagnostic successes. Alternate must pass all
+original geometry gates, exact complete typed head inventory,
+header offset consistency, 1ms clock gate, marker validation and
+ordinary request/eligibility gates. No change to original OSU note
+times, rate, input events or Dan classification. Native-invalid scores
+remain diagnostic-only. Do not use alternate to resolve ambiguous
+source identity. Tests use generated tie points rather than publishing
+the user's chart/replay; real unravel audited separately.

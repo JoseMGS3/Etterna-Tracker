@@ -166,7 +166,7 @@ def simfile_objects(rows, clock):
     return heads, mines, rolls, holds, objects, lifts
 
 
-def osu_objects(text, *, quantization=None, clock_out=None):
+def osu_objects(text, *, quantization=None, clock_out=None, sort_policy="stable"):
     data = sections(text)
     lines = data.get("HitObjects", [])
     if not lines or len(lines) != len(set(lines)):
@@ -194,7 +194,7 @@ def osu_objects(text, *, quantization=None, clock_out=None):
             raise ValueError("unsupported osu object type")
         original.append((x // 128, head, tail))
     first = min(h for _, h, _ in original)
-    bpms = osu_bpms(data.get("TimingPoints", []))
+    bpms = osu_bpms(data.get("TimingPoints", []), sort_policy=sort_policy)
     clock = SSCWarpTiming(bpms=[(r / 48, bpm) for r, bpm in sorted(bpms.items())],
                           stops=[], delays=[], warps=[], offset=-f32(first / 1000))
     if clock_out is not None:
@@ -252,18 +252,20 @@ def osu_lifts_disabled(root):
     return len(values) == 1 and values[0] in ("0", "false")
 
 
-def full_geometry(chart):
+def full_geometry(chart, *, sort_policy="stable"):
     if chart.get("source_ambiguous") or chart.get("od_ambiguous"):
         raise ValueError("ambiguous chart source")
     if chart.get("warnings") or chart.get("zero_duration_holds"):
         raise ValueError("chart normalization warnings")
     kind, original, _, _ = chart_source(chart)
+    if sort_policy != "stable" and kind != "original_osu":
+        raise ValueError("alternate timing order requires osu")
     mines, rolls = set(), {}
     quantization = {}
     if kind == "original_osu":
         clocks = []
         anchors, holds, raw, objects = osu_objects(
-            original, quantization=quantization, clock_out=clocks)
+            original, quantization=quantization, clock_out=clocks, sort_policy=sort_policy)
         row_clock = clocks[0]
         # Native loader may place a lift at the original end row.
         # This is a possible source identity, not proof the setting was on.
@@ -271,7 +273,7 @@ def full_geometry(chart):
         if sorted(raw, key=lambda n: (n[0], n[1])) != sorted(
                 (tuple(n) for n in chart["notes"]), key=lambda n: (n[0], n[1])):
             raise ValueError("original osu geometry differs from import")
-        if anchors != source_anchors(chart):
+        if anchors != source_anchors(chart, sort_policy=sort_policy):
             raise ValueError("osu head clock disagrees with independent audit")
         notes = raw
     else:

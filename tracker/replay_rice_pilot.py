@@ -202,6 +202,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
     for p in plays:
         rates[p["chart_key"]].add(p["rate"])
     results, geometries, verdicts, candidate_cache = {}, {}, {}, {}
+    alternate_geometries = {}
     simulated = 0
     for play in plays:
         sk, ck, rate = play["score_key"], play["chart_key"], play["rate"]
@@ -309,6 +310,59 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     geometries[geometry_key] = (exc.with_traceback(None) if full and
                                      isinstance(exc, GeometryMismatch) else str(exc))
             geometry = geometries[geometry_key]
+            # Preserve all v7 successes (including historical diagnostic-only
+            # recovery). Attempt a deterministic alternate only on failure.
+            historical_clock = None
+            if full and chart["format"] == "osu" and chosen_geometry is None:
+                from .replay_origin import clock_passes, recover_historical_osu_origin
+                from .replay_msvc_sort import MSVC_POLICY
+                from .replay_osu_alternate import verify_alternate_osu
+                base_clock = None
+                base_ok = False
+                if not isinstance(geometry, (str, GeometryMismatch)):
+                    base_clock = clock_residuals(timeline, geometry.anchors,
+                                                 mine_rows=geometry.mines, lift_rows=geometry.lifts)
+                    historical_clock = base_clock
+                    if not clock_passes(base_clock):
+                        try:
+                            recovered, audit, evidence = recover_historical_osu_origin(timeline, geometry)
+                        except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                            result["historical_origin_failure"] = str(exc)
+                        else:
+                            geometry, historical_clock = recovered, audit
+                            result["historical_origin"] = evidence
+                            result["historical_origin_base_clock"] = base_clock
+                            result["credit_eligible"] = False
+                            diagnostic_only = True
+                            base_ok = True
+                    else:
+                        try:
+                            validate_full_markers(timeline, geometry)
+                        except ValueError:
+                            pass
+                        else:
+                            base_ok = True
+                if not base_ok:
+                    if geometry_key not in alternate_geometries:
+                        try:
+                            alternate_geometries[geometry_key] = full_geometry(
+                                chart, sort_policy=MSVC_POLICY)
+                        except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
+                            alternate_geometries[geometry_key] = str(exc)
+                    alternate = alternate_geometries[geometry_key]
+                    try:
+                        if isinstance(alternate, str):
+                            raise ValueError(alternate)
+                        if not isinstance(geometry, (str, GeometryMismatch)) and alternate == geometry:
+                            raise ValueError("alternate osu geometry unchanged")
+                        audit, evidence = verify_alternate_osu(timeline, alternate)
+                    except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                        result["alternate_osu_failure"] = str(exc)
+                    else:
+                        geometry, historical_clock = alternate, audit
+                        result["alternate_osu_timing"] = evidence
+                        if base_clock is not None:
+                            result["alternate_osu_base_clock"] = base_clock
             if full and isinstance(geometry, GeometryMismatch):
                 result["geometry_diagnostic"] = geometry.diagnostics
                 if geometry.anchors is not None:
@@ -318,8 +372,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 raise ValueError(str(geometry))
             if isinstance(geometry, str):
                 raise ValueError(geometry)
-            historical_clock = None
-            if full and chart["format"] == "osu":
+            if full and chart["format"] == "osu" and chosen_geometry is not None:
                 from .replay_origin import clock_passes, recover_historical_osu_origin
                 base_clock = clock_residuals(timeline, geometry.anchors,
                                              mine_rows=geometry.mines, lift_rows=geometry.lifts)
@@ -330,8 +383,6 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
                         result["historical_origin_failure"] = str(exc)
                     else:
-                        # Per-score only. Do not replace cached chart geometry or
-                        # grant credit for a historically translated osu timeline.
                         geometry, historical_clock = recovered, audit
                         result["historical_origin"] = evidence
                         result["historical_origin_base_clock"] = base_clock
@@ -444,6 +495,14 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r.get("hold_markers_outside_associated_span", 0) for r in good),
                        hold_markers_overriding_other_span=sum(
                            r.get("hold_markers_overriding_other_span", 0) for r in good),
+                       alternate_osu_simulated_scores=sum(
+                           "alternate_osu_timing" in r for r in good),
+                       alternate_osu_diagnostic_scores=sum(
+                           r["status"] == "diagnostic_simulated" and "alternate_osu_timing" in r
+                           for r in results.values()),
+                       alternate_osu_failures=dict(Counter(
+                           r["alternate_osu_failure"] for r in results.values()
+                           if "alternate_osu_failure" in r)),
                        historical_origin_diagnostic_scores=sum(
                            r["status"] == "diagnostic_simulated" and "historical_origin" in r
                            for r in results.values()),
@@ -458,7 +517,7 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r["native_validity_policy"] for r in results.values()
                            if "native_validity_policy" in r)),
                        osu_lifts_disabled_current=lifts_disabled)
-    return {"schema": "replay-profile-pilot-v7" if full else SCHEMA,
+    return {"schema": "replay-profile-pilot-v8" if full else SCHEMA,
             "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
 

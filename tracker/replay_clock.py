@@ -99,11 +99,11 @@ def sm_row_clock(data, chart):
     return anchors
 
 
-def source_anchors(chart):
+def source_anchors(chart, *, sort_policy="stable"):
     # Same strict source and file identity checks as the Dan estimator.
     source = chart_source(chart)
     if chart["format"] == "osu":
-        return osu_row_anchors(source[1])
+        return osu_row_anchors(source[1], sort_policy=sort_policy)
     data = loader.load_chart_file(Path(chart["path"]))
     matches = [c for c in data["charts"] if c["index"] == chart["chart_index"]]
     if len(matches) != 1:
