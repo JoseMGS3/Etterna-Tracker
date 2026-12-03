@@ -5,10 +5,11 @@ from tracker.replay_geometry import Geometry, validate_full_markers
 from tracker.replay_native_row_offset import recover_native_row_offset
 from tracker.vendor.stepmania_timing import SSCWarpTiming
 from tracker.replay_hold_association import associate_hold_markers
+from tracker.replay_clock import row_offset_clock_decomposition
 
 
-def header(rate=1):
-    return InputHeader("X", "S", rate, 0.0, 0.0, "nomods", 0, 3)
+def header(rate=1, song_offset=0.0):
+    return InputHeader("X", "S", rate, 0.0, song_offset, "nomods", 0, 3)
 
 
 def geometry(*, anchors, mines=(), holds=None, rolls=None, lifts=(), clock=None):
@@ -187,6 +188,54 @@ class GlobalHoldAssignmentTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "ownership"):
             associate_hold_markers(timeline, geo)
+
+
+class RowOffsetClockDecompositionTests(unittest.TestCase):
+    def test_yuki_offset_and_192_rows_explain_minus_77ms(self):
+        clock = SSCWarpTiming(
+            bpms=[(0, 256)], stops=[], delays=[], warps=[], offset=-0.9955)
+        timeline = InputTimeline(
+            header(song_offset=-1.856),
+            (
+                InputEvent(0, True, 1.0, 192, 0.0, 1, 3),
+                InputEvent(1, True, 2.0, 384, 0.0, 1, 3),
+            ),
+            (),
+        )
+
+        evidence = row_offset_clock_decomposition(timeline, clock, 192)
+
+        self.assertAlmostEqual(
+            evidence["header_to_source_origin_delta_ms"], 860.5, places=6)
+        self.assertAlmostEqual(
+            evidence["row_offset_elapsed_ms"]["median"], 937.5, places=6)
+        self.assertAlmostEqual(
+            evidence["predicted_post_offset_residual_ms"], -77.0, places=6)
+
+    def test_alteregoism_offset_and_96_rows_explain_minus_77_546ms(self):
+        clock = SSCWarpTiming(
+            bpms=[(0, 220)], stops=[], delays=[], warps=[],
+            offset=-1.137091040611267)
+        timeline = InputTimeline(
+            header(song_offset=-1.605),
+            (
+                InputEvent(0, True, 1.0, 96, 0.0, 1, 3),
+                InputEvent(1, True, 2.0, 192, 0.0, 1, 3),
+            ),
+            (),
+        )
+
+        evidence = row_offset_clock_decomposition(timeline, clock, 96)
+
+        self.assertAlmostEqual(
+            evidence["header_to_source_origin_delta_ms"],
+            467.908959388733, places=6)
+        self.assertAlmostEqual(
+            evidence["row_offset_elapsed_ms"]["median"],
+            545.4545454545455, places=6)
+        self.assertAlmostEqual(
+            evidence["predicted_post_offset_residual_ms"],
+            -77.5455860658125, places=6)
 
 
 if __name__ == "__main__":
