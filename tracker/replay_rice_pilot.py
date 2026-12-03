@@ -566,6 +566,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             if vibro != "clean":
                 raise ValueError("pilot requires clean vibro verdict")
             result.update(od=od, od_source=verdict["od_source"],
+                          reference_dan_assignment=verdict.get("reference_dan_assignment"),
                           chart_category=row["category"], raw_dan=row["primary"]["raw_dan"],
                           reference_comparison=(rate == 1 and od in REFERENCE_ODS and not rolls
                                                 and not result["source_holds"] and not result.get("source_lift_rows", 0)
