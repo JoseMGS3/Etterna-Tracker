@@ -280,15 +280,36 @@ def recover_neutral_edge_boundaries(timeline, notes):
         after=inspect_timeline(kept,4)
         if not clean(after):
             continue
+        crossing_releases = []
         if a:
-            # Do not salvage a discarded unknown initial state when a
-            # retained early press still spans the protected scoring guard.
+            # A retained press may cross the audit guard, but must have
+            # its actual release still well before scoring. No event
+            # inside the original one-second guard is ever discarded.
+            # The 0.9s bound is deliberately conservative (not a native
+            # timing constant); it is only for retained boundary state.
             pre_guard=tuple(e for e in kept.events
                             if e.song_seconds+h.global_offset*h.rate < first-guard)
-            if not clean(inspect_timeline(replace(kept,events=pre_guard),4)):
+            state=inspect_timeline(replace(kept,events=pre_guard),4)
+            if any(state[k] for k in ISSUES if k != "held_at_end"):
+                continue
+            crossing=set(state["held_at_end"])
+            for e in kept.events[len(pre_guard):]:
+                corrected=e.song_seconds+h.global_offset*h.rate
+                if corrected>=first-0.9*h.rate:
+                    break
+                if e.column in crossing and not e.is_press:
+                    if not unreferenced(e):
+                        break
+                    crossing.remove(e.column)
+                    crossing_releases.append({"column":e.column,
+                                              "song_seconds":e.song_seconds,
+                                              "seconds_before_first_head_at_rate":
+                                                  (first-corrected)/h.rate})
+            if crossing:
                 continue
         suffix=inspect_timeline(replace(timeline,events=events[b:]),4)
-        return kept,{"policy":"isolated_neutral_edge_boundaries_v3",
+        return kept,{"policy":("isolated_neutral_retained_release_v4" if crossing_releases
+                               else "isolated_neutral_edge_boundaries_v3"),
                      "guard_real_seconds":GUARD_REAL_SECONDS,
                      "first_head_ms":first*1000,"last_endpoint_ms":last*1000,
                      "prefix_events":a,"suffix_events":n-b,
@@ -299,5 +320,8 @@ def recover_neutral_edge_boundaries(timeline, notes):
                      "initial_release_audit":initial,
                      "initial_release_columns":sorted(r["column"] for r in initial),
                      "initial_release_count":len(initial),
-                     "discarded_suffix_held_at_end":suffix["held_at_end"]}
+                     "discarded_suffix_held_at_end":suffix["held_at_end"],
+                     **({"retained_guard_crossing_releases":crossing_releases,
+                         "retained_release_min_real_seconds_before_head":0.9}
+                        if crossing_releases else {})}
     raise ValueError("no isolated neutral edge boundary")
