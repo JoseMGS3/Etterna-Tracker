@@ -55,6 +55,53 @@ class IsolatedEdgesTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     recover_isolated_edges(InputTimeline(H,events,()),NOTES)
 
+    def test_initial_release_only_and_multiple_lanes(self):
+        for prefix in ((event(3,False,-4524),),
+                       (event(3,False,-4524),event(1,False,-4510)),
+                       (event(3,False,-4900),)+PREFIX):
+            timeline = InputTimeline(H,prefix+BODY,MARKS)
+            fixed,audit = recover_isolated_edges(timeline,NOTES)
+            self.assertEqual(fixed.events,BODY)
+            self.assertEqual(fixed.markers,MARKS)
+            self.assertEqual(fixed.header,H)
+            self.assertEqual(timeline.events,prefix+BODY)
+            self.assertEqual(audit["policy"],"isolated_unknown_initial_state_v2")
+            self.assertEqual(audit["initial_release_columns"],
+                             [1,3] if len(prefix)==2 else [3])
+            self.assertEqual(audit["prefix_events"],len(prefix))
+            self.assertEqual(audit["excluded_referenced_events"],0)
+
+    def test_unknown_initial_state_with_suffix(self):
+        prefix = (event(3,False,-4524),)+PREFIX
+        fixed,audit = recover_isolated_edges(
+            InputTimeline(H,prefix+BODY+SUFFIX,MARKS),NOTES)
+        self.assertEqual(fixed.events,BODY)
+        self.assertEqual(audit["prefix_events"],len(prefix))
+        self.assertEqual(audit["suffix_events"],1)
+        self.assertEqual(audit["initial_release_count"],1)
+
+    def test_unknown_initial_state_rejects_contradictions(self):
+        initial = (event(3,False,-4900),)
+        cases = (
+            initial+(event(3,False,-4800),)+BODY,
+            (event(3,True,-4900),event(3,False,-4800),
+             event(3,False,-4700))+BODY,
+            initial+(event(2,True,-4700),)+BODY,
+            initial+(event(2,True,-4700),event(2,False,1200))+BODY,
+            initial+(event(3,True,-4800),event(3,True,-4700),
+                     event(3,False,-4600))+BODY,
+            (event(3,False,-4900,10),)+BODY,
+            (event(3,False,1000),)+BODY,
+            initial+BODY+(event(3,False,4000),),
+            initial+BODY[:-1],
+            initial+BODY+(event(3,False,1500),),
+            initial, # no gameplay retained
+        )
+        for events in cases:
+            with self.subTest(events=events):
+                with self.assertRaises(ValueError):
+                    recover_isolated_edges(InputTimeline(H,events,()),NOTES)
+
     def test_rate_and_offset_guard(self):
         h = replace(H,rate=1.5,global_offset=0.2)
         # Corrected edge is 100ms before first head: cannot remove it.
@@ -81,4 +128,9 @@ class IsolatedEdgesTests(unittest.TestCase):
                                          worker.judge(req(BODY)))
                         recovered,_ = recover_isolated_edges(
                             InputTimeline(h,PREFIX+BODY+SUFFIX,()),NOTES)
+                        self.assertEqual(worker.judge(req(recovered.events)),worker.judge(req(BODY)))
+                        initial_release = (event(3,False,-4900),)
+                        recovered,audit = recover_isolated_edges(
+                            InputTimeline(h,initial_release+PREFIX+BODY+SUFFIX,()),NOTES)
+                        self.assertEqual(audit["initial_release_count"],1)
                         self.assertEqual(worker.judge(req(recovered.events)),worker.judge(req(BODY)))

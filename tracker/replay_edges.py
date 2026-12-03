@@ -12,6 +12,7 @@ from .replay_events import inspect_timeline, canonicalize_cross_lane_order
 
 GUARD_REAL_SECONDS = 1.0
 POLICY = "isolated_unreferenced_edges_v1"
+INITIAL_RELEASE_POLICY = "isolated_unknown_initial_state_v2"
 ISSUES = ("backwards_events", "duplicate_presses", "orphan_releases",
           "outside_columns", "outside_marker_columns", "held_at_end")
 
@@ -20,7 +21,47 @@ def clean(diag):
     return not any(diag[k] for k in ISSUES)
 
 
+def _audit_unknown_initial_prefix(events):
+    """Validate file-order transitions with unknown initial state per lane.
+
+    Only a lane's first recorded release can resolve an unknown initial
+    state to up. This is an audit of an already isolated prefix, not a
+    fabricated press or a reconstruction of the physical keyboard state.
+    """
+    seen, down, initial_releases = set(), set(), []
+    for i, event in enumerate(events):
+        c = event.column
+        if event.is_press:
+            if c in down:
+                raise ValueError("duplicate press in isolated prefix")
+            down.add(c)
+        else:
+            if c not in down:
+                if c in seen:
+                    raise ValueError("noninitial orphan release in isolated prefix")
+                initial_releases.append({"column": c, "event_index": i,
+                                         "song_seconds": event.song_seconds})
+            down.discard(c)
+        seen.add(c)
+    if down:
+        raise ValueError("key held across isolated prefix boundary")
+    return initial_releases
+
+
 def recover_isolated_edges(timeline, notes):
+    """Preserve v9 successes; try unknown initial state only on rejection."""
+    try:
+        return _recover_isolated_edges(timeline, notes, allow_initial_release=False)
+    except ValueError as original:
+        if not inspect_timeline(timeline, 4)["orphan_releases"]:
+            raise
+        try:
+            return _recover_isolated_edges(timeline, notes, allow_initial_release=True)
+        except ValueError as alternate:
+            raise ValueError(f"{original}; initial-state audit: {alternate}") from alternate
+
+
+def _recover_isolated_edges(timeline, notes, *, allow_initial_release):
     """Return a safe scoring projection and audit, or fail closed.
 
     Only attempt when the original sequence cannot pass. Prefix must be
@@ -56,17 +97,26 @@ def recover_isolated_edges(timeline, notes):
     end = len(events)
     while end > start and times[end - 1] > hi and unreferenced(events[end - 1]):
         end -= 1
-    # Boundary state from original file order. Prefix can have backward
-    # timestamps but must consist of complete, alternating key transitions.
+    # Boundary state from original file order. Preserve the strict v9
+    # check unless the fallback explicitly audits unknown initial state.
+    initial_releases = []
     if start:
         prefix = replace(timeline, events=events[:start])
         diag = inspect_timeline(prefix, 4)
-        if (diag["duplicate_presses"] or diag["orphan_releases"]
+        if allow_initial_release:
+            initial_releases = _audit_unknown_initial_prefix(prefix.events)
+        if (diag["duplicate_presses"]
+                or (diag["orphan_releases"] and not allow_initial_release)
                 or diag["held_at_end"] or start == len(events)
                 or max(times[:start]) >= min(times[start:])):
             start = 0
+    if allow_initial_release and (not start or not initial_releases):
+        raise ValueError("no isolated prefix with first-transition releases")
     if end < len(events):
-        retained_prefix = replace(timeline, events=events[:end])
+        # In the fallback the prefix has already been audited to end up.
+        # Starting at that proven boundary avoids counting its initial
+        # releases as gameplay orphan releases when checking a suffix.
+        retained_prefix = replace(timeline, events=events[start if allow_initial_release else 0:end])
         state = inspect_timeline(retained_prefix, 4)
         suffix = inspect_timeline(replace(timeline, events=events[end:]), 4)
         if (not end or state["held_at_end"] or state["duplicate_presses"]
@@ -78,7 +128,7 @@ def recover_isolated_edges(timeline, notes):
     options = []
     if start:
         options.append((start, len(events)))
-    if end < len(events):
+    if end < len(events) and not allow_initial_release:
         options.append((0, end))
     if start and end < len(events):
         options.append((start, end))
@@ -96,8 +146,9 @@ def recover_isolated_edges(timeline, notes):
         after = inspect_timeline(kept, 4)
         if not clean(after):
             continue
-        return kept, {
-            "policy": POLICY, "guard_real_seconds": GUARD_REAL_SECONDS,
+        evidence = {
+            "policy": INITIAL_RELEASE_POLICY if allow_initial_release else POLICY,
+            "guard_real_seconds": GUARD_REAL_SECONDS,
             "first_head_ms": first * 1000, "last_endpoint_ms": last * 1000,
             "prefix_events": a, "suffix_events": len(events) - b,
             "prefix_latest_ms": max(times[:a])*1000 if a else None,
@@ -105,6 +156,11 @@ def recover_isolated_edges(timeline, notes):
             "retained_events": len(kept.events), "cross_lane_merge": reordered,
             "before": before, "after": after,
             "excluded_referenced_events": 0}
+        if allow_initial_release:
+            evidence["initial_release_audit"] = initial_releases
+            evidence["initial_release_columns"] = sorted(r["column"] for r in initial_releases)
+            evidence["initial_release_count"] = len(initial_releases)
+        return kept, evidence
     raise ValueError("no isolated edge exclusion yields a compatible timeline")
 
 

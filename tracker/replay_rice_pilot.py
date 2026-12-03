@@ -533,6 +533,12 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            "source_resolution" in r for r in good),
                        simulated_scores_with_edge_recovery=sum(
                            "input_edge_recovery" in r for r in good),
+                       simulated_scores_with_unknown_initial_state=sum(
+                           r.get("input_edge_recovery", {}).get("policy") ==
+                           "isolated_unknown_initial_state_v2" for r in good),
+                       unknown_initial_state_release_events=sum(
+                           r.get("input_edge_recovery", {}).get("initial_release_count", 0)
+                           for r in good),
                        input_edge_recovery_diagnostic_scores=sum(
                            r["status"] == "diagnostic_simulated" and "input_edge_recovery" in r
                            for r in results.values()),
@@ -549,7 +555,7 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r["native_validity_policy"] for r in results.values()
                            if "native_validity_policy" in r)),
                        osu_lifts_disabled_current=lifts_disabled)
-    return {"schema": "replay-profile-pilot-v9" if full else SCHEMA,
+    return {"schema": "replay-profile-pilot-v10" if full else SCHEMA,
             "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
 

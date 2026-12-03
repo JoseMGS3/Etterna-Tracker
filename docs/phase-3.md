@@ -557,3 +557,31 @@ No changes to worker, cache namespace, scoring formula or Dan credit.
 The pinned worker test compares valid chronological irrelevant edges
 with their exclusion for Rice/LN/Hybrid, multiple OD/rate/offset values.
 The invalid original itself cannot be scored by the strict worker.
+
+
+### v10: unknown initial key state in isolated pre-roll
+
+Moon-gate starts with an unreferenced release in column 3 at
+-4523.721ms on the raw clock, -4524.721ms after global offset,
+approximately 6004ms before the first head. The complete isolated
+prefix ends with all keys up. ScreenGameplay::Input forwards first
+presses and releases to Player::Step; it does not require a prior
+recorded press. The physical state before the recording is unknown.
+
+Preserve the v9 projection and its audit exactly on success. Only after
+v9 rejects a timeline with orphan releases, audit the contiguous,
+unreferenced, time-isolated pre-roll with unknown initial state.
+A first recorded release in a lane resolves that lane to up for audit
+purposes only; every subsequent transition must alternate normally.
+Reject duplicate presses, subsequent orphan releases, held keys at the
+boundary, referenced edges and insufficient time separation. The
+existing rate-scaled one-second guard, full clock/marker checks and
+strict gameplay sequence gate remain unchanged. Allow a separately
+validated post-roll only from an all-up boundary. Never send an
+inferred press to the scoring engine. Record first-release lanes,
+event indices, timestamps and counts in a separate policy audit.
+No modification of original inputs, scoring engine, cache or Dan
+credit. Reduced synthetic tests cover initial release(s), combined
+backward pre-roll and trailing isolated press, guard failures and
+contradictions. Pinned-worker equivalence tests use the retained
+sequence, not the invalid original.
