@@ -102,6 +102,23 @@ class IsolatedEdgesTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     recover_isolated_edges(InputTimeline(H,events,()),NOTES)
 
+    def test_neutral_subboundary_keeps_late_gameplay_release(self):
+        # The maximal postroll block starts with a real gameplay release;
+        # the neutral sub-boundary is after that release.
+        body = BODY[:-1]+(event(1,False,3500),)
+        suffix = (event(2,True,4000),event(3,True,4100))
+        t = InputTimeline(H,body+suffix,MARKS)
+        fixed,audit = recover_isolated_edges(t,NOTES)
+        self.assertEqual(fixed.events,body)
+        self.assertEqual(fixed.markers,MARKS)
+        self.assertEqual(audit["policy"],"isolated_neutral_edge_boundaries_v3")
+        self.assertEqual(audit["discarded_suffix_held_at_end"],[2,3])
+        self.assertEqual(audit["excluded_referenced_events"],0)
+        with self.assertRaises(ValueError):
+            recover_isolated_edges(InputTimeline(H,BODY[:-1]+suffix,MARKS),NOTES)
+        with self.assertRaises(ValueError):
+            recover_isolated_edges(InputTimeline(H,body+(event(2,True,4000,200),),MARKS),NOTES)
+
     def test_rate_and_offset_guard(self):
         h = replace(H,rate=1.5,global_offset=0.2)
         # Corrected edge is 100ms before first head: cannot remove it.
