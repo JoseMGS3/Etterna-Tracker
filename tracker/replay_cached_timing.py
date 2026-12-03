@@ -32,7 +32,9 @@ BLOB_CLOCK_MAX_MS = 1.0
 
 class FloatRowClock:
     """Float32 operations in native order and independent double inverse."""
-    def __init__(self,bpms):
+    def __init__(self,bpms, *, corroborated_precision=False):
+        self.corroborated_precision=corroborated_precision
+        self.max_inverse_error_ms=0.0
         self.rows = sorted(bpms)
         if not self.rows or self.rows[0] != 0:
             raise ValueError("cached BPM clock must begin at zero")
@@ -62,7 +64,18 @@ class FloatRowClock:
         ideal = self.rows[j]+(ms/1000-self.exact[j])/self.slopes[j]
         error = abs(value-ideal)
         distance = abs(rounded-value)
-        if (not timing_segment and error>MAX_FLOAT_ROW_ERROR) or distance>0.5:
+        if not timing_segment and self.corroborated_precision:
+            # Only for the independent native-note proof. Check the float
+            # coordinate against the double clock in both rows and time.
+            k=bisect_right(self.rows,value)-1
+            inverse=self.exact[k]+(value-self.rows[k])*self.slopes[k]
+            inverse_error=abs(inverse-ms/1000)*1000
+            if error>0.5 or inverse_error>BLOB_CLOCK_MAX_MS:
+                raise ValueError("full precision float32 inverse proof exceeds bound")
+            self.max_inverse_error_ms=max(self.max_inverse_error_ms,inverse_error)
+        elif not timing_segment and error>MAX_FLOAT_ROW_ERROR:
+            raise ValueError("float32 row proof exceeds audit bound")
+        if distance>0.5:
             raise ValueError("float32 row proof exceeds audit bound")
         self.max_error=max(self.max_error,error)
         self.max_round_distance=max(self.max_round_distance,distance)
@@ -181,6 +194,70 @@ def extended_source_timing(text,cached,source):
     pairs,siblings=next(iter(choices.items()))
     return dict(pairs),sorted({p for s in siblings for p in s["policies"]}),{
         "timing_recovery":"same_directory_song_timing_v1","timing_sources":siblings}
+
+
+def precision_timing_matches(text,cached):
+    """Match every ordered source BPM to the native serialized sequence.
+
+    Native rows come from the cache; only the unrounded values come from
+    source. Do not fit a tempo, insert/delete a segment or use replay data.
+    """
+    matches={}
+    points=sections(text).get("TimingPoints",[])
+    if not points:
+        return matches
+    for policy in ("stable",MSVC_POLICY):
+        try:
+            source=coalesce(osu_bpms(points,sort_policy=policy,row_mapper=segment_row))
+        except (ValueError,ArithmeticError):
+            continue
+        if len(source)!=len(cached) or any(
+                abs(f32(f32(b/60)*60)-c)>0.000500001
+                for b,c in zip(source.values(),cached.values())):
+            continue
+        pairs=tuple(zip(cached,source.values()))
+        shifts=[abs(a-b) for a,b in zip(source,cached)]
+        matches.setdefault(pairs,[]).append({
+            "policy":policy+"+float32_segments",
+            "segment_rows_differ":sum(bool(x) for x in shifts),
+            "max_segment_row_difference":max(shifts)})
+    return matches
+
+
+def precision_source_timing(text,cached,source):
+    own=precision_timing_matches(text,cached)
+    if len(own)>1:
+        raise ValueError("full precision BPM sequence not unique")
+    if own:
+        pairs,proof=next(iter(own.items()))
+        return dict(pairs),sorted({p["policy"] for p in proof}),{
+            "precision_timing_sources":[{"filename":Path(source).name,
+                "matches":proof}]}
+    source=Path(source).resolve(strict=True)
+    choices={}
+    for sibling in sorted(source.parent.glob("*.osu")):
+        if sibling.is_symlink() or sibling.resolve().parent!=source.parent or sibling.resolve()==source:
+            continue
+        try:
+            raw=sibling.read_bytes()
+            other=raw.decode("utf-8-sig")
+            data=sections(other)
+            general=dict((k.strip(),v.strip()) for k,v in
+                         (l.split(":",1) for l in data.get("General",[]) if ":" in l))
+            difficulty=dict((k.strip(),v.strip()) for k,v in
+                            (l.split(":",1) for l in data.get("Difficulty",[]) if ":" in l))
+            if general.get("Mode")!="3" or difficulty.get("CircleSize")!="4":
+                continue
+            for pairs,proof in precision_timing_matches(other,cached).items():
+                choices.setdefault(pairs,[]).append({"filename":sibling.name,
+                    "sha256":hashlib.sha256(raw).hexdigest(),"matches":proof})
+        except (OSError,UnicodeError,ValueError,ArithmeticError):
+            continue
+    if len(choices)!=1:
+        raise ValueError("full precision BPM sequence not unique")
+    pairs,proof=next(iter(choices.items()))
+    return dict(pairs),sorted({p["policy"] for s in proof for p in s["matches"]}),{
+        "precision_timing_sources":proof}
 
 
 def normalize_cached_objects(text):
@@ -316,11 +393,37 @@ def prepare_cached_geometry(root,chart):
             for k in ("STOPS","DELAYS","WARPS","FAKES")):
         raise ValueError("native cache fallback requires song BPM-only timing")
     cached=cache_bpms(cache["BPMS"])
-    original,policies,timing_evidence=extended_source_timing(text,cached,chart["path"])
+    try:
+        original,policies,timing_evidence=extended_source_timing(text,cached,chart["path"])
+        return _prove_object_candidates(chart,cache,cached,original,policies,timing_evidence,text)
+    except ValueError as exc:
+        if str(exc) not in (
+                "cached BPM timing not uniquely corroborated by source",
+                "float32 row proof exceeds audit bound",
+                "native ChartKey or lift mode not corroborated",
+                "serialized note row count differs",
+                "serialized note mask differs",
+                "serialized note clock differs by over 1ms",
+                "osu native row overlap or collision"):
+            raise
+        prior_failure=str(exc)
+    try:
+        original,policies,timing_evidence=precision_source_timing(text,cached,chart["path"])
+    except ValueError:
+        raise ValueError(prior_failure) from None
+    timing_evidence.update(precision_recovery="osu_cache_source_precision_v1",
+                           legacy_precision_failure=prior_failure)
+    return _prove_object_candidates(chart,cache,cached,original,policies,
+                                    timing_evidence,text,full_precision=True)
+
+
+def _prove_object_candidates(chart,cache,cached,original,policies,timing_evidence,text,
+                             *, full_precision=False):
     object_text,combo_holds=normalize_cached_objects(text)
     try:
         return _prove_cached_geometry(chart,cache,cached,original,policies,
-                                      timing_evidence,object_text,combo_holds)
+                                      timing_evidence,object_text,combo_holds,
+                                      full_precision=full_precision)
     except ValueError as exc:
         if not combo_holds or str(exc)!="native ChartKey or lift mode not corroborated":
             raise
@@ -330,14 +433,19 @@ def prepare_cached_geometry(root,chart):
     if len(removed)!=combo_holds:
         raise ValueError("flagged osu object inventory differs")
     return _prove_cached_geometry(chart,cache,cached,original,policies,
-                                  timing_evidence,object_text,combo_holds,removed)
+                                  timing_evidence,object_text,combo_holds,removed,
+                                  full_precision=full_precision)
 
 
 def _prove_cached_geometry(chart,cache,cached,original,policies,
-                           timing_evidence,object_text,combo_holds,removed=()):
-    raw_mapper=FloatRowClock(original)
-    oa,oh,raw,_=osu_objects(object_text,bpms_override=original,row_mapper=raw_mapper.row)
-    mapper=FloatRowClock(cached)
+                           timing_evidence,object_text,combo_holds,removed=(),
+                           *, full_precision=False):
+    raw_mapper=FloatRowClock(original,corroborated_precision=full_precision)
+    original_clocks=[]
+    oa,oh,raw,original_objects=osu_objects(object_text,bpms_override=original,
+                    row_mapper=raw_mapper.row,clock_out=original_clocks)
+    mapper=FloatRowClock(original if full_precision else cached,
+                         corroborated_precision=full_precision)
     clocks=[]
     a,h,notes,objects=osu_objects(object_text,bpms_override=cached,row_mapper=mapper.row,
                                    clock_out=clocks)
@@ -356,6 +464,16 @@ def _prove_cached_geometry(chart,cache,cached,original,policies,
         raise ValueError("native ChartKey or lift mode not corroborated")
     lifts_enabled=True in modes and bool(h)
     evidence=validate_blob(cache["SERIALIZEDNOTEDATA"],oa,clock)
+    if full_precision:
+        # Same independently generated native rows, validated against both
+        # clocks. The simulation uses the unrounded source clock.
+        rounded_delta=evidence["serialized_max_delta_ms"]
+        clock=original_clocks[0]
+        evidence=validate_blob(cache["SERIALIZEDNOTEDATA"],oa,clock)
+        evidence.update(serialized_rounded_clock_max_delta_ms=rounded_delta,
+                        full_precision_inverse_max_ms=mapper.max_inverse_error_ms,
+                        full_precision_inverse_bound_ms=BLOB_CLOCK_MAX_MS)
+        a,h,objects=oa,oh,original_objects
     evidence.update(timing_evidence)
     if combo_holds:
         evidence["combo_flagged_hold_candidates"]=combo_holds
@@ -385,7 +503,7 @@ def _prove_cached_geometry(chart,cache,cached,original,policies,
                     bpm_segments=len(cached),native_lifts=lifts_enabled,
                     verified_endpoints=mapper.endpoints,max_float_error_rows=mapper.max_error,
                     max_round_distance_rows=mapper.max_round_distance,
-                    float_error_bound_rows=MAX_FLOAT_ROW_ERROR,
+                    float_error_bound_rows=0.5 if full_precision else MAX_FLOAT_ROW_ERROR,
                     original_heads_matching_cached=sum(k in a for k in oa),
                     source_heads=len(a),source_holds=len(h),note_translation_ms=0,
                     heads=hd,tails=td)
