@@ -54,3 +54,84 @@ def verify_decimal_truncation(data, selected, imported, objects, clock):
                       "max_untruncated_delta_ms":max_delta,
                       "changed_heads":changed["heads"],"changed_tails":changed["tails"],
                       "endpoint_count":len(objects)+sum(n[2] is not None for n in objects)}
+
+
+# The largest decimal segment position discrepancy in the four v18
+# audited SM files is 0.024 rows. This is a position constraint, not a
+# relaxation of the millisecond geometry or replay clock gates.
+MAX_DECIMAL_SEGMENT_ERROR_ROWS = 0.025
+
+
+def verify_decimal_row_segments(data, selected, imported, objects, clock):
+    """Prove legacy decimal timestamps versus the row-aligned BPM clock.
+
+    SM only, BPM only. All note endpoints must already be on native rows.
+    Reconstruct every original integer endpoint exactly and independently
+    calculate the timing change induced by rounding each BPM segment.
+    The caller still checks corrected endpoints and the actual replay.
+    """
+    from .vendor.stepmania_timing import note_row
+    if (data["format"] != "sm" or data.get("xdc1_sm_timing")
+            or any(data.get(k) for k in ("stops","delays","warps","fakes"))
+            or clock.stops or clock.delays or clock.warps or clock.fakes):
+        raise ValueError("decimal row segment proof requires ordinary SM timing")
+    bpm = data["bpms"]
+    if not bpm or bpm[0][0] != 0 or any(
+            not math.isfinite(b) or not math.isfinite(v) or b<0 or v<=0
+            for b,v in bpm):
+        raise ValueError("invalid decimal BPM segments")
+    rows = [note_row(b) for b,v in bpm]
+    if any(a>=b for a,b in zip(rows,rows[1:])):
+        raise ValueError("decimal BPM segment rows collide")
+    error = max(abs(b*48-r) for (b,v),r in zip(bpm,rows))
+    if not 0 < error <= MAX_DECIMAL_SEGMENT_ERROR_ROWS:
+        raise ValueError("decimal BPM segment row error outside proof bound")
+    # Difference of integrated piecewise-linear clocks: each slope change
+    # contributes only after its own boundary. No fitting or residual shift.
+    changes = [(b,r/48,60/v-60/bpm[i-1][1])
+               for i,((b,v),r) in enumerate(zip(bpm,rows)) if i]
+    key=lambda n:(n[0],n[1])
+    events=loader._stepmania_hold_events(selected["note_data"])
+    imported,objects,events=map(lambda a:sorted(a,key=key),(imported,objects,events))
+    if not imported or len(imported)!=len(objects) or len(objects)!=len(events):
+        raise ValueError("decimal row endpoint inventory differs")
+    max_delta=0.
+    max_residual=0.
+    changed={"heads":0,"tails":0}
+    corrected=[]
+    for (c,h,t),(cc,hh,tt,_),(ec,b,end) in zip(imported,objects,events):
+        if c!=cc or c!=ec or (t is None)!=(tt is None) or (t is None)!=(end<0):
+            raise ValueError("decimal row lane/type differs")
+        endpoints=[(b,h,hh,"heads")]
+        if t is not None:
+            endpoints.append((end,t,tt,"tails"))
+        values=[]
+        for beat,old,native,part in endpoints:
+            if abs(beat*48-note_row(beat))>1e-8:
+                raise ValueError("decimal row proof requires grid-aligned notes")
+            raw=loader._beat_to_seconds(beat,bpm,[],[],data["offset"])*1000
+            delta=1000*math.fsum((max(0,beat-r)-max(0,beat-b))*ds
+                                  for b,r,ds in changes)
+            residual=abs(raw+delta-native)
+            if (not all(map(math.isfinite,(raw,delta,native)))
+                    or math.floor(raw+1e-7)!=old
+                    or abs(clock.seconds(beat)*1000-native)>1e-7
+                    or residual>1e-6):
+                raise ValueError("decimal row segment clock or import proof failed")
+            new=math.floor(native+1e-7)
+            changed[part]+=int(new!=old)
+            max_delta=max(max_delta,abs(delta))
+            max_residual=max(max_residual,residual)
+            values.append(new)
+        corrected.append((c,values[0],values[1] if len(values)==2 else None))
+    if not sum(changed.values()):
+        raise ValueError("no integer endpoint changed")
+    return corrected,{"policy":"simfile_decimal_bpm_rows_v1",
+        "bpm_segments":len(bpm),
+        "non_grid_bpm_segments":sum(abs(b*48-r)>1e-8 for (b,v),r in zip(bpm,rows)),
+        "max_bpm_segment_error_rows":error,
+        "bpm_segment_error_bound_rows":MAX_DECIMAL_SEGMENT_ERROR_ROWS,
+        "max_untruncated_delta_ms":max_delta,
+        "max_independent_clock_residual_ms":max_residual,
+        "changed_heads":changed["heads"],"changed_tails":changed["tails"],
+        "endpoint_count":len(objects)+sum(n[2] is not None for n in objects)}
