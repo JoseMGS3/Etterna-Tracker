@@ -105,6 +105,28 @@ class CachedTimingTests(unittest.TestCase):
             clock,audit=verify_cached_replay(timeline,geo,proof)
             self.assertEqual(clock["global_corrected_max_abs_ms"],0)
             self.assertEqual(audit["inventory"]["source_heads"],3)
+            # A flagged LN must satisfy the same native ChartKey, blob and
+            # full replay proof; changing the flag is not sufficient.
+            path.write_bytes(OSU.replace(",128,0,",",132,0,").encode())
+            chart["file_sha256"]=hashlib.sha256(path.read_bytes()).hexdigest()
+            flagged,flagged_proof=prepare_cached_geometry(root,chart)
+            self.assertEqual(flagged,geo)
+            self.assertEqual(flagged_proof["combo_flagged_hold_candidates"],1)
+            verify_cached_replay(timeline,flagged,flagged_proof)
+            with self.assertRaises(ValueError):
+                verify_cached_replay(replace(timeline,markers=()),flagged,flagged_proof)
+            # Prove shared song timing while retaining this source's own notes.
+            path.write_bytes(OSU.replace("0,500,","0,600,").encode())
+            chart["file_sha256"]=hashlib.sha256(path.read_bytes()).hexdigest()
+            sibling=path.with_name("sibling.osu")
+            sibling.write_bytes(OSU.encode())
+            shared,shared_proof=prepare_cached_geometry(root,chart)
+            self.assertEqual(shared,geo)
+            self.assertEqual(shared_proof["timing_recovery"],"same_directory_song_timing_v1")
+            verify_cached_replay(timeline,shared,shared_proof)
+            sibling.unlink()
+            path.write_bytes(OSU.encode())
+            chart["file_sha256"]=hashlib.sha256(path.read_bytes()).hexdigest()
             for bad in (replace(timeline,markers=()),
                         replace(timeline,header=replace(header,song_offset=-.51)),
                         replace(timeline,markers=(InputMarker("miss",145,2,1,3),))):
