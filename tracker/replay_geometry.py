@@ -314,9 +314,16 @@ def full_geometry(chart, *, sort_policy="stable"):
             head_delta, tail_delta = compare_geometry(corrected, objects)
         except ValueError as failure:
             exc.diagnostics["decimal_truncation_failure"] = str(failure)
-            raise exc from failure
+            try:
+                from .replay_sm_precision import verify_decimal_row_segments
+                corrected, decimal_evidence = verify_decimal_row_segments(
+                    data, selected, chart["notes"], objects, row_clock)
+                head_delta, tail_delta = compare_geometry(corrected, objects)
+            except ValueError as row_failure:
+                exc.diagnostics["decimal_row_segments_failure"] = str(row_failure)
+                raise exc from row_failure
         decimal_evidence["original_geometry"] = exc.diagnostics
-    policy = ("simfile_decimal_truncation_v1" if decimal_evidence is not None
+    policy = (decimal_evidence["policy"] if decimal_evidence is not None
               else "osu_local_row_quantization"
               if kind == "original_osu" and max(head_delta, tail_delta) > 1.000001
               else "strict_1ms")
