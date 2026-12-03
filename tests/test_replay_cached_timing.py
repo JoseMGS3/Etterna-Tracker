@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 from dataclasses import replace
 from tracker.replay_cached_timing import (
-    FloatRowClock,cache_bpms,source_timing,prepare_cached_geometry,verify_cached_replay)
+    FloatRowClock,cache_bpms,source_timing,prepare_cached_geometry,verify_cached_replay,
+    extended_source_timing,normalize_cached_objects,segment_row)
 from tracker.replay_events import InputHeader,InputTimeline,InputEvent,InputMarker
 
 OSU="""osu file format v14
@@ -36,6 +37,34 @@ class CachedTimingTests(unittest.TestCase):
                 cache_bpms(bad)
         with self.assertRaises(ValueError):
             source_timing(OSU,{0:121.0})
+
+    def test_float_segment_placement(self):
+        from tracker.replay_osu_clock import ms_to_row
+        self.assertEqual(ms_to_row(250188,{0:123.0}),24619)
+        self.assertEqual(segment_row(250188,{0:123.0}),24618)
+
+    def test_sibling_timing_requires_exact_unique_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"map.osu"
+            path.write_text(OSU.replace("0,500,","0,600,"),encoding="utf-8")
+            sibling=Path(tmp)/"sibling.osu"
+            sibling.write_text(OSU,encoding="utf-8")
+            original,policies,proof=extended_source_timing(
+                path.read_text(),{0:120.0},path)
+            self.assertEqual(original,{0:120.0})
+            self.assertEqual(proof["timing_recovery"],"same_directory_song_timing_v1")
+            self.assertEqual(proof["timing_sources"][0]["filename"],sibling.name)
+            with self.assertRaises(ValueError):
+                extended_source_timing(path.read_text(),{0:121.0},path)
+
+    def test_combo_hold_candidate_does_not_modify_other_types(self):
+        source=OSU.replace(",128,0,",",132,0,")
+        normalized,count=normalize_cached_objects(source)
+        self.assertEqual(count,1)
+        self.assertEqual(normalized,OSU.rstrip())
+        for kind in (2,8,129,140):
+            bad=source.replace(",132,0,",f",{kind},0,")
+            self.assertEqual(normalize_cached_objects(bad),(bad,0))
 
     def test_cache_source_blob_and_exact_replay(self):
         key="X"+hashlib.sha1(b"100012002001200010120").hexdigest()
