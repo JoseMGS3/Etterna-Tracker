@@ -14,13 +14,45 @@ MAX_FRAME_DELAY_SECONDS = 0.030
 MAX_ROW_ALLOWANCE_SECONDS = 0.020
 
 
-def associate_hold_markers(timeline, geometry, *, diagnostics=None):
-    """Require one-to-one, non-ambiguous evidence for delayed missed heads.
+def _unique_one_to_one_assignment(candidate_sets):
+    """Return at most two complete assignments to prove uniqueness."""
+    solutions = []
 
-    An H can land in a different later hold. Prefer a unique compatible
-    explicit X over interval membership; never score using H or X.
-    Ordinary in-span markers retain their existing interpretation unless
-    there is contradictory evidence. Unexplained out-of-span H fails.
+    def visit(assigned, used):
+        if len(solutions) >= 2:
+            return
+        if len(assigned) == len(candidate_sets):
+            solutions.append(dict(assigned))
+            return
+        remaining = []
+        for index, choices in enumerate(candidate_sets):
+            if index in assigned:
+                continue
+            available = [head for head in choices if head not in used]
+            remaining.append((len(available), index, available))
+        _, index, available = min(remaining, key=lambda item: (item[0], item[1]))
+        if not available:
+            return
+        for head in available:
+            assigned[index] = head
+            used.add(head)
+            visit(assigned, used)
+            used.remove(head)
+            del assigned[index]
+            if len(solutions) >= 2:
+                return
+
+    visit({}, set())
+    return solutions
+
+
+def associate_hold_markers(timeline, geometry, *, diagnostics=None):
+    """Require one unique global assignment of H markers to hold/roll heads.
+
+    A marker may have several individually compatible missed-head-expiry
+    candidates. Resolve those only when the complete set of markers has
+    exactly one one-to-one assignment. Zero or multiple complete assignments
+    remain pending; no nearest-head or greedy tie-break is used.
     """
     rows = geometry.row_clock
     rate = timeline.header.rate
@@ -33,10 +65,11 @@ def associate_hold_markers(timeline, geometry, *, diagnostics=None):
     for subtype, spans in ((0, geometry.holds), (1, geometry.rolls)):
         for (col, head), tail in spans.items():
             by_lane[col, subtype].append((head, tail))
-    used = set()
+
     records = []
     if diagnostics is not None:
         diagnostics["hold_marker_associations"] = records
+    pending = []
 
     for marker in (m for m in timeline.markers if m.kind == "hold_drop"):
         col, row, subtype = marker.column, marker.row, marker.note_subtype
@@ -47,8 +80,6 @@ def associate_hold_markers(timeline, geometry, *, diagnostics=None):
         candidates = []
         if rows is not None and row >= 0 and math.isfinite(rate) and rate > 0:
             now = rows.seconds(row / 48)
-            # One adjacent row for nearest-row quantization, capped so
-            # extremely slow BPM cannot create a wide acceptance window.
             gaps = [abs(rows.seconds((row + 1) / 48) - now)]
             if row:
                 gaps.append(abs(now - rows.seconds((row - 1) / 48)))
@@ -56,8 +87,6 @@ def associate_hold_markers(timeline, geometry, *, diagnostics=None):
             for head, tail in spans:
                 if tail > row or not misses[col, head, subtype]:
                     continue
-                # Delayed associations across stops/warps/fakes need
-                # separate evidence, not this simple expiry model.
                 if any(head <= x <= row for x in (*rows.stops, *rows.delays)) or any(
                     start <= row and end > head for start, end in
                     (*rows.warps.items(), *rows.fakes.items())):
@@ -76,32 +105,49 @@ def associate_hold_markers(timeline, geometry, *, diagnostics=None):
                         "row_allowance_ms": allowance * 1000 / rate,
                         "miss_marker_count": misses[col, head, subtype],
                         "head_press_reference": (col, head) in presses})
+
         record = {"column": col, "row": row, "subtype": subtype,
                   "direct_heads": [h for h, _ in direct],
-                  "miss_candidates": candidates, "policy": "unresolved"}
+                  "miss_candidates": candidates, "candidate_heads": [],
+                  "policy": "unresolved"}
         records.append(record)
-        if len(candidates) == 1:
-            cand = candidates[0]
-            if cand["miss_marker_count"] != 1 or cand["head_press_reference"]:
+
+        if candidates:
+            # Every possible expiry owner must carry the same explicit proof.
+            # An invalid competing candidate cannot be silently discarded.
+            if any(c["miss_marker_count"] != 1 or c["head_press_reference"]
+                   for c in candidates):
                 raise ValueError("hold drop marker ownership unresolved")
-            head = cand["head_row"]
-            record["policy"] = "missed_head_expiry"
-        elif candidates:
-            raise ValueError("hold drop marker ownership unresolved")
-        elif len(direct) == 1:
-            head = direct[0][0]
-            if rows is not None and misses[col, head, subtype]:
-                # Do not override a contradictory X with interval membership.
+            choices = sorted({c["head_row"] for c in candidates})
+            record["candidate_heads"] = choices
+            pending.append((record, choices, "missed_head_expiry"))
+        elif direct:
+            direct_heads = sorted({head for head, _ in direct})
+            if any(misses[col, head, subtype] for head in direct_heads):
                 raise ValueError("hold drop marker ownership unresolved")
-            record["policy"] = "in_span"
+            record["candidate_heads"] = direct_heads
+            pending.append((record, direct_heads, "in_span"))
         else:
             raise ValueError("hold drop marker ownership unresolved")
-        identity = (col, head, subtype)
-        if identity in used:
-            record["policy"] = "duplicate_owner"
-            raise ValueError("hold drop marker ownership unresolved")
-        used.add(identity)
+
+    solutions = _unique_one_to_one_assignment(
+        [choices for _, choices, _ in pending])
+    if len(solutions) != 1:
+        for record, choices, _ in pending:
+            record["policy"] = ("ambiguous_global_assignment"
+                                if len(choices) > 1 else
+                                "no_unique_global_assignment")
+        raise ValueError("hold drop marker ownership unresolved")
+
+    assignment = solutions[0]
+    for index, (record, choices, policy) in enumerate(pending):
+        head = assignment[index]
+        record["policy"] = policy
         record["head_row"] = head
-        record["outside_span"] = not any(h == head for h, _ in direct)
-        record["overrides_other_span"] = bool(direct and record["outside_span"])
+        record["outside_span"] = not any(h == head for h, _ in
+                                         [(start, end) for start, end in
+                                          by_lane[record["column"], record["subtype"]]
+                                          if start <= record["row"] <= end])
+        record["overrides_other_span"] = bool(
+            record["direct_heads"] and record["outside_span"])
     return records
