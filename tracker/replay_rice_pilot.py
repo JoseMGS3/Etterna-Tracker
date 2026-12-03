@@ -538,6 +538,24 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 raise ValueError(verdict)
             od = verdict["reference_od"]
             if verdict["od_source"].startswith("fallback"):
+                if full:
+                    bootstrap = verdict.get("bootstrap_at_od9") or {}
+                    played = verdict["rate_verdicts"].get(format(rate, ".15g")) or {}
+                    result["reference_od_evidence"] = {
+                        "od_policy": verdict.get("od_policy"),
+                        "od_source": verdict["od_source"],
+                        "bootstrap_od": 9.0,
+                        "bootstrap_category": bootstrap.get("category"),
+                        "bootstrap_primary": bootstrap.get("primary"),
+                        "bootstrap_rice": bootstrap.get("rice"),
+                        "bootstrap_ln": bootstrap.get("ln"),
+                        "played_rate_primary_at_fallback_od": played.get("primary"),
+                        "played_rate_candidate_sides_at_fallback_od":
+                            played.get("chart_dan_candidate_sides", []),
+                        "fallback_is_not_assigned_od": True}
+                    if (diagnostic_only and play.get("valid") is False
+                            and verdict["od_source"] == "fallback_outside_dan_range"):
+                        result.update(status="diagnostic_pending", credit_eligible=False)
                 raise ValueError("reference OD unresolved")
             row = verdict["rate_verdicts"].get(format(rate, ".15g"))
             categories = ("rice", "ln", "hybrid") if full else ("rice",)
