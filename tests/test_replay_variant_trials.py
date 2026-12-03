@@ -1,0 +1,52 @@
+import unittest
+from copy import deepcopy
+from tracker.chart_variant import variant_key
+from tracker.replay_variant_trials import collect_variant_trials
+
+
+def trial(letter,accuracy):
+    c={"file_sha256":letter*64,"chart_index":0}
+    r=dict(c,variant_key=variant_key(c["file_sha256"],0),
+           status="simulated",player_dan_credit=None,chart_key="X",rate=1.,
+           od=8.5,chart_category="rice",note_count=100,source_holds=0,
+           source_mines=0,source_rolls=0,raw_dan=8.,
+           simulation={"accuracy_mode":"stable","total_judgments":100,
+                       "upstream_revision":"rev","windows":{"perfect":16.5},
+                       "accuracy_v1_percent":accuracy,
+                       "accuracy_v2_percent":accuracy-.2})
+    return c,r
+
+
+class ReplayVariantTrialsTests(unittest.TestCase):
+    def test_ranges_without_selecting_a_representative(self):
+        a,b=trial("a",97.),trial("b",96.9)
+        c={"file_sha256":"c"*64,"chart_index":0}
+        excluded=(c,{"status":"pending",
+                     "reason":"ambiguous chart source: no candidate passes clock",
+                     "source_candidate_diagnostics":[dict(c,clock_passed=False)]})
+        out=collect_variant_trials([a,b,excluded])
+        self.assertEqual(out["accuracy_v1_percent_range"],{"min":96.9,"max":97.})
+        self.assertEqual(out["candidate_count"],3)
+        self.assertEqual(len(out["variant_simulations"]),2)
+        self.assertEqual(len(out["clock_rejected_variants"]),1)
+        self.assertFalse(out["source_identity_resolved"])
+        self.assertNotIn("simulation",out)
+        self.assertNotIn("variant_key",out)
+        self.assertEqual(out,collect_variant_trials([excluded,b,a]))
+
+    def test_reject_incomplete_or_incompatible_sources(self):
+        a,b=trial("a",97.),trial("b",96.9)
+        with self.assertRaises(ValueError):
+            collect_variant_trials([a,a])
+        with self.assertRaises(ValueError):
+            collect_variant_trials([a])
+        for field,value in (("od",9.),("note_count",99),
+                            ("player_dan_credit",8.),("status","diagnostic_simulated"),
+                            ("variant_key","wrong")):
+            bad=deepcopy(b)
+            bad[1][field]=value
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                collect_variant_trials([a,bad])
+        c={"file_sha256":"c"*64,"chart_index":0}
+        with self.assertRaises(ValueError):
+            collect_variant_trials([a,b,(c,{"status":"pending","reason":"parser failed"})])
