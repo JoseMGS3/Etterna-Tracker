@@ -349,6 +349,15 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     geometries[geometry_key] = (full_geometry(chart)
                                       if full else pure_tap_geometry(chart))
                 except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
+                    # Preserve the exact parser warnings that blocked a chart;
+                    # do not weaken the normalization gate.
+                    if full and str(exc) == "chart normalization warnings":
+                        result["chart_normalization_diagnostics"] = {
+                            "format": chart.get("format"),
+                            "file_sha256": chart.get("file_sha256"),
+                            "source_filename": Path(chart.get("path", "")).name,
+                            "warnings": chart.get("warnings", []),
+                            "zero_duration_holds": chart.get("zero_duration_holds", 0)}
                     # Keep measured geometry failures, not traceback frames.
                     geometries[geometry_key] = (exc.with_traceback(None) if full and
                                      isinstance(exc, GeometryMismatch) else str(exc))
@@ -559,6 +568,18 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 raise ValueError("reference OD unresolved")
             row = verdict["rate_verdicts"].get(format(rate, ".15g"))
             categories = ("rice", "ln", "hybrid") if full else ("rice",)
+            if full:
+                result["played_rate_verdict_diagnostic"] = {
+                    "rate": rate, "verdict_found": row is not None,
+                    "category": row.get("category") if row else None,
+                    "primary": row.get("primary") if row else None,
+                    "rice": row.get("rice") if row else None,
+                    "ln": row.get("ln") if row else None,
+                    "chart_dan_candidate_sides": row.get("chart_dan_candidate_sides", [])
+                        if row else [],
+                    "accepted_categories": list(categories),
+                    "vibro_display_status": (interpret_vibro(row)["vibro_display_status"]
+                                              if row else None)}
             if (not row or row["category"] not in categories
                     or not row["chart_dan_candidate_sides"]):
                 raise ValueError("not an eligible verdict at played rate")
