@@ -384,7 +384,33 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                             if isinstance(cached,str):
                                 raise ValueError(cached)
                             candidate,proof = cached
-                            audit,evidence = verify_cached_replay(timeline,candidate,proof)
+                            try:
+                                audit,evidence = verify_cached_replay(timeline,candidate,proof)
+                            except ValueError as prior:
+                                if (str(prior) not in ("alternate osu press reference differs",
+                                                       "alternate osu miss reference differs")
+                                        or proof.get("precision_recovery")
+                                        or not proof.get("source_playback_head_row_difference")):
+                                    raise
+                                # Generate the alternate from source and cache only.
+                                # Keep the existing model first for historical replays.
+                                alt_key = ("source_rows", geometry_key)
+                                if alt_key not in cached_geometries:
+                                    try:
+                                        cached_geometries[alt_key] = prepare_cached_geometry(
+                                            root,chart,source_rows=True)
+                                    except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
+                                        cached_geometries[alt_key] = str(exc)
+                                alternate = cached_geometries[alt_key]
+                                try:
+                                    if isinstance(alternate,str):
+                                        raise ValueError(alternate)
+                                    other,other_proof = alternate
+                                    audit,evidence = verify_cached_replay(timeline,other,other_proof)
+                                except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
+                                    result["cached_source_rows_failure"] = str(exc)
+                                    raise prior from None
+                                candidate = other
                         except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
                             result["cached_osu_failure"] = str(exc)
                         else:
