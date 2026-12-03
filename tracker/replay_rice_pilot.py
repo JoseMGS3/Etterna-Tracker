@@ -524,8 +524,11 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             request = prepare_request(timeline, notes, od, clock, chart_category=row["category"],
                                       profile_modifiers=play.get("modifiers"))
             response = judge.judge(request)
+            from .chart_variant import variant_key
             result.update(status="diagnostic_simulated" if diagnostic_only else "simulated",
-                          simulation=response)
+                          simulation=response,
+                          variant_key=variant_key(chart["file_sha256"], chart["chart_index"]),
+                          variant_identity_scope="simulation_source")
             if diagnostic_only:
                 continue
             simulated += 1
