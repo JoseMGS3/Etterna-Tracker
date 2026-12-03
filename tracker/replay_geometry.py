@@ -32,6 +32,8 @@ class Geometry:
     lifts: set = field(default_factory=set)
     geometry_policy: str = "strict_1ms"
     local_row_quantization: dict = field(default_factory=dict)
+    # Timing object is runtime evidence, not part of dataclass equality.
+    row_clock: object = field(default=None, compare=False, repr=False)
 
 
 class GeometryMismatch(ValueError):
@@ -164,7 +166,7 @@ def simfile_objects(rows, clock):
     return heads, mines, rolls, holds, objects, lifts
 
 
-def osu_objects(text, *, quantization=None):
+def osu_objects(text, *, quantization=None, clock_out=None):
     data = sections(text)
     lines = data.get("HitObjects", [])
     if not lines or len(lines) != len(set(lines)):
@@ -195,6 +197,8 @@ def osu_objects(text, *, quantization=None):
     bpms = osu_bpms(data.get("TimingPoints", []))
     clock = SSCWarpTiming(bpms=[(r / 48, bpm) for r, bpm in sorted(bpms.items())],
                           stops=[], delays=[], warps=[], offset=-f32(first / 1000))
+    if clock_out is not None:
+        clock_out.append(clock)
     anchors, holds, candidate, last = {}, {}, [], {}
     def measure_quantization(row, source_ms, candidate_ms, part):
         if quantization is None:
@@ -257,7 +261,10 @@ def full_geometry(chart):
     mines, rolls = set(), {}
     quantization = {}
     if kind == "original_osu":
-        anchors, holds, raw, objects = osu_objects(original, quantization=quantization)
+        clocks = []
+        anchors, holds, raw, objects = osu_objects(
+            original, quantization=quantization, clock_out=clocks)
+        row_clock = clocks[0]
         # Native loader may place a lift at the original end row.
         # This is a possible source identity, not proof the setting was on.
         lifts = {(c, end) for (c, _), end in holds.items()}
@@ -273,8 +280,9 @@ def full_geometry(chart):
         if len(matches) != 1:
             raise ValueError("chart index unresolved")
         selected = matches[0]
+        row_clock = sm_timing_clock(data, selected)
         anchors, mines, rolls, holds, objects, lifts = simfile_objects(
-            loader._parse_sm_rows(selected["note_data"]), sm_timing_clock(data, selected))
+            loader._parse_sm_rows(selected["note_data"]), row_clock)
         if anchors != source_anchors(chart):
             raise ValueError("simfile head clock disagrees with independent audit")
         notes = [(c, h, t if subtype == "hold" else None)
@@ -298,10 +306,10 @@ def full_geometry(chart):
               else "strict_1ms")
     return Geometry(anchors, sorted(notes, key=lambda n: (n[1], n[0])),
                     mines, rolls, holds, head_delta, tail_delta, lifts,
-                    policy, quantization)
+                    policy, quantization, row_clock)
 
 
-def validate_full_markers(timeline, geometry, *, diagnostics=None, advisory_holds=False):
+def validate_full_markers(timeline, geometry, *, diagnostics=None):
     """Validate native marker ownership; judgment uses raw inputs, not markers."""
     counts = {"ignored_mine_markers": 0, "ignored_roll_drop_markers": 0,
               "native_hold_drop_markers": 0, "ignored_lift_markers": 0,
@@ -311,10 +319,6 @@ def validate_full_markers(timeline, geometry, *, diagnostics=None, advisory_hold
             if (e.column, e.nearest_row) not in geometry.lifts:
                 raise ValueError("unmatched lift reference")
             counts["lift_input_references"] += 1
-    from collections import Counter
-    hold_counts = Counter((m.column, m.note_subtype) for m in timeline.markers
-                          if m.kind == "hold_drop")
-    all_rows = [r for _, r in geometry.anchors] + list(geometry.holds.values()) + list(geometry.rolls.values())
     for m in timeline.markers:
         key = (m.column, m.row)
         if m.kind == "mine" and key in geometry.mines:
@@ -330,40 +334,8 @@ def validate_full_markers(timeline, geometry, *, diagnostics=None, advisory_hold
             if expected_type == 2 and m.note_subtype != int(key in geometry.rolls):
                 raise ValueError("miss marker hold subtype differs from source")
         elif m.kind == "hold_drop":
-            if m.note_subtype not in (0, 1):
-                raise ValueError("unknown hold drop subtype")
-            spans = geometry.rolls if m.note_subtype == 1 else geometry.holds
-            owners = sum(c == m.column and start <= m.row <= end
-                         for (c, start), end in spans.items())
-            if owners != 1:
-                if diagnostics is not None:
-                    same_lane = sorted((start, end) for (c, start), end in spans.items()
-                                       if c == m.column)
-                    nearest = sorted(same_lane, key=lambda span: (
-                        max(span[0] - m.row, m.row - span[1], 0), span[0]))[:3]
-                    diagnostics["hold_drop_diagnostic"] = {
-                        "column": m.column, "row": m.row, "subtype": m.note_subtype,
-                        "owner_count": owners, "same_lane_span_count": len(same_lane),
-                        "nearest_spans": [
-                            {"head_row": start, "tail_row": end,
-                             "marker_minus_head_rows": m.row - start,
-                             "marker_minus_tail_rows": m.row - end,
-                             "duration_rows": end - start}
-                            for start, end in nearest]}
-                # Native Player::SetHoldJudgment records current song row
-                # for miniholds, possibly after the tail. Do not assert an
-                # owner or use this marker to score. Require plausible lane,
-                # subtype, number and chart extent; caller independently
-                # validates the entire replay clock and input sequence.
-                lane_count = sum(c == m.column for c, _ in spans)
-                if (not advisory_holds or owners != 0 or not lane_count
-                        or hold_counts[m.column, m.note_subtype] > lane_count
-                        or not all_rows or not min(all_rows) <= m.row <= max(all_rows)):
-                    raise ValueError("hold drop marker ownership unresolved")
-                counts["unowned_hold_drop_markers"] = counts.get("unowned_hold_drop_markers", 0) + 1
-                continue
-            counts["ignored_roll_drop_markers" if m.note_subtype == 1
-                   else "native_hold_drop_markers"] += 1
+            # All X records must be validated before H/X association.
+            continue
         else:
             if diagnostics is not None:
                 diagnostics["unmatched_marker_diagnostic"] = {
@@ -373,4 +345,38 @@ def validate_full_markers(timeline, geometry, *, diagnostics=None, advisory_hold
                     "source_mine": key in geometry.mines,
                     "source_lift": key in geometry.lifts}
             raise ValueError("unmatched replay marker")
+    from .replay_hold_association import associate_hold_markers
+    try:
+        associations = associate_hold_markers(timeline, geometry, diagnostics=diagnostics)
+    except ValueError:
+        if diagnostics is not None:
+            # Preserve the v5 nearest-span diagnostic for the failing marker.
+            records = diagnostics.get("hold_marker_associations", [])
+            if records:
+                m = records[-1]
+                spans = geometry.rolls if m["subtype"] == 1 else geometry.holds
+                same_lane = [(start, end) for (col, start), end in spans.items()
+                             if col == m["column"]]
+                row = m["row"]
+                nearest = sorted(same_lane, key=lambda span: (
+                    max(span[0] - row, row - span[1], 0), span[0]))[:3]
+                diagnostics["hold_drop_diagnostic"] = {
+                    "column": m["column"], "row": row, "subtype": m["subtype"],
+                    "owner_count": len(m["direct_heads"]),
+                    "same_lane_span_count": len(same_lane),
+                    "nearest_spans": [{"head_row": start, "tail_row": end,
+                        "marker_minus_head_rows": row - start,
+                        "marker_minus_tail_rows": row - end,
+                        "duration_rows": end - start} for start, end in nearest]}
+        raise
+    for record in associations:
+        counts["ignored_roll_drop_markers" if record["subtype"] == 1
+               else "native_hold_drop_markers"] += 1
+    if associations:
+        counts["missed_head_expiry_markers"] = sum(
+            a["policy"] == "missed_head_expiry" for a in associations)
+        counts["hold_markers_outside_associated_span"] = sum(
+            a["outside_span"] for a in associations)
+        counts["hold_markers_overriding_other_span"] = sum(
+            a["overrides_other_span"] for a in associations)
     return counts

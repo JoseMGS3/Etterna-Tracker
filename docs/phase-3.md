@@ -455,3 +455,30 @@ no synthetic events or deletion. Record diagnostics for other inputs,
 missing chart resolution, and unmatched markers. Plain InputData is a
 fallback only when compressed input is absent. Auto uses up to four
 workers, half of logical CPUs; explicit worker counts remain available.
+
+
+### v6: evidence-based H/X association
+
+SYSTEM ERROR (file SHA256 c5e350a3fee5ad9c6ef8be8ef947654315efef8579af64b788b5d3ef7ee24150)
+at 200 BPM and 1x has 12 H markers and 12 missed hold heads (X).
+Eleven H rows are 187.5ms after their respective heads; the remaining
+H is at the end of a longer hold. Four H rows lie inside a different
+subsequent hold, so interval ownership alone is insufficient.
+
+Replace the v5 advisory acceptance with a one-to-one association.
+A delayed H requires a valid X on the same lane and subtype, no
+press reference to that head, and a row time compatible with
+max(head + 180ms * rate, tail). The 30ms real-time processing allowance
+plus a capped adjacent-row allowance (20ms real time maximum) is a
+conservative audit policy, not a native guarantee. Reject multiple
+candidates, reused owners, contradictory evidence and unexplained
+out-of-span markers; do not apply the delayed model across special
+timing discontinuities. Ordinary in-span markers remain supported.
+All X records are validated before H association. Record every H
+association, including competing interval owners and expiry residuals.
+Never use the marker to substitute for raw inputs or judge notes.
+The reduced row fixture captures all twelve associations without
+redistributing the uploaded map or replay. No change to score formulas,
+request preparation or Dan eligibility. Coverage may drop intentionally
+when provisional v5 recoveries lack evidence; compare retained simulation
+objects to v5, not raw marker counts.

@@ -18,21 +18,15 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "same-lane"):
             canonicalize_cross_lane_order(InputTimeline(H, (events[2], events[0]), ()))
 
-    def test_hold_marker_advisory_not_owner(self):
+    def test_hold_marker_requires_evidence(self):
         g = Geometry({(0, 48): 1, (1, 144): 3},
                      [(0, 1000, 2000), (1, 3000, None)], set(), {},
                      {(0, 48): 96}, 0, 0)
         t = InputTimeline(H, (), (InputMarker("hold_drop", 99, 0, note_subtype=0),))
-        with self.assertRaisesRegex(ValueError, "ownership"):
-            validate_full_markers(t, g)
         d = {}
-        self.assertEqual(validate_full_markers(t, g, diagnostics=d, advisory_holds=True)
-                         ["unowned_hold_drop_markers"], 1)
+        with self.assertRaisesRegex(ValueError, "ownership"):
+            validate_full_markers(t, g, diagnostics=d)
         self.assertEqual(d["hold_drop_diagnostic"]["owner_count"], 0)
-        for marker in (InputMarker("hold_drop", 99, 1, note_subtype=0),
-                       InputMarker("hold_drop", 999, 0, note_subtype=0)):
-            with self.assertRaisesRegex(ValueError, "ownership"):
-                validate_full_markers(InputTimeline(H, (), (marker,)), g, advisory_holds=True)
 
     def test_source_selection_requires_distinct_clock_evidence(self):
         a = Geometry({(0, 48): 1}, [(0, 1000, None)], set(), {}, {}, 0, 0)

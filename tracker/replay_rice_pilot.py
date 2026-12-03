@@ -327,8 +327,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 if geometry.local_row_quantization:
                     result["local_row_quantization"] = geometry.local_row_quantization
                 # A failed marker remains pending; expose its row distances.
-                result.update(validate_full_markers(timeline, geometry, diagnostics=result,
-                                                    advisory_holds=True))
+                result.update(validate_full_markers(timeline, geometry, diagnostics=result))
                 result["source_lift_rows"] = len(geometry.lifts)
                 if timeline.header.rate != rate:
                     raise ValueError("profile and replay rate differ")
@@ -417,8 +416,14 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r["format"] for r in results.values() if "geometry_diagnostic" in r)),
                        simulated_geometry_policies=dict(Counter(
                            r["geometry_policy"] for r in good)),
-                       simulated_scores_with_advisory_hold_drops=sum(
-                           r.get("unowned_hold_drop_markers", 0) > 0 for r in good),
+                       simulated_scores_with_missed_head_expiry=sum(
+                           r.get("missed_head_expiry_markers", 0) > 0 for r in good),
+                       missed_head_expiry_markers=sum(
+                           r.get("missed_head_expiry_markers", 0) for r in good),
+                       hold_markers_outside_associated_span=sum(
+                           r.get("hold_markers_outside_associated_span", 0) for r in good),
+                       hold_markers_overriding_other_span=sum(
+                           r.get("hold_markers_overriding_other_span", 0) for r in good),
                        simulated_scores_with_resolved_source=sum(
                            "source_resolution" in r for r in good),
                        simulated_scores_with_reordered_inputs=sum(
@@ -427,7 +432,7 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r["native_validity_policy"] for r in results.values()
                            if "native_validity_policy" in r)),
                        osu_lifts_disabled_current=lifts_disabled)
-    return {"schema": "replay-profile-pilot-v5" if full else SCHEMA,
+    return {"schema": "replay-profile-pilot-v6" if full else SCHEMA,
             "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
 
