@@ -375,7 +375,7 @@ def validate_blob(blob,original_heads,cached_clock):
             "serialized_max_delta_ms":maximum,"serialized_sha256":hashlib.sha256(blob).hexdigest()}
 
 
-def prepare_cached_geometry(root,chart):
+def prepare_cached_geometry(root,chart, *, source_rows=False):
     if (chart.get("source_ambiguous") or chart.get("od_ambiguous")
             or chart.get("warnings") or chart.get("zero_duration_holds")):
         raise ValueError("native cache fallback requires unambiguous clean source")
@@ -395,7 +395,8 @@ def prepare_cached_geometry(root,chart):
     cached=cache_bpms(cache["BPMS"])
     try:
         original,policies,timing_evidence=extended_source_timing(text,cached,chart["path"])
-        return _prove_object_candidates(chart,cache,cached,original,policies,timing_evidence,text)
+        return _prove_object_candidates(chart,cache,cached,original,policies,timing_evidence,text,
+                                        source_rows=source_rows)
     except ValueError as exc:
         if str(exc) not in (
                 "cached BPM timing not uniquely corroborated by source",
@@ -414,16 +415,17 @@ def prepare_cached_geometry(root,chart):
     timing_evidence.update(precision_recovery="osu_cache_source_precision_v1",
                            legacy_precision_failure=prior_failure)
     return _prove_object_candidates(chart,cache,cached,original,policies,
-                                    timing_evidence,text,full_precision=True)
+                                    timing_evidence,text,full_precision=True,
+                                    source_rows=source_rows)
 
 
 def _prove_object_candidates(chart,cache,cached,original,policies,timing_evidence,text,
-                             *, full_precision=False):
+                             *, full_precision=False, source_rows=False):
     object_text,combo_holds=normalize_cached_objects(text)
     try:
         return _prove_cached_geometry(chart,cache,cached,original,policies,
                                       timing_evidence,object_text,combo_holds,
-                                      full_precision=full_precision)
+                                      full_precision=full_precision,source_rows=source_rows)
     except ValueError as exc:
         if not combo_holds or str(exc)!="native ChartKey or lift mode not corroborated":
             raise
@@ -434,17 +436,17 @@ def _prove_object_candidates(chart,cache,cached,original,policies,timing_evidenc
         raise ValueError("flagged osu object inventory differs")
     return _prove_cached_geometry(chart,cache,cached,original,policies,
                                   timing_evidence,object_text,combo_holds,removed,
-                                  full_precision=full_precision)
+                                  full_precision=full_precision,source_rows=source_rows)
 
 
 def _prove_cached_geometry(chart,cache,cached,original,policies,
                            timing_evidence,object_text,combo_holds,removed=(),
-                           *, full_precision=False):
+                           *, full_precision=False, source_rows=False):
     raw_mapper=FloatRowClock(original,corroborated_precision=full_precision)
     original_clocks=[]
     oa,oh,raw,original_objects=osu_objects(object_text,bpms_override=original,
                     row_mapper=raw_mapper.row,clock_out=original_clocks)
-    mapper=FloatRowClock(original if full_precision else cached,
+    mapper=FloatRowClock(original if (full_precision or source_rows) else cached,
                          corroborated_precision=full_precision)
     clocks=[]
     a,h,notes,objects=osu_objects(object_text,bpms_override=cached,row_mapper=mapper.row,
@@ -464,16 +466,27 @@ def _prove_cached_geometry(chart,cache,cached,original,policies,
         raise ValueError("native ChartKey or lift mode not corroborated")
     lifts_enabled=True in modes and bool(h)
     evidence=validate_blob(cache["SERIALIZEDNOTEDATA"],oa,clock)
-    if full_precision:
+    if full_precision or source_rows:
         # Same independently generated native rows, validated against both
         # clocks. The simulation uses the unrounded source clock.
         rounded_delta=evidence["serialized_max_delta_ms"]
         clock=original_clocks[0]
         evidence=validate_blob(cache["SERIALIZEDNOTEDATA"],oa,clock)
-        evidence.update(serialized_rounded_clock_max_delta_ms=rounded_delta,
-                        full_precision_inverse_max_ms=mapper.max_inverse_error_ms,
-                        full_precision_inverse_bound_ms=BLOB_CLOCK_MAX_MS)
+        evidence["serialized_rounded_clock_max_delta_ms"]=rounded_delta
+        if full_precision:
+            evidence.update(full_precision_inverse_max_ms=mapper.max_inverse_error_ms,
+                            full_precision_inverse_bound_ms=BLOB_CLOCK_MAX_MS)
         a,h,objects=oa,oh,original_objects
+    if source_rows:
+        evidence["row_clock_recovery"]="osu_cache_source_rows_source_clock_v1"
+    if set(oa)!=set(a) or oh!=h:
+        # The blob corroborates import rows, not the separately generated
+        # playback rows. The latter require exact typed replay verification.
+        evidence.update(serialized_geometry="source_rows_rounded_clock",
+                        playback_geometry="rounded_rows_rounded_clock",
+                        source_playback_head_row_difference=len(set(oa)-set(a)),
+                        source_playback_hold_span_difference=sum(
+                            oh.get(k)!=h.get(k) for k in set(oh)|set(h)))
     evidence.update(timing_evidence)
     if combo_holds:
         evidence["combo_flagged_hold_candidates"]=combo_holds
