@@ -217,6 +217,10 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             if blocked:
                 result.update(status="invalid", invalid_modifiers=blocked)
                 continue
+            if full and str(play.get("grade") or "").strip().casefold() in ("failed","grade_failed"):
+                result.update(status="failed", reason="native grade Failed",
+                              native_grade=play.get("grade"), credit_eligible=False)
+                continue
             native = reject_native(play)
             diagnostic_only = False
             if full and native == "native validity not confirmed":
@@ -287,7 +291,11 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 if isinstance(prepared, str):
                     result["source_candidate_failure"] = prepared
                     raise ValueError("ambiguous chart source")
-                chart, chosen_geometry = resolve_candidates(prepared, timeline, result)
+                chart, chosen_geometry = resolve_candidates(prepared, timeline, result, play=play)
+                if chart.get("key_source") == "osu_native_key_stable_v1":
+                    from .replay_discovery import verify_discovered_replay
+                    _, evidence = verify_discovered_replay(chart, chosen_geometry, timeline)
+                    result["discovered_chart"] = evidence
                 geometry_key = (ck, chart["file_sha256"], chart["chart_index"])
             if not chart:
                 if full:
@@ -395,7 +403,9 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 result["geometry_policy"] = geometry.geometry_policy
                 result["geometry_max_delta_ms"] = maximum
                 if geometry.local_row_quantization:
-                    result["local_row_quantization"] = geometry.local_row_quantization
+                    field = ("decimal_truncation" if geometry.geometry_policy == "simfile_decimal_truncation_v1"
+                             else "local_row_quantization")
+                    result[field] = geometry.local_row_quantization
                 # A failed marker remains pending; expose its row distances.
                 result.update(validate_full_markers(timeline, geometry, diagnostics=result))
                 result["source_lift_rows"] = len(geometry.lifts)
@@ -529,6 +539,9 @@ def summarize_results(results, *, full, lifts_disabled=False):
                        historical_origin_failures=dict(Counter(
                            r["historical_origin_failure"] for r in results.values()
                            if "historical_origin_failure" in r)),
+                       discovered_chart_simulations=sum(
+                           "discovered_chart" in r for r in good),
+                       native_failed_scores=sum(r["status"]=="failed" for r in results.values()),
                        simulated_scores_with_resolved_source=sum(
                            "source_resolution" in r for r in good),
                        simulated_scores_with_edge_recovery=sum(
@@ -555,7 +568,7 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r["native_validity_policy"] for r in results.values()
                            if "native_validity_policy" in r)),
                        osu_lifts_disabled_current=lifts_disabled)
-    return {"schema": "replay-profile-pilot-v10" if full else SCHEMA,
+    return {"schema": "replay-profile-pilot-v11" if full else SCHEMA,
             "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
 
@@ -619,6 +632,8 @@ def main(*, full=False):
         workers=workers, limit=args.limit, reference_only=args.reference_only,
         selected_keys=set(args.score_key or ()), full=full,
         replay_cache=not args.no_replay_cache)
+    if full:
+        result["discovery_audit"] = report.get("discovery_audit")
     result["performance"]["import_seconds"] = round(imported - started, 3)
     result["performance"]["elapsed_seconds_before_write"] = round(time.perf_counter() - started, 3)
     with output.open("x", encoding="utf-8") as stream:

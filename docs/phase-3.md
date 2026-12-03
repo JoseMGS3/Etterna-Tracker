@@ -585,3 +585,34 @@ credit. Reduced synthetic tests cover initial release(s), combined
 backward pre-roll and trailing isolated press, guard failures and
 contradictions. Pinned-worker equivalence tests use the retained
 sequence, not the invalid original.
+
+
+### v11: absent OSU keys, native failed scores, precision and source ties
+
+Only full replay import scans packs of keys absent from the native cache.
+Stable-order OSU candidates in single-OSU directories reproduce native
+SHA1 over row types and integer BPM, with and without generated lifts.
+Exact key match is necessary but insufficient; all discovered replays
+must pass complete typed inventory, header offset, geometry, clock and
+marker validation. No cache writes to Etterna, no title-based identity,
+no stale-path bypass or multi-file shared-timing inference. The three
+real Dan Speed keys were reproduced experimentally: Oh Curry!,
+Reflec Streamz and Makiba. Their 25 scores still require individual gates.
+
+Explicit native Failed is terminal (credit ineligible), not a pending
+technical problem. Existing blocked-modifier policy takes precedence.
+SM/SSC decimal truncation fallback only after the existing geometry
+gate fails: normal positive BPM timing, independently reconstruct every
+legacy integer endpoint from the raw decimal beat clock, verify every
+native row endpoint within 0.01ms before truncation, then reapply the
+original 1ms gate to the row-based integer endpoints. Preserve original
+Dan source and use the same unrounded row times for judging. Confessions
+of a Rotten Girl motivates this conservative exception.
+
+Existing source resolution successes take precedence. For distinct
+clock-passing candidates, validate markers; if still ambiguous and all
+remaining simfile candidates have ordinary timing and identical row
+inventories, require a unique six-decimal header offset match with
+recorded pack corroboration. No residual ranking or accuracy fitting.
+Airborne Robots' remaining native float rounding, stale cache paths,
+shared directory timing and unresolved identity are not repaired here.

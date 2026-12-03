@@ -293,6 +293,7 @@ def full_geometry(chart, *, sort_policy="stable"):
         raise ValueError("source mine overlaps playable head")
     if hashlib.sha256(Path(chart["path"]).read_bytes()).hexdigest() != chart["file_sha256"]:
         raise ValueError("chart changed during geometry validation")
+    decimal_evidence = None
     try:
         head_delta, tail_delta = compare_geometry(
             chart["notes"], objects,
@@ -302,13 +303,24 @@ def full_geometry(chart, *, sort_policy="stable"):
         if kind == "original_osu":
             exc.diagnostics["local_row_quantization"] = quantization
         exc.anchors, exc.mines, exc.lifts = anchors, mines, lifts
-        raise
-    policy = ("osu_local_row_quantization"
+        if kind == "original_osu":
+            raise
+        try:
+            from .replay_sm_precision import verify_decimal_truncation
+            corrected, decimal_evidence = verify_decimal_truncation(
+                data, selected, chart["notes"], objects, row_clock)
+            head_delta, tail_delta = compare_geometry(corrected, objects)
+        except ValueError as failure:
+            exc.diagnostics["decimal_truncation_failure"] = str(failure)
+            raise exc from failure
+        decimal_evidence["original_geometry"] = exc.diagnostics
+    policy = ("simfile_decimal_truncation_v1" if decimal_evidence is not None
+              else "osu_local_row_quantization"
               if kind == "original_osu" and max(head_delta, tail_delta) > 1.000001
               else "strict_1ms")
     return Geometry(anchors, sorted(notes, key=lambda n: (n[1], n[0])),
                     mines, rolls, holds, head_delta, tail_delta, lifts,
-                    policy, quantization, row_clock)
+                    policy, decimal_evidence or quantization, row_clock)
 
 
 def validate_full_markers(timeline, geometry, *, diagnostics=None):

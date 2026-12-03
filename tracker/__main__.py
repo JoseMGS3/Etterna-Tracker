@@ -33,12 +33,20 @@ def import_profile(root, profile, cache=None, *, state=None, replay_candidates=F
     normalizer = cached_normalizer(state) if state is not None else normalize
     resolved = {}
     candidates = {} if replay_candidates else None
+    discovery, discovery_audit = {}, None
+    if replay_candidates:
+        from .replay_discovery import discover_missing_osu
+        discovery, discovery_audit = discover_missing_osu(root, scores, index,
+                                                           normalizer=normalizer)
     plays, charts = [], {}
     for score in scores:
         if score.chart_key not in resolved:
             resolved[score.chart_key] = resolve_chart(index, score.chart_key, normalizer=normalizer,
                                                      candidate_sink=candidates)
         status, chart, errors = resolved[score.chart_key]
+        if status == "missing_chart" and score.chart_key in discovery:
+            candidates[score.chart_key] = discovery[score.chart_key]
+            status = "discovered_key_candidate"
         if chart is not None:
             charts[score.chart_key] = chart
         plays.append({**score.to_dict(), "chart_status": status,
@@ -51,7 +59,8 @@ def import_profile(root, profile, cache=None, *, state=None, replay_candidates=F
                         "statuses": dict(Counter(p["chart_status"] for p in plays))},
             "issues": issues, "chart_issues": {k: v[2] for k, v in resolved.items() if v[2]},
             "scores": plays, "charts": charts,
-            **({"replay_candidates": candidates} if replay_candidates else {})}
+            **({"replay_candidates": candidates, "discovery_audit": discovery_audit}
+               if replay_candidates else {})}
 
 
 def main():
