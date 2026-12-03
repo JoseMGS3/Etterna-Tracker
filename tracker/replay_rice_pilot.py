@@ -675,7 +675,12 @@ def main(*, full=False):
     p.add_argument("--workers", default="1", help="1..32 or auto (half logical CPUs, up to 4)")
     p.add_argument("--no-replay-cache", action="store_true",
                    help="bypass the simulation cache; retain chart/Dan cache")
+    if full:
+        p.add_argument("--external-osu-manifest", type=Path,
+                       help="Read-only hash-pinned OSU sources for missing native keys")
     args = p.parse_args()
+    manifest = getattr(args,"external_osu_manifest",None)
+    manifest = manifest.resolve() if manifest else None
     from .replay_parallel import worker_count, execute_profile
     try:
         workers = worker_count(args.workers)
@@ -694,7 +699,7 @@ def main(*, full=False):
         profile = candidates[0]
     profile = profile.resolve()
     protected = (profile, (args.cache or root / "Cache/cache.db").resolve(),
-                 args.engine.resolve())
+                 args.engine.resolve(), manifest)
     state_path = args.state_cache.resolve() if args.state_cache else None
     if (args.limit < 0 or output.exists() or output in protected
             or output.is_relative_to(root) or output.is_relative_to(upstream)):
@@ -704,6 +709,9 @@ def main(*, full=False):
         p.error("state cache must be separate from input files and installations")
     with DanStateCache(state_path) if state_path else nullcontext() as state:
         report = import_profile(root, profile, args.cache, state=state, replay_candidates=full)
+        if manifest:
+            from .replay_external_sources import add_external_osu_candidates
+            report["external_source_audit"] = add_external_osu_candidates(report,manifest)
         if args.score_key and not set(args.score_key) <= {p["score_key"] for p in report["scores"]}:
             p.error("unknown score key")
         if state and workers > 1:
@@ -720,6 +728,8 @@ def main(*, full=False):
         replay_cache=not args.no_replay_cache)
     if full:
         result["discovery_audit"] = report.get("discovery_audit")
+        if manifest:
+            result["external_source_audit"] = report["external_source_audit"]
     result["performance"]["import_seconds"] = round(imported - started, 3)
     result["performance"]["elapsed_seconds_before_write"] = round(time.perf_counter() - started, 3)
     with output.open("x", encoding="utf-8") as stream:
