@@ -18,7 +18,7 @@ from .vendor import chart_loader as loader
 from .vendor.stepmania_timing import SSCWarpTiming, convert_sm_timing, sm_requires_warp_timing
 
 VERSION = "dan-chart-v1"
-OD_POLICY = "etterna-reference-od-v1"
+OD_POLICY = "etterna-reference-od-v2-negative-raw-floor-dan1"
 RICE_LABELS = tuple(map(str, range(1, 11))) + (
     "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa")
 LN_LABELS = tuple(map(str, range(1, 18)))
@@ -36,23 +36,43 @@ def default_dan_engine():
     return Path(__file__).resolve().parent.parent / "dan-engine" / "target" / "release" / exe
 
 
+def negative_raw_dan_floor(half):
+    """A negative Raw Dan is below the ladder; floor its assigned tier to Dan 1."""
+    raw = half.get("raw_dan") if isinstance(half, dict) else None
+    return isinstance(raw, (int, float)) and math.isfinite(raw) and raw < 0
+
+
+def assigned_dan_label(half):
+    """Preserve raw evidence while assigning any negative Raw Dan to tier 1."""
+    if negative_raw_dan_floor(half):
+        return "1"
+    return half.get("label")
+
+
 def supported_half(half):
-    if not half or half.get("boundary") is not None:
+    if not half:
         return False
     family = half.get("family")
     labels = RICE_LABELS if family == "rice" else LN_LABELS if family == "ln" else ()
     raw = half.get("raw_dan")
-    return (half.get("label") in labels and isinstance(raw, (int, float))
-            and math.isfinite(raw) and 0.5 <= raw < len(labels) + 0.5)
+    if not isinstance(raw, (int, float)) or not math.isfinite(raw):
+        return False
+    label = assigned_dan_label(half)
+    if label not in labels:
+        return False
+    if negative_raw_dan_floor(half):
+        return True
+    return half.get("boundary") is None and 0.5 <= raw < len(labels) + 0.5
 
 
 def od_for_half(half):
-    """The user's chart-level OD schedule, NOT Mania Tracker's credit floors."""
+    """The user's chart-level OD schedule, with negative Raw Dan floored to Dan 1."""
     if not supported_half(half):
         return None
+    label = assigned_dan_label(half)
     if half["family"] == "ln":
-        return 8.0 if LN_LABELS.index(half["label"]) < 13 else 8.5
-    level = RICE_LABELS.index(half["label"]) + 1
+        return 8.0 if LN_LABELS.index(label) < 13 else 8.5
+    level = RICE_LABELS.index(label) + 1
     if level <= 3:
         return 7.5
     if level <= 6:
@@ -82,8 +102,11 @@ def choose_reference_od(verdict):
     # An out-of-range highest half must not be silently clamped.
     half = max(halves, key=lambda h: (h["raw_dan"], od_for_half(h) or FALLBACK_OD))
     od = od_for_half(half)
-    return ((od, "estimated_at_1x") if od is not None else
-            (FALLBACK_OD, "fallback_outside_dan_range"))
+    if od is None:
+        return FALLBACK_OD, "fallback_outside_dan_range"
+    if negative_raw_dan_floor(half):
+        return od, "floored_to_dan1_at_1x"
+    return od, "estimated_at_1x"
 
 
 def chart_dan_candidates(verdict):
@@ -279,6 +302,19 @@ def classify_one(chart, rates, engine):
         initial = engine.estimate(source, FALLBACK_OD, 1.0)
         od, reason = choose_reference_od(initial)
         base = initial if od == FALLBACK_OD else engine.estimate(source, od, 1.0)
+    reference_dan_assignment = None
+    if initial is not None:
+        halves = relevant_halves(initial)
+        if halves:
+            selected_half = max(
+                halves, key=lambda h: (h["raw_dan"], od_for_half(h) or FALLBACK_OD))
+            if negative_raw_dan_floor(selected_half):
+                reference_dan_assignment = {
+                    "policy": "negative_raw_dan_floor_v1",
+                    "family": selected_half["family"],
+                    "raw_dan_original": selected_half["raw_dan"],
+                    "assigned_label": "1",
+                }
     verdicts = {"1": base}
     errors = {}
     for rate in sorted(set(rates) - {1.0}):
@@ -296,6 +332,7 @@ def classify_one(chart, rates, engine):
             "original_od": chart["original_od"], "reference_od": od, "od_policy": OD_POLICY,
             "od_source": reason, "bootstrap_at_od9": initial,
             "bootstrap_final_category_changed": initial is not None and initial["category"] != base["category"],
+            "reference_dan_assignment": reference_dan_assignment,
             "rate_verdicts": verdicts, "rate_errors": errors,
             "player_dan_credit": None}
 
