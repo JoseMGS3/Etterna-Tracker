@@ -118,10 +118,31 @@ def main():
             if ident not in seen:
                 seen.add(ident)
                 unique.append(c)
+        issue_lines = report.get("chart_issues", {}).get(ck, [])
+        if issue_lines:
+            import re
+            # Normalization failures return no chart object. Recover only the
+            # literal source paths already recorded in the importer diagnostics.
+            for line in issue_lines:
+                matches = re.findall(
+                    r"([A-Za-z]:\\.*?\.(?:osu|sm|ssc))(?=\s*(?:\(|:|$))",
+                    str(line), flags=re.IGNORECASE)
+                for match in matches:
+                    candidate_path = Path(match)
+                    if candidate_path.is_file():
+                        resolved_path = candidate_path.resolve()
+                        ident = (str(resolved_path), sha256_file(resolved_path))
+                        if ident not in seen:
+                            seen.add(ident)
+                            unique.append({
+                                "path": str(resolved_path), "file_sha256": ident[1],
+                                "chart_index": None,
+                                "format": resolved_path.suffix[1:].lower(),
+                                "original_od": None,
+                                "warnings": ["normalization failed; see chart_issues"]})
+            manifest["chart_issues"][ck] = issue_lines
         chart_sources[ck] = unique
         manifest["source_candidate_counts"][ck] = len(unique)
-        if ck in report.get("chart_issues", {}):
-            manifest["chart_issues"][ck] = report["chart_issues"][ck]
 
     with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED) as archive:
         for sk, play in sorted(plays.items()):
