@@ -203,6 +203,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
         rates[p["chart_key"]].add(p["rate"])
     results, geometries, verdicts, candidate_cache = {}, {}, {}, {}
     alternate_geometries = {}
+    cached_geometries = {}
     simulated = 0
     for play in plays:
         sk, ck, rate = play["score_key"], play["chart_key"], play["rate"]
@@ -371,6 +372,24 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                         result["alternate_osu_timing"] = evidence
                         if base_clock is not None:
                             result["alternate_osu_base_clock"] = base_clock
+                    if "alternate_osu_timing" not in result:
+                        from .replay_cached_timing import prepare_cached_geometry, verify_cached_replay
+                        if geometry_key not in cached_geometries:
+                            try:
+                                cached_geometries[geometry_key] = prepare_cached_geometry(root,chart)
+                            except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
+                                cached_geometries[geometry_key] = str(exc)
+                        try:
+                            cached = cached_geometries[geometry_key]
+                            if isinstance(cached,str):
+                                raise ValueError(cached)
+                            candidate,proof = cached
+                            audit,evidence = verify_cached_replay(timeline,candidate,proof)
+                        except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
+                            result["cached_osu_failure"] = str(exc)
+                        else:
+                            geometry,historical_clock = candidate,audit
+                            result["cached_osu_timing"] = evidence
             if full and isinstance(geometry, GeometryMismatch):
                 result["geometry_diagnostic"] = geometry.diagnostics
                 if geometry.anchors is not None:
@@ -525,6 +544,13 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r.get("hold_markers_outside_associated_span", 0) for r in good),
                        hold_markers_overriding_other_span=sum(
                            r.get("hold_markers_overriding_other_span", 0) for r in good),
+                       cached_osu_simulated_scores=sum("cached_osu_timing" in r for r in good),
+                       cached_osu_diagnostic_scores=sum(
+                           r["status"]=="diagnostic_simulated" and "cached_osu_timing" in r
+                           for r in results.values()),
+                       cached_osu_failures=dict(Counter(
+                           r["cached_osu_failure"] for r in results.values()
+                           if "cached_osu_failure" in r)),
                        alternate_osu_simulated_scores=sum(
                            "alternate_osu_timing" in r for r in good),
                        alternate_osu_diagnostic_scores=sum(
@@ -568,7 +594,7 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r["native_validity_policy"] for r in results.values()
                            if "native_validity_policy" in r)),
                        osu_lifts_disabled_current=lifts_disabled)
-    return {"schema": "replay-profile-pilot-v11" if full else SCHEMA,
+    return {"schema": "replay-profile-pilot-v12" if full else SCHEMA,
             "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
 

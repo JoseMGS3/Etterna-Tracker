@@ -1,0 +1,91 @@
+import hashlib
+import sqlite3
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+from dataclasses import replace
+from tracker.replay_cached_timing import (
+    FloatRowClock,cache_bpms,source_timing,prepare_cached_geometry,verify_cached_replay)
+from tracker.replay_events import InputHeader,InputTimeline,InputEvent,InputMarker
+
+OSU="""osu file format v14
+[General]
+Mode:3
+[Difficulty]
+CircleSize:4
+OverallDifficulty:8
+[TimingPoints]
+0,500,4,2,0,100,1,0
+[HitObjects]
+64,192,500,1,0,0:0:0:0:
+192,192,1000,128,0,1500:0:0:0:0:
+320,192,2000,1,0,0:0:0:0:
+"""
+
+class CachedTimingTests(unittest.TestCase):
+    def test_float_rows_and_cache_serialization(self):
+        bpm=cache_bpms("0.000=120.000,\r\n1.000=240.000")
+        mapper=FloatRowClock(bpm)
+        self.assertEqual([mapper.row(t,bpm) for t in (0,250,500,750,1000)],
+                         [0,24,48,96,144])
+        for bad in ("0.00=120.000","0.000=0.000","0.000=120.000,0.000=130.000",
+                    "0.000=120.000,0.010=150.000","1.000=120.000"):
+            with self.assertRaises(ValueError):
+                cache_bpms(bad)
+        with self.assertRaises(ValueError):
+            source_timing(OSU,{0:121.0})
+
+    def test_cache_source_blob_and_exact_replay(self):
+        key="X"+hashlib.sha1(b"100012002001200010120").hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            path=root/"Songs"/"pack"/"map.osu"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(OSU.encode())
+            chart={"chart_key":key,"path":str(path),"format":"osu","original_od":8,
+                   "notes":[[0,500,None],[1,1000,1500],[2,2000,None]],
+                   "file_sha256":hashlib.sha256(path.read_bytes()).hexdigest()}
+            cache=root/"Cache"/"cache.db"
+            cache.parent.mkdir()
+            with sqlite3.connect(cache) as db:
+                db.executescript("""CREATE TABLE dbinfo(VERSION INTEGER);
+                   INSERT INTO dbinfo VALUES(248);
+                   CREATE TABLE songs(ID INTEGER, OFFSET REAL, BPMS TEXT,
+                         STOPS TEXT, DELAYS TEXT, WARPS TEXT, FAKES TEXT);
+                   INSERT INTO songs VALUES(1,-0.5,'0.000=120.000','','','','');
+                   CREATE TABLE steps(ID INTEGER, STEPFILENAME TEXT, TIMINGDATAID INTEGER,
+                         SERIALIZEDNOTEDATA BLOB, SONGID INTEGER, CHARTKEY TEXT);""")
+                blob=struct.pack("<IfIfIf",1,0.,2,.5,4,1.5)
+                db.execute("INSERT INTO steps VALUES(1,?,NULL,?,1,?)",
+                           ("/Songs/pack/map.osu",blob,key))
+            geo,proof=prepare_cached_geometry(root,chart)
+            self.assertEqual(geo.notes,[(0,500,None),(1,1000,1500),(2,2000,None)])
+            self.assertEqual(geo.holds,{(1,48):96})
+            self.assertEqual(proof["verified_endpoints"],4)
+            self.assertEqual(proof["serialized_heads"],3)
+            self.assertFalse(proof["native_lifts"])
+            header=InputHeader(key,"S",1,-.5,0,"nomods",0,3)
+            events=(InputEvent(0,True,.5,0,0,1,3),
+                    InputEvent(0,False,.55,-1,0,9,3),
+                    InputEvent(1,True,1.,48,0,2,0),
+                    InputEvent(1,False,1.5,-1,0,9,3))
+            timeline=InputTimeline(header,events,(InputMarker("miss",144,2,1,3),))
+            clock,audit=verify_cached_replay(timeline,geo,proof)
+            self.assertEqual(clock["global_corrected_max_abs_ms"],0)
+            self.assertEqual(audit["inventory"]["source_heads"],3)
+            for bad in (replace(timeline,markers=()),
+                        replace(timeline,header=replace(header,song_offset=-.51)),
+                        replace(timeline,markers=(InputMarker("miss",145,2,1,3),))):
+                with self.assertRaises(ValueError):
+                    verify_cached_replay(bad,geo,proof)
+            with sqlite3.connect(cache) as db:
+                db.execute("UPDATE steps SET SERIALIZEDNOTEDATA=?",
+                           (struct.pack("<IfIfIf",1,0.,2,.5,8,1.5),))
+            with self.assertRaisesRegex(ValueError,"serialized note mask"):
+                prepare_cached_geometry(root,chart)
+            with sqlite3.connect(cache) as db:
+                db.execute("UPDATE steps SET SERIALIZEDNOTEDATA=?",(blob,))
+                db.execute("UPDATE songs SET BPMS='0.000=121.000'")
+            with self.assertRaisesRegex(ValueError,"corroborated"):
+                prepare_cached_geometry(root,chart)

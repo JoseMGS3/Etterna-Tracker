@@ -616,3 +616,36 @@ inventories, require a unique six-decimal header offset match with
 recorded pack corroboration. No residual ranking or accuracy fitting.
 Airborne Robots' remaining native float rounding, stale cache paths,
 shared directory timing and unresolved identity are not repaired here.
+
+
+### v12: native song timing cached at three decimal places
+
+The schema-248 timing audit of Airborne Robots shows that using the
+cache's serialized BPMs with float32 row conversion reproduces all 3814
+heads and validates all 37 Miss and 3 Hold Drop records. The serialized
+NoteInfo head rows instead correspond to a pre-cache reconstruction.
+The exact historical loading sequence is not established.
+
+This fallback runs only after existing OSU geometry/clock/marker
+recovery fails, and only for unambiguous sources. Read cache.db in
+read-only mode. Require a unique cache row for the exact key/path,
+song-level BPM-only timing, strictly ordered three-decimal segments,
+and a unique source-derived stable or MSVC timing after coalescing
+redundant BPS segments. Validate the native serialized BPM precision.
+Reconstruct raw-source and cached-timing row inventories independently,
+require matching native ChartKey and lift setting, and corroborate the
+raw-source heads against the stored NoteInfo masks and relative times
+within 1ms on the cache clock. The blob does not establish tail identity.
+
+For each cached endpoint compute the native float32 round-to-row and
+compare the unrounded result with an independent double inverse.
+Require at most 0.125 rows of float error and 0.5 rows of rounding.
+The former is a conservative audit threshold, not an Etterna constant.
+Reject overlap, nonpositive durations, changed raw OSU notes or source
+offset mismatch. Full typed press/Miss inventory, clock <=1ms and
+marker ownership remain mandatory; preserve original OSU timestamps
+and unchanged physical inputs for Mania Hub. Use native shortened hold
+span only for marker checks if lifts are verified. No historical shift,
+no changes to prior accepted geometry, cache writes, or Dan credit.
+Other cache schemas, per-chart timing and ambiguous sources remain
+pending; do not search other files or infer rows from the replay.

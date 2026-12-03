@@ -1,0 +1,269 @@
+"""Fallback for cached OSU timing, without fitting replay timestamps.
+
+Reference Etterna 2d706147cc4bcf95a8ceb24dc4f4129be207f803:
+SongCacheIndex, NotesLoaderOSU::MsToNoteRow, TimingData::GetBeatInternal,
+Steps::GenerateChartKey, NoteData::SerializeNoteData2. Cache schema 248.
+
+Require matching source timing and independently stored note masks/times,
+both original and cached reconstruction keys, and exact replay inventory.
+The cache's serialized tap times do not themselves prove hold tails.
+"""
+from bisect import bisect_right
+from collections import defaultdict
+from contextlib import closing
+import hashlib
+import math
+from pathlib import Path
+import re
+import sqlite3
+import struct
+
+from .charts import resolve_path
+from .dan import chart_source
+from .replay_geometry import Geometry, osu_objects, endpoint_summary
+from .replay_osu_clock import f32, osu_bpms, sections
+from .replay_msvc_sort import MSVC_POLICY
+from .replay_osu_alternate import verify_alternate_osu
+
+POLICY = "osu_cached_timing_float32_v1"
+MAX_FLOAT_ROW_ERROR = 0.125  # audit bound in rows, NOT a global ms tolerance
+BLOB_CLOCK_MAX_MS = 1.0
+
+
+class FloatRowClock:
+    """Float32 operations in native order and independent double inverse."""
+    def __init__(self,bpms):
+        self.rows = sorted(bpms)
+        if not self.rows or self.rows[0] != 0:
+            raise ValueError("cached BPM clock must begin at zero")
+        self.bps = [f32(f32(bpms[r])/60) for r in self.rows]
+        if any(b<=0 for b in self.bps):
+            raise ValueError("invalid cached BPS")
+        self.floats,self.exact = [0.0],[0.0]
+        self.slopes = [60/(48*bpms[r]) for r in self.rows]
+        for i,r in enumerate(self.rows[1:],1):
+            delta = r-self.rows[i-1]
+            self.floats.append(f32(self.floats[-1]+f32(f32(f32(delta)/48)/self.bps[i-1])))
+            self.exact.append(self.exact[-1]+delta*self.slopes[i-1])
+        if any(b<=a for a,b in zip(self.floats,self.floats[1:])):
+            raise ValueError("non-increasing float32 timing")
+        self.max_error = self.max_round_distance = 0.0
+        self.endpoints = 0
+
+    def row(self,ms,_bpms):
+        t = f32(f32(ms)/1000)
+        if t<0:
+            raise ValueError("negative osu relative timestamp")
+        i = bisect_right(self.floats,t)-1
+        beat = f32(f32(f32(self.rows[i])/48)+f32(f32(t-self.floats[i])*self.bps[i]))
+        value = f32(beat*48)
+        rounded = math.floor(abs(value)+0.5)
+        j = bisect_right(self.exact,ms/1000)-1
+        ideal = self.rows[j]+(ms/1000-self.exact[j])/self.slopes[j]
+        error = abs(value-ideal)
+        distance = abs(rounded-value)
+        if error>MAX_FLOAT_ROW_ERROR or distance>0.5:
+            raise ValueError("float32 row proof exceeds audit bound")
+        self.max_error=max(self.max_error,error)
+        self.max_round_distance=max(self.max_round_distance,distance)
+        self.endpoints+=1
+        return rounded
+
+
+def cache_bpms(value):
+    if not isinstance(value,str) or not value.strip():
+        raise ValueError("empty cached BPM timing")
+    out={}
+    for point in value.split(","):
+        # This fallback covers the observed three-decimal song serializer.
+        match=re.fullmatch(r"\s*(\d+\.\d{3})=(\d+\.\d{3})\s*",point)
+        if not match:
+            raise ValueError("unsupported cached BPM serialization")
+        beat,bpm=map(float,match.groups())
+        row=math.floor(beat*48+0.5)
+        if (abs(beat-row/48)>0.000501 or bpm<=0 or not math.isfinite(bpm)
+                or row in out or (out and row<=next(reversed(out)))):
+            raise ValueError("invalid cached BPM segment")
+        out[row]=bpm
+    if 0 not in out:
+        raise ValueError("cached BPM timing does not start at zero")
+    return out
+
+
+def coalesce(bpms):
+    result={}
+    last=None
+    for row,bpm in sorted(bpms.items()):
+        bps=f32(bpm/60)
+        if last is None or abs(f32(bps-last))>1e-6:
+            result[row]=bpm
+            last=bps
+    return result
+
+
+def source_timing(text,cached):
+    """Choose timing by serialized BPM evidence, not replay or accuracy."""
+    matches={}
+    for policy in ("stable",MSVC_POLICY):
+        try:
+            original=coalesce(osu_bpms(sections(text).get("TimingPoints",[]),
+                                       sort_policy=policy))
+        except ValueError:
+            continue
+        if original.keys()!=cached.keys():
+            continue
+        # Native BPM is BPS*60; compare the actual three-decimal rounding.
+        if any(abs(f32(f32(b/60)*60)-cached[r])>0.000500001
+               for r,b in original.items()):
+            continue
+        matches.setdefault(tuple(original.items()),[]).append(policy)
+    if len(matches)!=1:
+        raise ValueError("cached BPM timing not uniquely corroborated by source")
+    pairs,policies=next(iter(matches.items()))
+    return dict(pairs),policies
+
+
+def key_modes(anchors,holds,bpms,key):
+    modes=[]
+    rows=sorted(bpms)
+    for lifts in (False,True):
+        cells={}
+        for c,r in anchors:
+            cells.setdefault(r,[0]*4)[c]=2 if (c,r) in holds else 1
+        if lifts:
+            for (c,_),r in holds.items():
+                if cells.setdefault(r,[0]*4)[c]:
+                    raise ValueError("cached lift collision")
+                cells[r][c]=5
+        pieces=[]
+        for r,v in sorted(cells.items()):
+            bpm=f32(f32(f32(bpms[rows[bisect_right(rows,r)-1]])/60)*60)
+            pieces.append("".join(map(str,v))+str(int(f32(bpm+f32(0.374643)))))
+        if "X"+hashlib.sha1("".join(pieces).encode("ascii")).hexdigest()==key:
+            modes.append(lifts)
+    return modes
+
+
+def read_cache_row(root,chart):
+    root=Path(root).resolve()
+    source=Path(chart["path"]).resolve(strict=True)
+    if not source.is_relative_to(root/"Songs"):
+        raise ValueError("cached source outside Songs")
+    path=(root/"Cache"/"cache.db").resolve(strict=True)
+    try:
+        with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+            db.execute("PRAGMA query_only=ON")
+            db.row_factory=sqlite3.Row
+            if [r[0] for r in db.execute("SELECT VERSION FROM dbinfo")] != [248]:
+                raise ValueError("unsupported native cache version")
+            rows=db.execute("""SELECT st.ID, st.STEPFILENAME, st.TIMINGDATAID,
+                  st.SERIALIZEDNOTEDATA, s.OFFSET, s.BPMS, s.STOPS,
+                  s.DELAYS, s.WARPS, s.FAKES
+                  FROM steps st JOIN songs s ON st.SONGID=s.ID
+                  WHERE st.CHARTKEY=?""",(chart["chart_key"],)).fetchall()
+            matches=[dict(r) for r in rows if r["STEPFILENAME"] and
+                     resolve_path(root,r["STEPFILENAME"]).resolve()==source]
+    except sqlite3.Error as exc:
+        raise ValueError("native timing cache query failed: "+str(exc)) from exc
+    if len(matches)!=1:
+        raise ValueError("native timing cache source row not unique")
+    return matches[0]
+
+
+def validate_blob(blob,original_heads,cached_clock):
+    """Independently corroborate original head rows and relative times."""
+    if not isinstance(blob,bytes) or not blob or len(blob)%8:
+        raise ValueError("unsupported serialized NoteInfo layout")
+    masks=defaultdict(int)
+    for c,r in original_heads:
+        masks[r]|=1<<c
+    rows=sorted(masks)
+    values=list(struct.iter_unpack("<If",blob))
+    if len(values)!=len(rows) or rows[0]!=0:
+        raise ValueError("serialized note row count differs")
+    start=cached_clock.seconds(0)
+    maximum=0.0
+    for (mask,t),r in zip(values,rows):
+        if mask!=masks[r] or not math.isfinite(t):
+            raise ValueError("serialized note mask differs")
+        delta=abs((cached_clock.seconds(r/48)-start-t)*1000)
+        if delta>BLOB_CLOCK_MAX_MS:
+            raise ValueError("serialized note clock differs by over 1ms")
+        maximum=max(maximum,delta)
+    return {"serialized_rows":len(rows),"serialized_heads":sum(m.bit_count() for m in masks.values()),
+            "serialized_max_delta_ms":maximum,"serialized_sha256":hashlib.sha256(blob).hexdigest()}
+
+
+def prepare_cached_geometry(root,chart):
+    if (chart.get("source_ambiguous") or chart.get("od_ambiguous")
+            or chart.get("warnings") or chart.get("zero_duration_holds")):
+        raise ValueError("native cache fallback requires unambiguous clean source")
+    kind,text,_,_=chart_source(chart)
+    if kind!="original_osu":
+        raise ValueError("native cache fallback requires OSU")
+    data=sections(text)
+    for section,key,value in (("General","Mode","3"),("Difficulty","CircleSize","4")):
+        fields=dict((k.strip(),v.strip()) for k,v in
+                    (l.split(":",1) for l in data.get(section,[]) if ":" in l))
+        if fields.get(key)!=value:
+            raise ValueError("native cache fallback requires 4K mania")
+    cache=read_cache_row(root,chart)
+    if cache["TIMINGDATAID"] is not None or any(cache[k] not in ("",None)
+            for k in ("STOPS","DELAYS","WARPS","FAKES")):
+        raise ValueError("native cache fallback requires song BPM-only timing")
+    cached=cache_bpms(cache["BPMS"])
+    original,policies=source_timing(text,cached)
+    raw_mapper=FloatRowClock(original)
+    oa,oh,raw,_=osu_objects(text,bpms_override=original,row_mapper=raw_mapper.row)
+    mapper=FloatRowClock(cached)
+    clocks=[]
+    a,h,notes,objects=osu_objects(text,bpms_override=cached,row_mapper=mapper.row,
+                                   clock_out=clocks)
+    clock=clocks[0]
+    if sorted(notes)!=sorted(raw) or sorted(notes)!=sorted(tuple(n) for n in chart["notes"]):
+        raise ValueError("cached timing changed raw OSU endpoints")
+    offset=float(cache["OFFSET"])
+    if not math.isfinite(offset) or abs(offset+clock.seconds(0))>0.00000051:
+        raise ValueError("cached song offset differs from source")
+    key=chart["chart_key"]
+    modes=set(key_modes(oa,oh,original,key))&set(key_modes(a,h,cached,key))
+    if not modes or (h and len(modes)!=1):
+        raise ValueError("native ChartKey or lift mode not corroborated")
+    lifts_enabled=True in modes and bool(h)
+    evidence=validate_blob(cache["SERIALIZEDNOTEDATA"],oa,clock)
+    # Full quantization proof has already checked every head and tail
+    # in native float row space. Record time differences without using
+    # the old half-row gate, which assumes exact double arithmetic.
+    heads=[];tails=[]
+    for (c,ms,end),(cc,head,tail,_) in zip(sorted(notes),sorted(objects)):
+        if c!=cc or (end is None)!=(tail is None) or (tail is not None and tail<=head):
+            raise ValueError("cached endpoint inventory differs")
+        heads.append({"column":c,"imported_ms":ms,"candidate_ms":head,"delta_ms":head-ms})
+        if tail is not None:
+            tails.append({"column":c,"imported_ms":end,"candidate_ms":tail,"delta_ms":tail-end})
+    hd,td=endpoint_summary(heads),endpoint_summary(tails)
+    if mapper.endpoints!=len(notes)+len(h):
+        raise ValueError("cached float row proof incomplete")
+    lift_rows={(c,r) for (c,_),r in h.items()} if lifts_enabled else set()
+    native_holds={k:r-1 if lifts_enabled else r for k,r in h.items()}
+    evidence.update(policy=POLICY,cache_step_id=cache["ID"],cache_version=248,
+                    cache_bpms_sha256=hashlib.sha256(cache["BPMS"].encode()).hexdigest(),
+                    cache_song_offset=offset,source_sort_policies=policies,
+                    bpm_segments=len(cached),native_lifts=lifts_enabled,
+                    verified_endpoints=mapper.endpoints,max_float_error_rows=mapper.max_error,
+                    max_round_distance_rows=mapper.max_round_distance,
+                    float_error_bound_rows=MAX_FLOAT_ROW_ERROR,
+                    original_heads_matching_cached=sum(k in a for k in oa),
+                    source_heads=len(a),source_holds=len(h),note_translation_ms=0,
+                    heads=hd,tails=td)
+    return Geometry(a,sorted(notes,key=lambda n:(n[1],n[0])),set(),{},native_holds,
+                    hd["max_abs_ms"],td.get("max_abs_ms",0),lift_rows,POLICY,
+                    {},clock),evidence
+
+
+def verify_cached_replay(timeline,geometry,evidence):
+    if abs(timeline.header.song_offset-evidence["cache_song_offset"])>0.00000051:
+        raise ValueError("cached timing header offset differs")
+    clock,audit=verify_alternate_osu(timeline,geometry)
+    return clock,dict(evidence,inventory={k:v for k,v in audit.items()
+                      if k not in ("policy","reference_revision")})

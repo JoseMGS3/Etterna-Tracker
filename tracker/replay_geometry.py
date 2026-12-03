@@ -166,7 +166,8 @@ def simfile_objects(rows, clock):
     return heads, mines, rolls, holds, objects, lifts
 
 
-def osu_objects(text, *, quantization=None, clock_out=None, sort_policy="stable"):
+def osu_objects(text, *, quantization=None, clock_out=None, sort_policy="stable",
+                bpms_override=None, row_mapper=ms_to_row):
     data = sections(text)
     lines = data.get("HitObjects", [])
     if not lines or len(lines) != len(set(lines)):
@@ -194,7 +195,8 @@ def osu_objects(text, *, quantization=None, clock_out=None, sort_policy="stable"
             raise ValueError("unsupported osu object type")
         original.append((x // 128, head, tail))
     first = min(h for _, h, _ in original)
-    bpms = osu_bpms(data.get("TimingPoints", []), sort_policy=sort_policy)
+    bpms = (osu_bpms(data.get("TimingPoints", []), sort_policy=sort_policy)
+            if bpms_override is None else bpms_override)
     clock = SSCWarpTiming(bpms=[(r / 48, bpm) for r, bpm in sorted(bpms.items())],
                           stops=[], delays=[], warps=[], offset=-f32(first / 1000))
     if clock_out is not None:
@@ -217,8 +219,8 @@ def osu_objects(text, *, quantization=None, clock_out=None, sort_policy="stable"
         s["max_half_local_row_ms"] = max(s["max_half_local_row_ms"], bound)
 
     for c, h, t in sorted(original, key=lambda n: (n[0], n[1])):
-        row = ms_to_row(h - first, bpms)
-        end = row if t is None else ms_to_row(t - first, bpms)
+        row = row_mapper(h - first, bpms)
+        end = row if t is None else row_mapper(t - first, bpms)
         if c in last and row <= last[c]:
             raise ValueError("osu native row overlap or collision")
         if t is not None and end - row <= 1:
