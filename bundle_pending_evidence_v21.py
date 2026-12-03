@@ -43,6 +43,7 @@ def main():
     p.add_argument("--profile", type=Path)
     p.add_argument("--cache", type=Path)
     p.add_argument("--baseline", required=True, type=Path)
+    p.add_argument("--external-osu-manifest", type=Path)
     p.add_argument("--output", required=True, type=Path)
     args = p.parse_args()
 
@@ -51,6 +52,7 @@ def main():
     baseline_path = args.baseline.resolve()
     output = args.output.resolve()
     cache = args.cache.resolve() if args.cache else None
+    external_manifest = args.external_osu_manifest.resolve() if args.external_osu_manifest else None
 
     if not root.is_dir():
         p.error(f"Etterna installation does not exist: {root}")
@@ -62,6 +64,8 @@ def main():
         p.error("Write the ZIP outside the Etterna installation")
     if cache and not cache.is_file():
         p.error(f"Etterna cache does not exist: {cache}")
+    if external_manifest and not external_manifest.is_file():
+        p.error(f"External OSU manifest does not exist: {external_manifest}")
     if profile is None:
         found = discover_profiles(root)
         if len(found) != 1:
@@ -94,6 +98,10 @@ def main():
         "baseline": {"filename": baseline_path.name,
                      "sha256": sha256_file(baseline_path)},
         "profile_path": str(profile),
+        "external_osu_manifest": ({
+            "filename": external_manifest.name,
+            "sha256": sha256_file(external_manifest)
+        } if external_manifest else None),
         "selected_score_count": len(selected),
         "scores_found_in_profile": len(plays),
         "scores_missing_from_profile": missing_scores,
@@ -145,6 +153,9 @@ def main():
         manifest["source_candidate_counts"][ck] = len(unique)
 
     with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+        if external_manifest:
+            safe_add(archive, manifest, external_manifest,
+                     f"manifests/{external_manifest.name}", kind="external_osu_manifest")
         for sk, play in sorted(plays.items()):
             selection_item = selected[sk]
             manifest["scores"][sk] = {
