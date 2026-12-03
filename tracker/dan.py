@@ -99,7 +99,8 @@ def choose_reference_od(verdict):
     if not halves:
         return FALLBACK_OD, "fallback_no_dan"
     # Hybrid: highest raw Dan wins (strictest OD breaks exact ties).
-    # An out-of-range highest half must not be silently clamped.
+    # Negative Raw Dan is explicitly floored to Dan 1; other out-of-range
+    # highest halves remain unresolved rather than being silently clamped.
     half = max(halves, key=lambda h: (h["raw_dan"], od_for_half(h) or FALLBACK_OD))
     od = od_for_half(half)
     if od is None:
