@@ -47,12 +47,12 @@ class HoldAssociationTests(unittest.TestCase):
         self.assertEqual(timeline.markers, markers)
 
     def test_reject_unexplained_wrong_lane_duplicate_and_ambiguous(self):
-        header, geo = fixture({(0,100):112, (0,104):110, (1,100):112})
+        header, geo = fixture({(0,100):102, (0,104):110, (1,100):112})
         for markers in (
             (hold(0,130),),
             (hold(1,130), miss(0,100)),
             (hold(0,130), hold(0,131), miss(0,100)),
-            (hold(0,130), miss(0,100), miss(0,104)),
+            (hold(0,133), miss(0,100), miss(0,104)),  # 206.25ms and 181.25ms
             (hold(0,160), miss(0,100)),
             (hold(0,130), miss(0,100), miss(0,100)),
         ):
