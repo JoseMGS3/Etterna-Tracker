@@ -126,3 +126,41 @@ class FullGeometryTests(unittest.TestCase):
         self.assertEqual(q["heads"]["over_half_local_row"], 0)
         with self.assertRaises(GeometryMismatch):
             compare_geometry(raw, objects)
+
+    def test_local_osu_quantization_is_opt_in_and_preserves_original_times(self):
+        text = ("[TimingPoints]\n0,750,4,2,0,100,1,0\n"
+                "2000,260.869565217391,4,2,0,100,1,0\n[HitObjects]\n"
+                "64,192,1000,1,0,0:0:0:0:\n"
+                "192,192,1102,128,0,1298:0:0:0:0:\n"
+                "320,192,3520,1,0,0:0:0:0:\n")
+        q = {}
+        _, _, raw, objects = osu_objects(text, quantization=q)
+        self.assertEqual(raw, [(0, 1000, None), (1, 1102, 1298),
+                               (2, 3520, None)])
+        self.assertGreater(q["heads"]["over_1ms"], 0)
+        self.assertGreater(q["tails"]["over_1ms"], 0)
+        with self.assertRaises(GeometryMismatch):
+            compare_geometry(raw, objects)
+        deltas = compare_geometry(raw, objects, osu_quantization=q)
+        self.assertGreater(deltas[0], 1)
+        self.assertGreater(deltas[1], 1)
+        from copy import deepcopy
+        outside = deepcopy(q)
+        outside["tails"]["over_half_local_row"] = 1
+        with self.assertRaises(GeometryMismatch):
+            compare_geometry(raw, objects, osu_quantization=outside)
+        with self.assertRaises(GeometryMismatch):
+            compare_geometry(raw, objects, osu_quantization={"heads": q["heads"]})
+
+    def test_hold_drop_diagnostics_do_not_accept_unowned_marker(self):
+        geom = Geometry({(0, 48): 1.0}, [(0, 1000, 2000)], set(), {},
+                        {(0, 48): 96}, 0, 0)
+        h = InputHeader("X", "S", 1, 0, 0, "nomods", 0, 3)
+        timeline = InputTimeline(h, (), (InputMarker("hold_drop", 99, 0,
+                                                     note_subtype=0),))
+        diagnostic = {}
+        with self.assertRaisesRegex(ValueError, "ownership"):
+            validate_full_markers(timeline, geom, diagnostics=diagnostic)
+        info = diagnostic["hold_drop_diagnostic"]
+        self.assertEqual(info["owner_count"], 0)
+        self.assertEqual(info["nearest_spans"][0]["marker_minus_tail_rows"], 3)

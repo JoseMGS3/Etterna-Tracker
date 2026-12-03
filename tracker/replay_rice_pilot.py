@@ -270,7 +270,12 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 anchors, notes = geometry.anchors, geometry.notes
                 maximum, mine_rows, rolls = geometry.head_delta_ms, geometry.mines, geometry.rolls
                 result["geometry_tail_max_delta_ms"] = geometry.tail_delta_ms
-                result.update(validate_full_markers(timeline, geometry))
+                result["geometry_policy"] = geometry.geometry_policy
+                result["geometry_max_delta_ms"] = maximum
+                if geometry.local_row_quantization:
+                    result["local_row_quantization"] = geometry.local_row_quantization
+                # A failed marker remains pending; expose its row distances.
+                result.update(validate_full_markers(timeline, geometry, diagnostics=result))
                 result["source_lift_rows"] = len(geometry.lifts)
                 if timeline.header.rate != rate:
                     raise ValueError("profile and replay rate differ")
@@ -349,8 +354,10 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                            r["native_hold_drop_markers"] > 0 for r in good),
                        geometry_rejections_by_format=dict(Counter(
                            r["format"] for r in results.values() if "geometry_diagnostic" in r)),
+                       simulated_geometry_policies=dict(Counter(
+                           r["geometry_policy"] for r in good)),
                        osu_lifts_disabled_current=lifts_disabled)
-    return {"schema": "replay-profile-pilot-v3" if full else SCHEMA,
+    return {"schema": "replay-profile-pilot-v4" if full else SCHEMA,
             "upstream_revision": UPSTREAM_REV, "provisional": True,
             "summary": summary, "scores": results}
 

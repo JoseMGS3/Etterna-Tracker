@@ -1,8 +1,9 @@
 """Strict full-replay geometry gate. No historical identity claim.
 
 SM/SSC: use independent native-candidate row clock for both endpoints.
-OSU: preserve original hit object timestamps, only accept source objects
-whose native-candidate endpoints agree within 1ms. Generated lifts
+OSU: preserve original hit object timestamps; permit measured local
+nearest-row quantization, with the strict replay clock gate downstream.
+Generated lifts
 at original OSU hold ends are absorbed into the original LN tail;
 standalone simfile lifts are not scored. Keep physical input unchanged.
 """
@@ -29,6 +30,8 @@ class Geometry:
     head_delta_ms: float
     tail_delta_ms: float
     lifts: set = field(default_factory=set)
+    geometry_policy: str = "strict_1ms"
+    local_row_quantization: dict = field(default_factory=dict)
 
 
 class GeometryMismatch(ValueError):
@@ -54,8 +57,13 @@ def endpoint_summary(samples):
             "worst_endpoint": largest}
 
 
-def compare_geometry(imported, objects):
-    """Objects: (lane, head_ms, tail_ms, subtype); subtype None/hold/roll."""
+def compare_geometry(imported, objects, *, osu_quantization=None):
+    """Compare endpoints; only native OSU conversion supplies local bounds.
+
+    Existing strict successes are unchanged. A local-bound exception
+    requires a complete measurement for every endpoint, not a global
+    BPM tolerance. The caller must still verify the replay clock.
+    """
     imported = sorted(imported, key=lambda n: (n[0], n[1]))
     objects = sorted(objects, key=lambda n: (n[0], n[1]))
     if not imported or len(imported) != len(objects):
@@ -79,9 +87,16 @@ def compare_geometry(imported, objects):
                           "delta_ms": delta})
     diagnostics = {"heads": endpoint_summary(heads), "tails": endpoint_summary(tails),
                    "invalid_duration": invalid_duration}
-    if diagnostics["heads"]["over_1ms"]:
+    local_ok = osu_quantization is not None and all(
+        (diagnostics[part]["count"] == 0 and part not in osu_quantization)
+        or (part in osu_quantization
+            and osu_quantization[part]["count"] == diagnostics[part]["count"]
+            and osu_quantization[part]["over_1ms"] == diagnostics[part]["over_1ms"]
+            and osu_quantization[part]["over_half_local_row"] == 0)
+        for part in ("heads", "tails"))
+    if diagnostics["heads"]["over_1ms"] and not local_ok:
         raise GeometryMismatch("chart head geometry differs by over 1ms", diagnostics)
-    if diagnostics["tails"]["over_1ms"] or invalid_duration:
+    if invalid_duration or (diagnostics["tails"]["over_1ms"] and not local_ok):
         raise GeometryMismatch("chart tail geometry differs by over 1ms or invalid duration",
                                diagnostics)
     return diagnostics["heads"]["max_abs_ms"], diagnostics["tails"].get("max_abs_ms", 0.0)
@@ -185,7 +200,8 @@ def osu_objects(text, *, quantization=None):
         if quantization is None:
             return
         # Nearest-row rounding may differ by half the local row interval.
-        # This is a diagnostic heuristic, NOT evidence of historical identity.
+        # This bound is not evidence of historical identity; the replay
+        # clock and all remaining checks must still pass.
         neighbor = row - 1 if candidate_ms > source_ms and row > 0 else row + 1
         bound = abs(clock.seconds(neighbor / 48) * 1000 - candidate_ms) / 2
         delta = abs(candidate_ms - source_ms)
@@ -268,18 +284,24 @@ def full_geometry(chart):
     if hashlib.sha256(Path(chart["path"]).read_bytes()).hexdigest() != chart["file_sha256"]:
         raise ValueError("chart changed during geometry validation")
     try:
-        head_delta, tail_delta = compare_geometry(chart["notes"], objects)
+        head_delta, tail_delta = compare_geometry(
+            chart["notes"], objects,
+            osu_quantization=quantization if kind == "original_osu" else None)
     except GeometryMismatch as exc:
         exc.diagnostics["source_format"] = chart["format"]
         if kind == "original_osu":
             exc.diagnostics["local_row_quantization"] = quantization
         exc.anchors, exc.mines, exc.lifts = anchors, mines, lifts
         raise
+    policy = ("osu_local_row_quantization"
+              if kind == "original_osu" and max(head_delta, tail_delta) > 1.000001
+              else "strict_1ms")
     return Geometry(anchors, sorted(notes, key=lambda n: (n[1], n[0])),
-                    mines, rolls, holds, head_delta, tail_delta, lifts)
+                    mines, rolls, holds, head_delta, tail_delta, lifts,
+                    policy, quantization)
 
 
-def validate_full_markers(timeline, geometry):
+def validate_full_markers(timeline, geometry, *, diagnostics=None):
     """Validate native marker ownership; judgment uses raw inputs, not markers."""
     counts = {"ignored_mine_markers": 0, "ignored_roll_drop_markers": 0,
               "native_hold_drop_markers": 0, "ignored_lift_markers": 0,
@@ -310,6 +332,20 @@ def validate_full_markers(timeline, geometry):
             owners = sum(c == m.column and start <= m.row <= end
                          for (c, start), end in spans.items())
             if owners != 1:
+                if diagnostics is not None:
+                    same_lane = sorted((start, end) for (c, start), end in spans.items()
+                                       if c == m.column)
+                    nearest = sorted(same_lane, key=lambda span: (
+                        max(span[0] - m.row, m.row - span[1], 0), span[0]))[:3]
+                    diagnostics["hold_drop_diagnostic"] = {
+                        "column": m.column, "row": m.row, "subtype": m.note_subtype,
+                        "owner_count": owners, "same_lane_span_count": len(same_lane),
+                        "nearest_spans": [
+                            {"head_row": start, "tail_row": end,
+                             "marker_minus_head_rows": m.row - start,
+                             "marker_minus_tail_rows": m.row - end,
+                             "duration_rows": end - start}
+                            for start, end in nearest]}
                 raise ValueError("hold drop marker ownership unresolved")
             counts["ignored_roll_drop_markers" if m.note_subtype == 1
                    else "native_hold_drop_markers"] += 1

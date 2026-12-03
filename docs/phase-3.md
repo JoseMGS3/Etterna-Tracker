@@ -386,3 +386,23 @@ is unchanged. Summary counts simulated ordinary hold drops and geometry
 rejections by source format. A fresh real-profile run is required to
 measure recovery; the previous 271 unknown-subtype failures are not
 assumed to all be valid.
+
+### Full-profile pilot v4: bounded OSU row quantization
+
+The v3 report confirmed 345 of 426 rejected OSU scores had all endpoints
+within their local nearest-row bounds and a clean <=1 ms replay clock.
+User-supplied real files nano love (2145 heads) and Gensou no Satellite
+(1598 heads, 610 tails) independently reproduced the measurements.
+
+Full OSU geometry may now exceed the fixed 1 ms endpoint tolerance only
+if every head and tail has a complete local-row measurement and none
+exceed half the adjacent row interval in the direction of the source
+(+0.001 ms numerical allowance). Existing strict successes remain
+unchanged; SM/SSC still use strict 1 ms. Source identity, object count,
+lane/type, nonoverlap, duration, marker ownership, timeline, modifiers,
+OD, and the independent replay clock gate remain required. Original OSU
+milliseconds and raw physical inputs are unchanged. A new geometry policy
+field distinguishes strict and local-quantization candidates; only
+completed simulations count toward coverage. Unowned hold markers remain
+pending but now include row/subtype and nearest same-lane spans. This is
+not an automatic minihold exception. Player credit remains null.
