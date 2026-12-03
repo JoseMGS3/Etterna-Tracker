@@ -9,7 +9,7 @@ from tracker.replay_clock import row_offset_clock_decomposition
 
 
 def header(rate=1, song_offset=0.0):
-    return InputHeader("X", "S", rate, 0.0, song_offset, "nomods", 0, 3)
+    return InputHeader("X", "S", rate, song_offset, 0.0, "nomods", 0, 3)
 
 
 def geometry(*, anchors, mines=(), holds=None, rolls=None, lifts=(), clock=None):
