@@ -226,3 +226,57 @@ class CachedTimingTests(unittest.TestCase):
         self.assertEqual(dict(pairs),{0:120.0,97:240.0})
         self.assertEqual(proof[0]["segment_rows_differ"],1)
         self.assertFalse(precision_timing_matches(source,{0:120.0,97:241.0}))
+
+    def test_distinct_source_and_rounded_rows_need_separate_replay_proof(self):
+        source=OSU.split("[HitObjects]")[0].replace("0,500,","0,499.999,")
+        source+="[HitObjects]\n64,192,500,1,0,0:0:0:0:\n"
+        source+="192,192,100505,1,0,0:0:0:0:\n"
+        key="X"+hashlib.sha1(b"10001200100120").hexdigest()
+        bpm=dict(next(iter(precision_timing_matches(source,{0:120.0}))))[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            path=root/"Songs"/"pack"/"map.osu"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(source.encode())
+            chart={"chart_key":key,"path":str(path),"format":"osu","original_od":8,
+                   "notes":[[0,500,None],[1,100505,None]],
+                   "file_sha256":hashlib.sha256(path.read_bytes()).hexdigest()}
+            cache=root/"Cache"/"cache.db"
+            cache.parent.mkdir()
+            with closing(sqlite3.connect(cache)) as db, db:
+                db.executescript("""CREATE TABLE dbinfo(VERSION INTEGER);
+                   INSERT INTO dbinfo VALUES(248);
+                   CREATE TABLE songs(id INTEGER, offset REAL, bpms TEXT,
+                         stops TEXT, delays TEXT, warps TEXT, fakes TEXT);
+                   INSERT INTO songs VALUES(1,-0.5,'0.000=120.000','','','','');
+                   CREATE TABLE steps(id INTEGER, stepfilename TEXT, timingdataid INTEGER,
+                         serializednotedata BLOB, songid INTEGER, chartkey TEXT);""")
+                blob=struct.pack("<IfIf",1,0.,2,9601*60/(48*bpm))
+                db.execute("INSERT INTO steps VALUES(1,?,NULL,?,1,?)",
+                           ("/Songs/pack/map.osu",blob,key))
+            rounded,rproof=prepare_cached_geometry(root,chart)
+            original,oproof=prepare_cached_geometry(root,chart,source_rows=True)
+            self.assertEqual(set(rounded.anchors),{(0,0),(1,9600)})
+            self.assertEqual(set(original.anchors),{(0,0),(1,9601)})
+            self.assertEqual(rproof["source_playback_head_row_difference"],1)
+            self.assertEqual(oproof["row_clock_recovery"],"osu_cache_source_rows_source_clock_v1")
+            self.assertEqual(oproof["float_error_bound_rows"],0.125)
+            header=InputHeader(key,"S",1,-.5,0,"nomods",0,3)
+            def timeline(geo,row):
+                return InputTimeline(header,(
+                    InputEvent(0,True,.5,0,0,1,3),
+                    InputEvent(0,False,.6,-1,0,9,3),
+                    InputEvent(1,True,geo.anchors[1,row],row,0,1,3)),())
+            old=timeline(rounded,9600)
+            new=timeline(original,9601)
+            verify_cached_replay(old,rounded,rproof)
+            verify_cached_replay(new,original,oproof)
+            with self.assertRaisesRegex(ValueError,"press reference differs"):
+                verify_cached_replay(new,rounded,rproof)
+            with self.assertRaisesRegex(ValueError,"press reference differs"):
+                verify_cached_replay(old,original,oproof)
+            with closing(sqlite3.connect(cache)) as db, db:
+                db.execute("UPDATE steps SET SERIALIZEDNOTEDATA=?",
+                           (struct.pack("<IfIf",1,0.,4,9601*60/(48*bpm)),))
+            with self.assertRaises(ValueError):
+                prepare_cached_geometry(root,chart,source_rows=True)
