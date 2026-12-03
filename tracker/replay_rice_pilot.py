@@ -22,7 +22,7 @@ from .dan import (DanEngine, CachedDanEngine, DanStateCache, classify_one,
                   default_dan_engine, supported_rate, chart_source)
 from .profile import discover_profiles
 from .replay_clock import (source_anchors, clock_residuals,
-                           invalid_score_modifiers)
+                           invalid_score_modifiers, row_offset_clock_decomposition)
 from .replay_events import load_input_timeline
 from .replay_judge import ReplayJudge, prepare_request, UPSTREAM_REV
 from .replay_osu_clock import sections, native_stoi
@@ -533,6 +533,18 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 timeline, anchors, mine_rows=mine_rows,
                 lift_rows=geometry.lifts if full else None)
             result["clock"] = clock
+            if "native_row_offset_recovery" in result and result.get("format") == "sm":
+                decomposition = row_offset_clock_decomposition(
+                    timeline, geometry.row_clock,
+                    result["native_row_offset_recovery"]["offset_rows"])
+                if decomposition is not None:
+                    observed = clock.get("raw_median_ms")
+                    decomposition["observed_post_offset_raw_median_ms"] = observed
+                    if observed is not None:
+                        error = observed - decomposition["predicted_post_offset_residual_ms"]
+                        decomposition["prediction_error_ms"] = error
+                        decomposition["prediction_within_1ms"] = abs(error) <= 1.0
+                    result["native_row_offset_clock_decomposition"] = decomposition
             if full and "input_diagnostic" in result and "input_order_policy" not in result:
                 from .replay_edges import recover_isolated_edges, input_anomaly_details
                 from .replay_origin import clock_passes
@@ -662,6 +674,11 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            "native_row_offset_recovery" in r for r in results.values()),
                        simulated_scores_with_native_row_offset_recovery=sum(
                            "native_row_offset_recovery" in r for r in good),
+                       scores_with_native_row_offset_clock_decomposition=sum(
+                           "native_row_offset_clock_decomposition" in r for r in results.values()),
+                       scores_with_offset_clock_decomposition_within_1ms=sum(
+                           bool(r.get("native_row_offset_clock_decomposition", {}).get(
+                               "prediction_within_1ms")) for r in results.values()),
                        native_row_offset_recovery_failures=dict(Counter(
                            r["native_row_offset_failure"] for r in results.values()
                            if "native_row_offset_failure" in r)),
