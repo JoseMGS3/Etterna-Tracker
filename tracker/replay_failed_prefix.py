@@ -66,7 +66,12 @@ def validate_partial_source(timeline,geometry,heads,*,allow_recovery=False):
             raise ValueError("partial replay typed references differ")
         recovery=recover_native_row_offset(timeline,geometry)
         if recovery is None:
-            raise ValueError("partial replay typed references differ")
+            from .replay_native_row_offset import _matches_note
+            examples=[{"column":e.column,"row":e.nearest_row,"type":e.note_type,
+                       "subtype":e.note_subtype,"time":e.song_seconds}
+                      for e in timeline.events if e.nearest_row>=0 and
+                      not _matches_note(geometry,e.column,e.nearest_row,e.note_type,e.note_subtype)][:6]
+            raise ValueError("partial replay typed references differ; examples="+str(examples))
         shift=recovery.evidence["offset_rows"]
         timeline=recovery.timeline
         heads={(c,r+shift):v for (c,r),v in heads.items()}
@@ -89,7 +94,9 @@ def validate_partial_source(timeline,geometry,heads,*,allow_recovery=False):
             residual=(e.song_seconds-e.nearest_offset_seconds*h.rate+
                       h.global_offset*h.rate-expected)*1000
             if not math.isfinite(residual) or abs(residual)>1:
-                raise ValueError("partial recovered all-event clock exceeds 1ms")
+                raise ValueError("partial recovered all-event clock exceeds 1ms; "
+                    f"lane={e.column}, row={e.nearest_row}, residual_ms={residual:.6f}, "
+                    f"song_offset={h.song_offset:.6f}, rate={h.rate:.6f}")
             errors.append(abs(residual))
         if not errors:
             raise ValueError("partial recovered reference clock empty")
@@ -247,7 +254,7 @@ def observed_prefix(timeline, geometry, heads, *, allow_recovery=False, source_p
               if start<boundary and indices[i] in heads
               and (end is None or end<boundary)]
     if not selected:
-        if allow_recovery and not short_guard:
+        if allow_recovery and not short_guard and "input_prefix_recovery" not in recovery_proof:
             return observed_prefix(timeline,geometry,heads,allow_recovery=True,
                 source_proof=source_proof,short_guard=True)
         raise ValueError("no fully observed failed-play prefix; "
@@ -330,6 +337,13 @@ def recover_failed(root,play,t,chart,candidates,heads,engine,judge,prior):
     """Retry deterministic source models without changing successful v2 paths."""
     from .replay_msvc_sort import MSVC_POLICY
     from .replay_cached_timing import prepare_cached_geometry
+    from .replay_partial_timing import ssc_header_candidates,translate_origin
+    def cached_header(source,source_rows=False):
+        geo,evidence=prepare_cached_geometry(root,source,source_rows=source_rows)
+        shifted,proof=translate_origin(geo,evidence["cache_song_offset"],t.header.song_offset)
+        return shifted,dict(evidence,historical_header_origin=proof,
+                            cache_song_offset=t.header.song_offset,
+                            original_cache_song_offset=evidence["cache_song_offset"])
     sources=[chart] if chart and not chart.get("source_ambiguous") and not chart.get("od_ambiguous") else candidates or []
     failures=[]
     successes=[]
@@ -345,7 +359,20 @@ def recover_failed(root,play,t,chart,candidates,heads,engine,judge,prior):
             methods.extend([
                 ("msvc_geometry",lambda:(full_geometry(source,sort_policy=MSVC_POLICY),{})),
                 ("cached_geometry",lambda:prepare_cached_geometry(root,source)),
-                ("cached_source_rows",lambda:prepare_cached_geometry(root,source,source_rows=True))])
+                ("cached_source_rows",lambda:prepare_cached_geometry(root,source,source_rows=True)),
+                ("cached_header_origin",lambda:cached_header(source)),
+                ("cached_source_rows_header_origin",lambda:cached_header(source,True))])
+        if source["format"]=="ssc":
+            try:
+                for geo,evidence in ssc_header_candidates(source,t):
+                    label="ssc_header_"+evidence.get("timing_object","unknown")
+                    if geo is None:
+                        failures.append({"file_sha256":key[0],"method":label,"reason":evidence["failure"]})
+                    else:
+                        methods.append((label,lambda g=geo,e=evidence:(g,e)))
+            except (ValueError,OSError,TypeError,KeyError,ArithmeticError,IndexError) as exc:
+                failures.append({"file_sha256":key[0],"method":"ssc_header_candidates","reason":str(exc)})
+        source_successes=[]
         for method,run in methods:
             try:
                 geo,evidence=run()
@@ -372,8 +399,10 @@ def recover_failed(root,play,t,chart,candidates,heads,engine,judge,prior):
             except (ValueError,OSError,TypeError,KeyError,ArithmeticError,IndexError) as exc:
                 failures.append({"file_sha256":key[0],"method":method,"reason":str(exc)})
                 continue
-            successes.append((key,geo,out))
-            break
+            source_successes.append((key,geo,out))
+            if not method.startswith("ssc_header_"):
+                break
+        successes.extend(source_successes)
     if not successes:
         raise ValueError(prior+"; recovery: "+("; ".join(
             f["method"]+": "+f["reason"] for f in failures) or "no known source"))
