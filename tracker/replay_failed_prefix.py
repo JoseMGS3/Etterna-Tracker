@@ -58,6 +58,32 @@ def safe_neutral_prefix(timeline):
                               "earliest_omitted_song_seconds":min((e.song_seconds for e in omitted),default=None)}
 
 
+def reference_clock_spread(timeline):
+    """Source-independent evidence against a single static replay clock.
+
+    Repeated references to one native row should give the same inferred
+    reference time. A spread above 2 ms plus text rounding cannot fit a
+    static clock within the existing 1 ms per-event tolerance. This
+    diagnostic never fits offsets or rewrites input timestamps.
+    """
+    by_row=defaultdict(list)
+    for e in timeline.events:
+        if e.nearest_row<0:
+            continue
+        value=e.song_seconds-e.nearest_offset_seconds*timeline.header.rate
+        if not math.isfinite(value):
+            raise ValueError("nonfinite reference time")
+        by_row[e.nearest_row].append(value)
+    spreads={row:(max(values)-min(values))*1000
+             for row,values in by_row.items() if len(values)>1}
+    inconsistent=sorted(row for row,spread in spreads.items() if spread>2.002)
+    return {"policy":"static_reference_clock_spread_v1",
+            "rows_with_repeated_references":len(spreads),
+            "inconsistent_rows":len(inconsistent),
+            "max_spread_ms":max(spreads.values(),default=0.),
+            "example_rows":inconsistent[:10]}
+
+
 def validate_partial_source(timeline,geometry,heads,*,allow_recovery=False):
     """Validate every recorded reference; never infer unplayed heads."""
     proof={}
@@ -406,8 +432,16 @@ def recover_failed(root,play,t,chart,candidates,heads,engine,judge,prior):
                 break
         successes.extend(source_successes)
     if not successes:
+        spread=reference_clock_spread(t)
+        detail=("")
+        if spread["inconsistent_rows"]:
+            detail=("; nonstationary_reference_clock: "
+                    f"{spread['inconsistent_rows']} rows exceed 2.002 ms; "
+                    f"max_spread_ms={spread['max_spread_ms']:.6f}; "
+                    f"example_rows={spread['example_rows']}; "
+                    "synchronization history unavailable")
         raise ValueError(prior+"; recovery: "+("; ".join(
-            f["method"]+": "+f["reason"] for f in failures) or "no known source"))
+            f["method"]+": "+f["reason"] for f in failures) or "no known source")+detail)
     first=successes[0]
     if any(g!=first[1] or out["od"]!=first[2]["od"] or
            out["chart_category"]!=first[2]["chart_category"] or
