@@ -6,7 +6,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use chart_pipeline::{
     classifier::{ChartContext, ClassifyInput, DanVerdictHalf},
     companella::classify_chart_with_companella,
-    lean::{is_hybrid_chart, lean_classification, chord_jack_rows},
+    lean::{is_hybrid_chart, lean_classification, chord_jack_rows, hybrid_ln_sections_for},
     msd::{compute_msd, MsdOptions},
     json::stringify,
 };
@@ -127,17 +127,24 @@ fn calculate(req: Request) -> Result<Value, String> {
     // MinaCalc values are combined with that evidence by the tile classifier.
     if req.rate == 1.0 {
         let kc = map.key_count as f64;
-        let lean = lean_classification(c, compute_note_bpm(&req.osu_text),
+        let mut lean = lean_classification(c, compute_note_bpm(&req.osu_text),
             motion_features(&map.notes, kc),
             rice_shape(&map.notes, kc, map.timing_points.as_deref(), map.bpm),
             chord_jack_rows(&map.notes));
+        // Secondary LN evidence is optional: an unsupported section
+        // calculation must not erase a valid primary chart verdict.
+        let section_error = match hybrid_ln_sections_for(&lean, &req.osu_text) {
+            Ok(sections) => { lean.ln_sections = sections; None },
+            Err(err) => Some(format!("{:?}", err))
+        };
         let classification: Value = serde_json::from_str(
             &stringify(&lean.to_js()).ok_or("structural classification serialization failed")?)
             .map_err(|e| e.to_string())?;
         output["tile_base"] = json!({
             "policy": "upstream_lean_base_v1",
             "classification": classification,
-            "length_seconds": map.total_length / 1000.0
+            "length_seconds": map.total_length / 1000.0,
+            "ln_sections_error": section_error
         });
     }
     if req.theoretical_rate {
