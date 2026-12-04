@@ -125,6 +125,25 @@ class OdTests(unittest.TestCase):
         self.assertEqual(set(r["rate_errors"]), {"0.4", "2.5", "3"})
         self.assertEqual(set(r["rate_verdicts"]), {"1", "0.45", "2.2", "2.49"})
 
+    def test_theoretical_rate_uses_separate_engine_only(self):
+        class Fake:
+            def __init__(self):
+                self.ordinary=[]
+                self.theory=[]
+            def estimate(self,source,od,rate):
+                self.ordinary.append((od,rate))
+                return verdict(half("rice","3"))
+            def estimate_theoretical(self,source,od,rate):
+                self.theory.append((od,rate))
+                return dict(verdict(half("rice","6")),theoretical_rate=True,classifier_rate=rate)
+        worker=Fake()
+        with patch("tracker.dan.chart_source",return_value=("normalized_simfile",None,[],[])):
+            result=classify_one({"original_od":None},[0.4,1.5,3.0],worker,theoretical_rates=True)
+        self.assertEqual(worker.ordinary,[(9.,1.),(7.5,1.),(7.5,1.5)])
+        self.assertEqual(worker.theory,[(7.5,.4),(7.5,3.)])
+        self.assertEqual(result["rate_verdicts"]["3"]["classifier_rate"],3.)
+        self.assertIsNone(result["player_dan_credit"])
+
     def test_od_freezes_after_one_recalculation(self):
         class Fake:
             calls = []
