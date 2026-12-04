@@ -80,19 +80,31 @@ function judge(r) {
   // No fabricated releases, sampled frames, sorting of input or rate division.
   const ruleset = getManiaReplayRuleset(false, category === "rice" ? [] : ["SV2"], false, rate);
   const windows = getManiaReplayHitWindows(od, ruleset);
+  const partial = r.partial_note_indices;
+  let selected = null;
+  if (partial !== undefined) {
+    if (!Array.isArray(partial) || !partial.length || partial.some((i,j) =>
+        !Number.isInteger(i) || i < 0 || i >= notes.length || (j > 0 && i <= partial[j-1])))
+      throw Error("invalid partial note indices");
+    const guard = 2 * Math.max(windows.miss, windows.miss / rate);
+    if (partial.some(i => notes[i].endTime + guard > last))
+      throw Error("partial note not fully observable");
+    selected = new Set(partial);
+  }
   const end = notes.reduce((m,n) => Math.max(m,n.endTime), -Infinity);
   const segments = buildReplaySegments(frames, 4, Math.max(last,end + windows.miss * 1.5));
   const simulated = simulateManiaReplayJudgements(notes, segments, 4, windows,
     ruleset.accuracyMode, {speedMultiplier:rate, legacyReplayFrameRounding:false});
   const counts = [0,0,0,0,0,0,0];
   for (const e of simulated.events) {
+    if (selected && !selected.has(e.noteIndex)) continue;
     if (e.judgment != null && e.judgment > 0) {
       if (!Number.isInteger(e.judgment) || e.judgment > 6) throw Error("invalid judgment");
       counts[e.judgment]++;
     }
   }
   const total = counts.reduce((a,b)=>a+b,0);
-  const expected = notes.reduce((a,n)=>a+(n.isHold && category !== "rice" ? 2 : 1),0);
+  const expected = notes.reduce((a,n,i)=>a+(!selected || selected.has(i) ? (n.isHold && category !== "rice" ? 2 : 1) : 0),0);
   if (total !== expected || simulated.noteStates.length !== notes.length)
     throw Error("judgment count does not cover all note components");
   return {version:VERSION, upstream_revision:REV, accuracy_mode:ruleset.accuracyMode,
@@ -101,6 +113,7 @@ function judge(r) {
     // Both currencies from the selected mechanics, NOT two simulations.
     accuracy_v1_percent:finite(calculateReplayAccuracy(counts,"stable")),
     accuracy_v2_percent:finite(calculateReplayAccuracy(counts,"stable-scorev2")),
+    ...(selected ? {partial_note_indices:partial,full_attempt:false} : {}),
     status:"simulated", player_dan_credit:null};
 }
 
