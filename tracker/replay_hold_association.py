@@ -46,7 +46,8 @@ def _unique_one_to_one_assignment(candidate_sets):
     return solutions
 
 
-def associate_hold_markers(timeline, geometry, *, diagnostics=None):
+def associate_hold_markers(timeline, geometry, *, diagnostics=None,
+                           corroborated_early_misses=frozenset()):
     """Require one unique global assignment of H markers to hold/roll heads.
 
     A marker may have several individually compatible missed-head-expiry
@@ -111,12 +112,17 @@ def associate_hold_markers(timeline, geometry, *, diagnostics=None):
                   "miss_candidates": candidates, "candidate_heads": [],
                   "policy": "unresolved"}
         records.append(record)
+        # This optional set comes only from the separate full V2 inventory
+        # and early-window proof. Do not remove any physical input.
+        for candidate in candidates:
+            if (col, candidate["head_row"]) in corroborated_early_misses:
+                candidate["head_press_nonhit_v2"] = True
 
         if candidates:
             # Every possible expiry owner must carry the same explicit proof.
             # An invalid competing candidate cannot be silently discarded.
-            if any(c["miss_marker_count"] != 1 or c["head_press_reference"]
-                   for c in candidates):
+            if any(c["miss_marker_count"] != 1 or (c["head_press_reference"]
+                   and not c.get("head_press_nonhit_v2")) for c in candidates):
                 raise ValueError("hold drop marker ownership unresolved")
             choices = sorted({(col, subtype, c["head_row"]) for c in candidates})
             record["candidate_heads"] = [choice[2] for choice in choices]
