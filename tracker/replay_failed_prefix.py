@@ -126,7 +126,7 @@ def validate_partial_source(timeline,geometry,heads,*,allow_recovery=False):
     return timeline,heads,proof
 
 
-def observed_prefix(timeline, geometry, heads, *, allow_recovery=False):
+def observed_prefix(timeline, geometry, heads, *, allow_recovery=False, source_proof=None):
     """Pair chart heads by lane and choose only complete, observed components.
 
     All chart objects remain in the judge request, including future objects.
@@ -196,9 +196,26 @@ def observed_prefix(timeline, geometry, heads, *, allow_recovery=False):
                     neighbor=row-1 if ms>start and row>0 else row+1
                     bound=abs(geometry.row_clock.seconds(neighbor/48)*1000-ms)/2
                     valid_local=delta<=bound+.001
-                if not valid_local:
-                    raise ValueError("partial source head pairing exceeds 1ms")
-                recovery_proof["head_pairing_policy"]="verified_osu_half_local_row_v1"
+                if valid_local:
+                    recovery_proof["head_pairing_policy"]="verified_osu_half_local_row_v1"
+                else:
+                    # prepare_cached_geometry independently checks every
+                    # endpoint with the native float row mapper and matches
+                    # its lane-ordered original and playback object lists.
+                    cached=source_proof or {}
+                    hd=cached.get("heads",{})
+                    valid_cache=(allow_recovery and
+                        geometry.geometry_policy=="osu_cached_timing_float32_v1" and
+                        cached.get("policy")==geometry.geometry_policy and
+                        cached.get("source_heads")==len(geometry.notes) and
+                        cached.get("verified_endpoints")==len(geometry.notes)+len(geometry.holds) and
+                        hd.get("count")==len(geometry.notes) and
+                        isinstance(hd.get("max_abs_ms"),(int,float)) and
+                        math.isfinite(hd["max_abs_ms"]) and
+                        delta<=hd["max_abs_ms"]+.000001)
+                    if not valid_cache:
+                        raise ValueError("partial source head pairing exceeds 1ms")
+                    recovery_proof["head_pairing_policy"]="verified_cache_endpoint_mapping_v1"
             indices[i]=(c,row)
     # A missing earlier recorded head is not assumed to be a miss. End the
     # selected prefix at the first such head or the observation boundary.
@@ -272,7 +289,8 @@ def simulate_failed(root,play,chart,candidates,engine,judge):
 def judge_partial(play,t,chart,geometry,heads,resolution,engine,judge,*,allow_recovery=False):
     if chart.get("chart_key")!=t.header.chart_key:
         raise ValueError("failed play source key differs")
-    prefix,indices,proof=observed_prefix(t,geometry,heads,allow_recovery=allow_recovery)
+    prefix,indices,proof=observed_prefix(t,geometry,heads,allow_recovery=allow_recovery,
+                                        source_proof=resolution.get("source_proof"))
     clock=clock_residuals(prefix,geometry.anchors,mine_rows=geometry.mines,lift_rows=geometry.lifts)
     verdict=classify_one(chart,{play["rate"]},engine)
     row=verdict["rate_verdicts"].get(format(play["rate"],".15g"))
@@ -315,8 +333,11 @@ def recover_failed(root,play,t,chart,candidates,heads,engine,judge,prior):
                 geo,evidence=run()
                 if evidence and abs(t.header.song_offset-evidence["cache_song_offset"])>.00000051:
                     raise ValueError("partial cache header offset differs")
-                # Source-row pairing for cached geometry is kept strict:
-                # the full source proof must not silently change endpoints.
+                # Only cache-proven endpoint mappings can exceed the
+                # ordinary source head-pairing threshold.
+                if source.get("key_source")=="osu_native_key_stable_v1":
+                    from .replay_discovery import verify_discovered_replay
+                    verify_discovered_replay(source,geo,t)
                 out=judge_partial(play,t,source,geo,heads,
                       {"policy":"failed_recovery_candidate_v1","method":method,"source_proof":evidence},
                       engine,judge,allow_recovery=True)
