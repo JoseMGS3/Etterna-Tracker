@@ -234,6 +234,13 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     attach_inventory(root,play,result)
                 except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
                     result["recorded_inventory_failure"]=str(exc)
+                else:
+                    from .replay_failed_prefix import simulate_failed
+                    try:
+                        result["partial_simulation"]=simulate_failed(root,play,
+                            report["charts"].get(ck),report.get("replay_candidates",{}).get(ck),engine,judge)
+                    except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
+                        result["partial_simulation_unavailable"]=str(exc)
                 continue
             native = reject_native(play)
             diagnostic_only = False
@@ -929,6 +936,8 @@ def summarize_results(results, *, full, lifts_disabled=False):
         summary.update(ordinary_simulations=len(good),
                        diagnostic_simulations=sum(r["status"]=="diagnostic_simulated" for r in results.values()),
                        counterfactual_simulations=sum(t.get("simulation",{}).get("status")=="simulated" for t in theory),
+                       failed_partial_simulations=sum("partial_simulation" in r for r in results.values()),
+                       failed_partial_unavailable=sum("partial_simulation_unavailable" in r for r in results.values()),
                        theoretical_numeric_scores=sum(t.get("theoretical_dan_credit") is not None for t in theory),
                        theoretical_range_scores=sum(t.get("theoretical_dan_credit_range") is not None for t in theory),
                        recorded_inventory_scores=sum("recorded_inventory" in r for r in results.values()),
