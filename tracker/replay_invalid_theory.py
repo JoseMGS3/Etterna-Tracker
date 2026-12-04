@@ -268,7 +268,26 @@ def evaluate_invalid(root,play,chart,engine,judge):
                       theoretical_dan_credit_range=credit["theoretical_dan_credit_range"],
                       credit_formula=credit)
     else:
-        result.update(theoretical_dan_credit=None,reason="hybrid credit assignment pending")
+        from .hybrid_credit import evaluate_hybrid_sides
+        try:
+            evidence=evaluate_hybrid_sides(verdict,row,request,simulation,judge,exclusion_reason=reason)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError) as exc:
+            result.update(theoretical_dan_credit=None,theoretical_dan_credit_range=None,
+                          reason="hybrid side assignment unavailable: "+str(exc))
+        else:
+            result["hybrid_side_evidence"]=evidence
+            result["theoretical_dan_by_side"]={side:item["credit_formula"] for side,item in
+                evidence["sides"].items() if "credit_formula" in item}
+            primary=evidence["primary_side"]
+            formula=result["theoretical_dan_by_side"].get(primary)
+            result.update(theoretical_dan_credit=(formula or {}).get("theoretical_dan_credit"),
+                          theoretical_dan_credit_range=(formula or {}).get("theoretical_dan_credit_range"),
+                          hybrid_primary_side=primary)
+            if formula is not None:
+                result["credit_formula"]=formula
+            else:
+                result["reason"]=evidence["unavailable_sides"].get(primary,
+                    evidence["sides"].get(primary,{}).get("unavailable","primary Hybrid credit unavailable"))
     return result
 
 
