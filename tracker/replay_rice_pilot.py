@@ -295,36 +295,52 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 try:
                     chart, chosen_geometry = resolve_candidates(prepared, timeline, result, play=play)
                 except ValueError as exc:
-                    if (str(exc) != "ambiguous chart source: multiple distinct candidates pass clock"
-                            or diagnostic_only or reference_only or limit):
-                        raise
-                    # Each isolated trial traverses the ordinary pilot again,
-                    # including source, clock, marker, input, OD and judge gates.
-                    # Single-candidate trials cannot recurse into this branch.
-                    from .replay_variant_trials import collect_variant_trials
-                    trials = []
-                    for candidate, _, _ in prepared:
-                        isolated = {"scores":[p for p in plays if p["chart_key"]==ck],
-                                    "charts":{},
-                                    "replay_candidates":{ck:[candidate]},
-                                    "chart_issues":report.get("chart_issues",{})}
-                        outcome = pilot(isolated,root,engine,judge,
-                                        full=True,selected_keys={sk})
-                        trials.append((candidate,outcome["scores"][sk]))
-                    try:
-                        ranges = collect_variant_trials(trials)
-                    except ValueError as failure:
-                        result["variant_trial_failure"] = str(failure)
-                        raise exc from failure
-                    result.update(status="simulated_ambiguous_variant",
-                                  variant_evidence=ranges,
-                                  credit_eligible=False)
-                    continue
-                if chart.get("key_source") == "osu_native_key_stable_v1":
+                    if str(exc) == "ambiguous chart source: no candidate passes clock":
+                        from .replay_quick_recovery import resolve_diagnostic_sources
+                        try:
+                            chart,chosen_geometry,_ = resolve_diagnostic_sources(
+                                root,timeline,candidates,play,result)
+                        except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as failure:
+                            result["diagnostic_source_failure"] = str(failure)
+                            raise exc from failure
+                        diagnostic_only = True
+                        result["credit_eligible"] = False
+                    else:
+                        if (str(exc) != "ambiguous chart source: multiple distinct candidates pass clock"
+                                or diagnostic_only or reference_only or limit):
+                            raise
+                        # Each isolated trial traverses the ordinary pilot again,
+                        # including source, clock, marker, input, OD and judge gates.
+                        # Single-candidate trials cannot recurse into this branch.
+                        from .replay_variant_trials import collect_variant_trials
+                        trials = []
+                        for candidate, _, _ in prepared:
+                            isolated = {"scores":[p for p in plays if p["chart_key"]==ck],
+                                        "charts":{},
+                                        "replay_candidates":{ck:[candidate]},
+                                        "chart_issues":report.get("chart_issues",{})}
+                            outcome = pilot(isolated,root,engine,judge,
+                                            full=True,selected_keys={sk})
+                            trials.append((candidate,outcome["scores"][sk]))
+                        try:
+                            ranges = collect_variant_trials(trials)
+                        except ValueError as failure:
+                            result["variant_trial_failure"] = str(failure)
+                            raise exc from failure
+                        result.update(status="simulated_ambiguous_variant",
+                                      variant_evidence=ranges,
+                                      credit_eligible=False)
+                        continue
+                if (chart.get("key_source") == "osu_native_key_stable_v1"
+                        and "diagnostic_source_recovery" not in result):
                     from .replay_discovery import verify_discovered_replay
                     _, evidence = verify_discovered_replay(chart, chosen_geometry, timeline)
                     result["discovered_chart"] = evidence
                 geometry_key = (ck, chart["file_sha256"], chart["chart_index"])
+                if "diagnostic_source_recovery" in result:
+                    # Historical geometry is score-specific, never cache
+                    # it under the ordinary chart/variant key.
+                    geometry_key = ("diagnostic_source",sk,geometry_key)
             if not chart:
                 if full:
                     result["chart_status"] = play.get("chart_status")
@@ -481,6 +497,37 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     result["osu_exact_collision_recovery"] = evidence
                     result["credit_eligible"] = False
                     diagnostic_only = True
+            if (full and chart["format"] == "osu" and chosen_geometry is None
+                    and not base_ok and "alternate_osu_timing" not in result
+                    and "cached_osu_timing" not in result
+                    and "native_v2_miss_corroboration" not in result
+                    and "osu_exact_collision_recovery" not in result):
+                from .replay_quick_recovery import recover_constant_osu
+                from .replay_historical_timing import read_score_v2
+                try:
+                    recovered,audit,evidence = recover_constant_osu(
+                        root,timeline,chart,read_score_v2(root,timeline))
+                except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                    result["constant_osu_recovery_failure"] = str(exc)
+                else:
+                    geometry,historical_clock = recovered,audit
+                    result["constant_osu_recovery"] = evidence
+                    diagnostic_only = True
+                    result["credit_eligible"] = False
+            if (full and chart["format"] == "sm" and isinstance(geometry,str)
+                    and geometry == "chart normalization warnings"):
+                from .replay_quick_recovery import recover_orphan_sm_tails
+                from .replay_historical_timing import read_score_v2
+                try:
+                    recovered,audit,evidence = recover_orphan_sm_tails(
+                        timeline,chart,read_score_v2(root,timeline))
+                except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                    result["orphan_sm_tail_failure"] = str(exc)
+                else:
+                    geometry,historical_clock = recovered,audit
+                    result["orphan_sm_tail_recovery"] = evidence
+                    diagnostic_only = True
+                    result["credit_eligible"] = False
             if full and isinstance(geometry, GeometryMismatch):
                 result["geometry_diagnostic"] = geometry.diagnostics
                 if geometry.anchors is not None:
@@ -506,7 +553,8 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                         result["historical_origin_base_clock"] = base_clock
                         result["credit_eligible"] = False
                         diagnostic_only = True
-            if full and chart["format"] == "sm" and chosen_geometry is None:
+            if (full and chart["format"] == "sm" and chosen_geometry is None
+                    and "orphan_sm_tail_recovery" not in result):
                 from .replay_origin import clock_passes
                 current_clock = clock_residuals(
                     timeline,geometry.anchors,mine_rows=geometry.mines,lift_rows=geometry.lifts)
@@ -744,6 +792,11 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r.get("hold_markers_outside_associated_span", 0) for r in good),
                        hold_markers_overriding_other_span=sum(
                            r.get("hold_markers_overriding_other_span", 0) for r in good),
+                       quick_recovery_diagnostic_simulations=dict(Counter(
+                           r[k]["policy"] for r in results.values()
+                           for k in ("diagnostic_source_recovery","constant_osu_recovery",
+                                     "orphan_sm_tail_recovery")
+                           if r["status"] == "diagnostic_simulated" and k in r)),
                        osu_exact_collision_diagnostic_simulations=sum(
                            r["status"] == "diagnostic_simulated" and "osu_exact_collision_recovery" in r
                            for r in results.values()),
