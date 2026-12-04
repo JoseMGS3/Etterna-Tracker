@@ -105,8 +105,9 @@ class ReplayJudge:
     def judge(self, request):
         return validate_response(request, self._request(request))
 
-    def rice_tiles(self, base, played):
-        result = self._request({"operation":"rice_tiles","base":base,"played":played})
+    def rice_tiles(self, base, played, *, hybrid_rice_side=False):
+        result = self._request({"operation":"rice_tiles","base":base,"played":played,
+                                "hybrid_rice_side":hybrid_rice_side})
         return validate_rice_tiles(played,result)
 
 
@@ -210,9 +211,9 @@ class CachedReplayJudge:
                                  file_digest(__file__), node_version,
                                  file_digest(node_path), hashlib.sha256(source).hexdigest()])
 
-    def rice_tiles(self, base, played):
+    def rice_tiles(self, base, played, *, hybrid_rice_side=False):
         # Do not mix classification evidence with the simulation cache.
-        return self.worker.rice_tiles(base,played)
+        return self.worker.rice_tiles(base,played,hybrid_rice_side=hybrid_rice_side)
 
     def judge(self, request):
         key = digest([self.namespace, request])
