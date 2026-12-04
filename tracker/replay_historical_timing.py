@@ -159,6 +159,65 @@ def _all_event_clock(timeline, geometry):
     return {"references":len(errors),"max_abs_ms":max(errors)}
 
 
+def verify_early_hold_misses(timeline, geometry, chart, v2_text):
+    """A failed ordinary H gate may be retried with V2-confirmed early presses.
+
+    Only ordinary tap/hold sources with an independently reproduced ChartKey,
+    full V2 inventory and an unchanged <=1 ms clock are supported. The early
+    press remains in the raw timeline and in all clock/marker checks.
+    """
+    if chart.get("source_ambiguous") or chart.get("od_ambiguous") or chart.get("warnings"):
+        raise ValueError("ambiguous early hold source")
+    path = Path(chart["path"])
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != chart["file_sha256"]:
+        raise ValueError("early hold source changed")
+    if chart["format"] == "osu":
+        bpms = osu_bpms(sections(raw.decode("utf-8-sig"))["TimingPoints"])
+    elif chart["format"] == "sm":
+        data = loader.load_chart_file(path)
+        timing = data.get("xdc1_sm_timing") or data
+        if any(timing.get(k) or data.get(k) for k in ("stops","delays","warps","fakes")):
+            raise ValueError("early hold SM pauses unsupported")
+        pairs = [(note_row(b),f32(v)) for b,v in timing["bpms"]]
+        if not pairs or len(dict(pairs)) != len(pairs) or any(
+                r<0 or not 0<v<=FAST_BPM_WARP for r,v in pairs):
+            raise ValueError("early hold SM BPM pattern unsupported")
+        bpms = dict(pairs)
+        if geometry.lifts:
+            raise ValueError("early hold SM lifts unsupported")
+    else:
+        raise ValueError("early hold source format unsupported")
+    if _chart_key(geometry,bpms) != timeline.header.chart_key:
+        raise ValueError("early hold ChartKey differs")
+    if not _all_references_match(timeline,geometry,0):
+        raise ValueError("early hold reference mismatch")
+    v2 = verify_v2_inventory(timeline,geometry,v2_text,allow_early_hold_overlap=True)
+    heads = frozenset((p["column"],p["row"]) for p in v2["press_miss_overlap"]
+                      if (p["column"],p["row"]) in geometry.holds)
+    if not heads or len(heads) != len(v2["press_miss_overlap"]):
+        raise ValueError("early hold proof requires only corroborated hold overlaps")
+    clock = clock_residuals(timeline,geometry.anchors,mine_rows=geometry.mines,
+                            lift_rows=geometry.lifts)
+    if not clock_passes(clock):
+        raise ValueError("early hold clock not passed")
+    all_clock = _all_event_clock(timeline,geometry)
+    diagnostics = {}
+    counts = validate_full_markers(timeline,geometry,diagnostics=diagnostics,
+                                   corroborated_early_misses=heads)
+    # Do not accept the fallback unless the new proof actually participates
+    # in the assigned expiry owners (rather than hiding another failure).
+    used = {(r["column"],r["head_row"]) for r in diagnostics["hold_marker_associations"]
+            if any(c.get("head_press_nonhit_v2") and c["head_row"]==r["head_row"]
+                   for c in r["miss_candidates"])}
+    if used != heads:
+        raise ValueError("early hold overlap not fully explained by expiry")
+    return counts,diagnostics,{"policy":"native_v2_early_hold_miss_v1",
+        "chart_key":timeline.header.chart_key, "v2":v2,
+        "all_event_clock":all_clock,"native_miss_window_ms":180,
+        "guard_ms":1,"credit_eligible":False}
+
+
 def recover_historical_sm(timeline, geometry, chart, v2_text):
     """Construct a separate per-score historical geometry; fail closed.
 
