@@ -173,6 +173,21 @@ if (process.argv.includes("--self-test")) {
   assert.throws(()=>judge({...base,events:[event(0,true,1000),event(0,true,1001)]}),/duplicate/);
   assert.throws(()=>judge({...base,events:[event(0,true,1000),event(0,false,999)]}),/nonmonotonic/);
   assert.throws(()=>judge({...base,rate:2.5}),/unsupported/);
+  const partial = {...base,notes:[[0,1000,null],[1,5000,null]],
+    events:[event(0,true,1000),event(0,false,1010),event(2,true,2500),event(2,false,2510)],
+    partial_note_indices:[0]};
+  assert.equal(judge(partial).total_judgments,1);
+  assert.equal(judge(partial).accuracy_percent,100);
+  assert.equal(judge(partial).full_attempt,false);
+  assert.throws(()=>judge({...partial,partial_note_indices:[0,1]}),/not fully observable/);
+  for (const rate of [0.39,0.4,2.5,3.0]) {
+    const theoretical=judge({...base,rate,theoretical_rate:true});
+    assert.equal(theoretical.rate,rate);
+    assert.equal(theoretical.theoretical_rate,true);
+    assert.equal(theoretical.player_dan_credit,null);
+    assert.equal(theoretical.accuracy_percent,100);
+    assert.throws(()=>judge({...base,rate}),/unsupported/);
+  }
   console.log("Replay judge reference self-test passed");
 } else {
   const rl = readline.createInterface({input:process.stdin,crlfDelay:Infinity});
