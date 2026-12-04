@@ -221,6 +221,11 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             if full and str(play.get("grade") or "").strip().casefold() in ("failed","grade_failed"):
                 result.update(status="failed", reason="native grade Failed",
                               native_grade=play.get("grade"), credit_eligible=False)
+                from .replay_inventory import attach_inventory
+                try:
+                    attach_inventory(root,play,result)
+                except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
+                    result["recorded_inventory_failure"]=str(exc)
                 continue
             native = reject_native(play)
             diagnostic_only = False
@@ -364,6 +369,12 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                         result.update(status="diagnostic_pending", credit_eligible=False)
                     elif play.get("chart_status") == "missing_chart" and not candidates:
                         result.update(status="unavailable_chart", credit_eligible=False)
+                if result["status"]=="unavailable_chart":
+                    from .replay_inventory import attach_inventory
+                    try:
+                        attach_inventory(root,play,result)
+                    except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
+                        result["recorded_inventory_failure"]=str(exc)
                 raise ValueError("chart unavailable")
             if full:
                 result.update(format=chart["format"], file_sha256=chart["file_sha256"],
