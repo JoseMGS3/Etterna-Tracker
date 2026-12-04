@@ -126,7 +126,7 @@ def validate_partial_source(timeline,geometry,heads,*,allow_recovery=False):
     return timeline,heads,proof
 
 
-def observed_prefix(timeline, geometry, heads, *, allow_recovery=False, source_proof=None):
+def observed_prefix(timeline, geometry, heads, *, allow_recovery=False, source_proof=None, short_guard=False):
     """Pair chart heads by lane and choose only complete, observed components.
 
     All chart objects remain in the judge request, including future objects.
@@ -169,14 +169,17 @@ def observed_prefix(timeline, geometry, heads, *, allow_recovery=False, source_p
             recovery_proof["input_prefix_recovery"]=order_proof
         else:
             prefix,selected,proof=observed_prefix(kept,geometry,heads,
-                allow_recovery=True,source_proof=source_proof)
+                allow_recovery=True,source_proof=source_proof,short_guard=short_guard)
             proof.update(recovery_proof,input_edge_recovery=edge)
             return prefix,selected,proof
     h=timeline.header
     observed_end=(observed_song_end+h.global_offset*h.rate)*1000
     # One second in the slower of chart and play time is deliberately
     # conservative. The worker separately verifies its actual judge windows.
-    guard=1000*max(1.,h.rate,1./h.rate)
+    # Pinned judge miss window is at most 188*rate+0.5 ms;
+    # 500*max(1,rate,1/rate) also covers twice that window and
+    # the worker independently enforces its actual OD-specific bound.
+    guard=(500 if short_guard else 1000)*max(1.,h.rate,1./h.rate)
     lanes=defaultdict(list)
     rows=defaultdict(list)
     for i,(c,start,end) in enumerate(geometry.notes):
@@ -244,7 +247,13 @@ def observed_prefix(timeline, geometry, heads, *, allow_recovery=False, source_p
               if start<boundary and indices[i] in heads
               and (end is None or end<boundary)]
     if not selected:
-        raise ValueError("no fully observed failed-play prefix")
+        if allow_recovery and not short_guard:
+            return observed_prefix(timeline,geometry,heads,allow_recovery=True,
+                source_proof=source_proof,short_guard=True)
+        raise ValueError("no fully observed failed-play prefix; "
+                         f"first_head_ms={min(n[1] for n in geometry.notes):.6f}, "
+                         f"observed_end_ms={observed_end:.6f}, guard_ms={guard:.6f}, "
+                         f"boundary_ms={boundary:.6f}, recorded_heads={len(heads)}")
     if len(selected)==len(geometry.notes):
         # A failed play can have all heads recorded, but this path is still
         # diagnostic and must not present a full-attempt Dan.
@@ -340,13 +349,23 @@ def recover_failed(root,play,t,chart,candidates,heads,engine,judge,prior):
         for method,run in methods:
             try:
                 geo,evidence=run()
-                if evidence and abs(t.header.song_offset-evidence["cache_song_offset"])>.00000051:
+                if "cache_song_offset" in evidence and abs(t.header.song_offset-evidence["cache_song_offset"])>.00000051:
                     raise ValueError("partial cache header offset differs")
                 # Only cache-proven endpoint mappings can exceed the
                 # ordinary source head-pairing threshold.
                 if source.get("key_source")=="osu_native_key_stable_v1":
-                    from .replay_discovery import verify_discovered_replay
-                    verify_discovered_replay(source,geo,t)
+                    from .replay_discovery import osu_key_candidates
+                    import hashlib
+                    raw=Path(source["path"]).read_bytes()
+                    if hashlib.sha256(raw).hexdigest()!=source["file_sha256"]:
+                        raise ValueError("discovered source changed")
+                    modes=osu_key_candidates(raw.decode("utf-8-sig")).get(t.header.chart_key)
+                    if not modes or modes!=source.get("discovery_lift_modes"):
+                        raise ValueError("discovered source key not reproduced")
+                    # This is a diagnostic candidate, not historical identity.
+                    # Every recorded reference and marker must still pass the
+                    # partial-source validator, including the all-event clock.
+                    evidence=dict(evidence,discovered_partial_key_verified=True)
                 out=judge_partial(play,t,source,geo,heads,
                       {"policy":"failed_recovery_candidate_v1","method":method,"source_proof":evidence},
                       engine,judge,allow_recovery=True)
