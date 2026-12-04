@@ -844,6 +844,39 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     if (diagnostic_only and play.get("valid") is False
                             and verdict["od_source"] == "fallback_outside_dan_range"):
                         result.update(status="diagnostic_pending", credit_eligible=False)
+                        # Explicit low-end Dan-1 diagnostic extension, not a
+                        # change to the ordinary reference OD eligibility policy.
+                        half=bootstrap.get("primary") or {}
+                        raw=half.get("raw_dan")
+                        family=half.get("family")
+                        if (bootstrap.get("category")==family and family in ("rice","ln")
+                                and half.get("label")=="1" and half.get("boundary") is None
+                                and isinstance(raw,(int,float)) and math.isfinite(raw)
+                                and 0<=raw<.5 and bootstrap.get("supported")
+                                and not bootstrap.get("companella_pending")):
+                            try:
+                                floor_od=7.5 if family=="rice" else 8.0
+                                source=chart_source(chart)
+                                floor_row=engine.estimate(source,floor_od,rate)
+                                if (floor_row.get("category")!=family or not floor_row.get("supported")
+                                        or floor_row.get("companella_pending")
+                                        or interpret_vibro(floor_row)["vibro_display_status"]!="clean"):
+                                    raise ValueError("diagnostic Dan-1 floor classification unresolved")
+                                floor_request=prepare_request(timeline,notes,floor_od,clock,
+                                    chart_category=family,profile_modifiers=play.get("modifiers"))
+                                floor_simulation=judge.judge(floor_request)
+                            except (OSError,ValueError,TypeError,KeyError,ArithmeticError) as exc:
+                                result["diagnostic_dan1_floor_failure"]=str(exc)
+                            else:
+                                result.update(status="diagnostic_simulated",credit_eligible=False,
+                                    od=floor_od,od_source="diagnostic_positive_subdan1_floor_v1",
+                                    chart_category=family,raw_dan=floor_row["primary"]["raw_dan"],
+                                    simulation=floor_simulation,
+                                    diagnostic_dan1_floor={"bootstrap_raw_dan":raw,
+                                        "assigned_label":"1","reference_od":floor_od,
+                                        "ordinary_reference_od_assigned":False,
+                                        "credit_eligible":False})
+                                continue
                         # A bootstrap OD is not an assigned reference OD.
                         # Keep the actual score invalid for accreditation;
                         # rejudge only as an explicit what-if at OD9.
