@@ -332,7 +332,8 @@ def full_geometry(chart, *, sort_policy="stable"):
                     policy, decimal_evidence or quantization, row_clock)
 
 
-def validate_full_markers(timeline, geometry, *, diagnostics=None):
+def validate_full_markers(timeline, geometry, *, diagnostics=None,
+                          corroborated_early_misses=frozenset()):
     """Validate native marker ownership; judgment uses raw inputs, not markers."""
     counts = {"ignored_mine_markers": 0, "ignored_roll_drop_markers": 0,
               "native_hold_drop_markers": 0, "ignored_lift_markers": 0,
@@ -370,7 +371,8 @@ def validate_full_markers(timeline, geometry, *, diagnostics=None):
             raise ValueError("unmatched replay marker")
     from .replay_hold_association import associate_hold_markers
     try:
-        associations = associate_hold_markers(timeline, geometry, diagnostics=diagnostics)
+        associations = associate_hold_markers(timeline, geometry, diagnostics=diagnostics,
+                                             corroborated_early_misses=corroborated_early_misses)
     except ValueError:
         if diagnostics is not None:
             # Preserve the v5 nearest-span diagnostic for the failing marker.
