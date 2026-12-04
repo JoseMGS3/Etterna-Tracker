@@ -127,12 +127,12 @@ def verify_v2_inventory(timeline, geometry, v2_text, *, allow_early_hold_overlap
     hold_overlap = {k for k in overlap if source[k] == 2}
     if hold_overlap and not allow_early_hold_overlap:
         raise ValueError("historical hold press/miss overlap unsupported")
-    # Require every associated press to be earlier than the native 180 ms
-    # window, with a 1 ms guard. The complete V2 miss inventory corroborates
+    # Require every associated press to be outside the native 180 ms
+    # window on either side, with a 1 ms guard. The complete V2 miss inventory corroborates
     # this for ordinary holds; never infer a judgment from proximity alone.
-    if any(not all(math.isfinite(p) and p < -.181 for p in presses[k])
+    if any(not all(math.isfinite(p) and abs(p) > .181 for p in presses[k])
            for k in hold_overlap):
-        raise ValueError("hold press/miss overlap is not exclusively early")
+        raise ValueError("hold press/miss overlap is not exclusively outside native window")
     return {"policy":"native_v2_miss_corroboration_v1",
             "source_heads":len(source), "v2_heads":len(v2),
             "misses":len(misses), "hold_markers":sum(input_h.values()),
@@ -212,7 +212,9 @@ def verify_early_hold_misses(timeline, geometry, chart, v2_text):
                    for c in r["miss_candidates"])}
     if used != heads:
         raise ValueError("early hold overlap not fully explained by expiry")
-    return counts,diagnostics,{"policy":"native_v2_early_hold_miss_v1",
+    return counts,diagnostics,{"policy":("native_v2_outside_window_hold_miss_v1"
+        if any(p>0 for x in v2["press_miss_overlap"] for p in x["offsets"])
+        else "native_v2_early_hold_miss_v1"),
         "chart_key":timeline.header.chart_key, "v2":v2,
         "all_event_clock":all_clock,"native_miss_window_ms":180,
         "guard_ms":1,"credit_eligible":False}
@@ -255,12 +257,20 @@ def recover_historical_sm(timeline, geometry, chart, v2_text):
         bpms={0:pairs[1][1], **dict(pairs[1:])}
     else:
         raise ValueError("historical SM BPM pattern unsupported")
-    # A unique row offset must be established using the current source.
+    # Require a unique reference mapping. A zero-offset match may still have
+    # a different recorded song origin (constant-BPM case only).
     recovery=recover_native_row_offset(timeline,geometry)
     if recovery is None:
-        raise ValueError("historical SM requires unique nonzero row translation")
-    delta=recovery.evidence["offset_rows"]
-    if delta<=0:
+        if policy!="historical_sm_constant_bpm_v1" or not _all_references_match(timeline,geometry,0):
+            raise ValueError("historical SM requires a unique row translation")
+        delta=0
+        row_evidence={"offset_rows":0,"matching_offsets":[0],
+                      "policy":"unchanged_full_typed_references"}
+        policy="historical_sm_header_origin_v1"
+    else:
+        delta=recovery.evidence["offset_rows"]
+        row_evidence=recovery.evidence
+    if delta<0:
         raise ValueError("historical SM negative translation unsupported")
     h=timeline.header
     if not math.isfinite(h.song_offset) or not math.isfinite(h.rate) or h.rate<=0:
@@ -290,7 +300,7 @@ def recover_historical_sm(timeline, geometry, chart, v2_text):
     all_clock=_all_event_clock(timeline,recovered)
     diag={}
     validate_full_markers(timeline,recovered,diagnostics=diag)
-    return recovered,audit,{"policy":policy,"row_offset":recovery.evidence,
+    return recovered,audit,{"policy":policy,"row_offset":row_evidence,
         "chart_key":h.chart_key,"header_song_offset_seconds":h.song_offset,
         "bpms":sorted(bpms.items()),"all_event_clock":all_clock,
         "v2":v2,"hold_associations":diag.get("hold_marker_associations",[]),
