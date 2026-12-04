@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 import math
+import zlib
 from .replay_clock import invalid_score_modifiers, clock_residuals
 from .replay_events import load_input_timeline, inspect_timeline, canonicalize_cross_lane_order
 from .replay_geometry import full_geometry, validate_full_markers
@@ -188,7 +189,7 @@ def evaluate_invalid_sources(root,play,chart,candidates,engine,judge):
         source=dict(candidate,variants=[],source_ambiguous=False,od_ambiguous=False)
         try:
             result=evaluate_invalid(root,play,source,engine,judge)
-        except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError) as exc:
+        except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
             failures.append({"variant_key":key,"reason":str(exc)})
             continue
         trials.append(dict(result,variant_key=key))
