@@ -312,7 +312,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                         # Each isolated trial traverses the ordinary pilot again,
                         # including source, clock, marker, input, OD and judge gates.
                         # Single-candidate trials cannot recurse into this branch.
-                        from .replay_variant_trials import collect_variant_trials
+                        from .replay_variant_trials import collect_variant_trials, select_best_accuracy
                         trials = []
                         for candidate, _, _ in prepared:
                             isolated = {"scores":[p for p in plays if p["chart_key"]==ck],
@@ -327,8 +327,20 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                         except ValueError as failure:
                             result["variant_trial_failure"] = str(failure)
                             raise exc from failure
+                        selection=select_best_accuracy(ranges)
+                        selected=selection["selected_trial"]
+                        # This is the chosen displayed performance, not a
+                        # verified historical identity or issued player credit.
                         result.update(status="simulated_ambiguous_variant",
                                       variant_evidence=ranges,
+                                      variant_selection={k:v for k,v in selection.items()
+                                                         if k!="selected_trial"},
+                                      selected_simulation=selected["simulation"],
+                                      selected_raw_dan=selected["raw_dan"],
+                                      selected_variant_key=selected["variant_key"],
+                                      selected_chart_category=selected["chart_category"],
+                                      selected_od=selected["od"],
+                                      policy_selected_for_future_credit=True,
                                       credit_eligible=False)
                         continue
                 if (chart.get("key_source") == "osu_native_key_stable_v1"
@@ -860,6 +872,8 @@ def summarize_results(results, *, full, lifts_disabled=False):
     if full:
         ambiguous = [r for r in results.values() if r["status"] == "simulated_ambiguous_variant"]
         summary["ambiguous_variant_scores"] = len(ambiguous)
+        summary["policy_selected_variant_scores"] = sum(
+            "variant_selection" in r for r in ambiguous)
         summary["ambiguous_variant_trials"] = sum(
             len(r["variant_evidence"]["variant_simulations"]) for r in ambiguous)
         good = [r for r in results.values() if r["status"] == "simulated"]
