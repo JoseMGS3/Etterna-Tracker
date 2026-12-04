@@ -218,10 +218,11 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             if blocked:
                 result.update(status="invalid", invalid_modifiers=blocked, credit_eligible=False)
                 if full:
-                    from .replay_invalid_theory import evaluate_invalid
+                    from .replay_invalid_theory import evaluate_invalid_sources
                     try:
-                        result["theoretical_dan"]=evaluate_invalid(
-                            root,play,report["charts"].get(ck),engine,judge)
+                        result["theoretical_dan"]=evaluate_invalid_sources(
+                            root,play,report["charts"].get(ck),
+                            report.get("replay_candidates",{}).get(ck),engine,judge)
                     except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
                         result["theoretical_dan_unavailable"]=str(exc)
                 continue
