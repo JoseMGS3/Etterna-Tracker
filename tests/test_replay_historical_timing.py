@@ -7,7 +7,7 @@ from dataclasses import replace
 from tracker.replay_events import InputHeader, InputEvent, InputMarker, InputTimeline
 from tracker.replay_geometry import Geometry
 from tracker.replay_historical_timing import (
-    _chart_key, recover_historical_sm, verify_v2_inventory)
+    _chart_key, recover_historical_sm, verify_v2_inventory, verify_msvc_v2)
 from tracker.vendor.stepmania_timing import SSCWarpTiming
 
 
@@ -26,7 +26,7 @@ class HistoricalTimingTests(unittest.TestCase):
         actual = SSCWarpTiming(bpms=[(r/48,b) for r,b in bpms.items()],
                               stops=[],delays=[],warps=[],offset=-.25)
         base = SSCWarpTiming(bpms=[(0,120)],stops=[],delays=[],warps=[],offset=0)
-        old_rows=[(0,192),(1,240)]
+        old_rows=[(0,192),(1,240),(2,480)]
         current=fixture_geometry([(c,r+192) for c,r in old_rows],base)
         historical=fixture_geometry(old_rows,actual)
         key=_chart_key(historical,bpms)
@@ -34,9 +34,11 @@ class HistoricalTimingTests(unittest.TestCase):
         events=(InputEvent(0,True,actual.seconds(4)+.01,192,.01,1,3),
                 InputEvent(0,False,actual.seconds(4)+.03,192,.03,1,3),
                 InputEvent(1,True,actual.seconds(5)+.02,240,.02,1,3),
-                InputEvent(1,False,actual.seconds(5)+.04,240,.04,1,3))
+                InputEvent(1,False,actual.seconds(5)+.04,240,.04,1,3),
+                InputEvent(2,True,actual.seconds(10)+.01,480,.01,1,3),
+                InputEvent(2,False,actual.seconds(10)+.03,480,.03,1,3))
         timeline=InputTimeline(h,events,())
-        v2="192 0.010000 0\n240 0.020000 1\n"
+        v2="192 0.010000 0\n240 0.020000 1\n480 0.010000 2\n"
         with TemporaryDirectory() as temp:
             p=Path(temp)/"test.sm"
             timing="0=-120,4=120,8=240" if segmented else "0=120"
@@ -44,7 +46,8 @@ class HistoricalTimingTests(unittest.TestCase):
                          ";\n#NOTES:dance-single::Challenge:1:0,0,0,0,0:\n"
                          "0000\n0000\n0000\n0000,\n"
                          "0000\n0000\n0000\n0000,\n"
-                         "1000\n0100\n0000\n0000;\n",encoding="utf-8")
+                         "1000\n0100\n0000\n0000,\n"
+                         "0000\n0000\n0010\n0000;\n",encoding="utf-8")
             chart={"format":"sm","path":str(p),"chart_index":0,
                    "file_sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
             recovered,audit,evidence=recover_historical_sm(timeline,current,chart,v2)
@@ -52,10 +55,10 @@ class HistoricalTimingTests(unittest.TestCase):
                              if segmented else "historical_sm_constant_bpm_v1")
             self.assertFalse(evidence["credit_eligible"])
             self.assertEqual(evidence["row_offset"]["offset_rows"],192)
-            self.assertEqual(evidence["all_event_clock"]["references"],4)
+            self.assertEqual(evidence["all_event_clock"]["references"],6)
             self.assertLess(audit["global_corrected_max_abs_ms"],.001)
             self.assertEqual(recovered.anchors,historical.anchors)
-            self.assertEqual(current.anchors.keys(),{(0,384),(1,432)})
+            self.assertEqual(current.anchors.keys(),{(0,384),(1,432),(2,672)})
             # Corrupt release timing: press-only clock would pass.
             wrong=replace(timeline,events=(events[0],replace(events[1],song_seconds=events[1].song_seconds+.002),*events[2:]))
             with self.assertRaisesRegex(ValueError,"all-event clock"):
@@ -87,6 +90,41 @@ class HistoricalTimingTests(unittest.TestCase):
                     "48 1.000000 0\n48 1.000000 0\n96 0.010000 1\n"):
             with self.assertRaises(ValueError):
                 verify_v2_inventory(timeline,geo,bad)
+
+    def test_msvc_v2_requires_exact_key_and_header(self):
+        # Two equal-time timing points invoke the MSVC candidate. The
+        # simple tie has a deterministic last BPM of 120.
+        from tracker.replay_geometry import osu_objects
+        from tracker.replay_msvc_sort import MSVC_POLICY
+        from tracker.replay_osu_clock import osu_bpms, sections
+        text=("osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n"
+              "[TimingPoints]\n0,400,4,2,0,100,1,0\n0,500,4,2,0,100,1,0\n"
+              "[HitObjects]\n64,192,1000,1,0,0:0:0:0:\n"
+              "192,192,1500,1,0,0:0:0:0:\n")
+        clocks=[]
+        anchors,holds,notes,objects=osu_objects(text,clock_out=clocks,sort_policy=MSVC_POLICY)
+        geo=Geometry(anchors=anchors,notes=notes,mines=set(),rolls={},holds=holds,
+                     head_delta_ms=0,tail_delta_ms=0,row_clock=clocks[0])
+        bpms=osu_bpms(sections(text)["TimingPoints"],sort_policy=MSVC_POLICY)
+        key=_chart_key(geo,bpms)
+        h=InputHeader(key,"S",1,-1,0,"nomods",0,3)
+        row0=next(r for c,r in anchors if c==0)
+        row1=next(r for c,r in anchors if c==1)
+        timeline=InputTimeline(h,(InputEvent(0,True,anchors[0,row0]+.15,row0,.15,1,3),
+                                  InputEvent(1,True,anchors[1,row1]+.01,row1,.01,1,3)),
+                               (InputMarker("miss",row0,0,1,3),))
+        v2=f"{row0} 1.000000 0\n{row1} 0.010000 1\n"
+        with TemporaryDirectory() as temp:
+            p=Path(temp)/"test.osu"
+            p.write_text(text,encoding="utf-8")
+            chart={"format":"osu","path":str(p),
+                   "file_sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
+            audit,proof=verify_msvc_v2(timeline,geo,chart,v2)
+            self.assertFalse(proof["credit_eligible"])
+            self.assertLess(audit["global_corrected_max_abs_ms"],.001)
+            self.assertEqual(len(proof["v2"]["press_miss_overlap"]),1)
+            with self.assertRaisesRegex(ValueError,"ChartKey"):
+                verify_msvc_v2(replace(timeline,header=replace(h,chart_key="wrong")),geo,chart,v2)
 
 
 if __name__=="__main__":
