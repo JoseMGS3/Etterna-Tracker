@@ -791,6 +791,27 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     if (diagnostic_only and play.get("valid") is False
                             and verdict["od_source"] == "fallback_outside_dan_range"):
                         result.update(status="diagnostic_pending", credit_eligible=False)
+                        # A bootstrap OD is not an assigned reference OD.
+                        # Keep the actual score invalid for accreditation;
+                        # rejudge only as an explicit what-if at OD9.
+                        if (played.get("category") in ("rice","ln","hybrid")
+                                and interpret_vibro(played)["vibro_display_status"]=="clean"
+                                and verdict["reference_od"]==9.0):
+                            try:
+                                request=prepare_request(timeline,notes,9.0,clock,
+                                    chart_category=played["category"],
+                                    profile_modifiers=play.get("modifiers"))
+                                estimate=judge.judge(request)
+                            except (OSError,ValueError,TypeError,KeyError,ArithmeticError) as exc:
+                                result["theoretical_od9_failure"]=str(exc)
+                            else:
+                                result["theoretical_od9"]={
+                                    "policy":"unassigned_reference_od9_what_if_v1",
+                                    "od_is_assigned":False,"credit_eligible":False,
+                                    "player_dan_credit":None,
+                                    "simulation":estimate,
+                                    "chart_category":played["category"],
+                                    "raw_chart_dan":played["primary"]["raw_dan"]}
                 raise ValueError("reference OD unresolved")
             row = verdict["rate_verdicts"].get(format(rate, ".15g"))
             categories = ("rice", "ln", "hybrid") if full else ("rice",)
