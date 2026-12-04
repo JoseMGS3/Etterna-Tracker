@@ -272,11 +272,29 @@ def resolve_chart(index, key, *, normalizer=normalize, candidate_sink=None):
     if not four:
         return "non_4k", None, []
     successes, errors = [], []
+    checked, missing = [], []
     for entry in four:
         try:
-            successes.append(normalizer(entry))
+            item=normalizer(entry)
+            successes.append(item)
+            checked.append(entry)
         except (OSError, ValueError, KeyError, TypeError, IndexError, NotImplementedError) as exc:
             errors.append(f"{entry.path}: {exc}")
+            if isinstance(exc,FileNotFoundError) and not Path(entry.path).exists():
+                missing.append(entry)
+    # Do not turn incomplete normal resolution into an exhaustive source
+    # set. Permit a separate non-accrediting replay trial only if every
+    # missing path has an exact metadata twin with the same song-directory
+    # and filename at another cached location. No disk walk or title search.
+    if candidate_sink is not None and successes and errors and len(missing)==len(errors):
+        def alias_of(a,b):
+            return (Path(a.path).parts[-2:]==Path(b.path).parts[-2:]
+                    and all(getattr(a,f)==getattr(b,f) for f in (
+                        "chart_key","chart_name","description","difficulty","meter",
+                        "title","artist","stepstype","index_error")))
+        if all(any(alias_of(a,b) for b in checked) for a in missing):
+            candidate_sink[key]=[dict(c,stale_cache_alias_paths=sorted(a.path for a in missing))
+                                 for c in successes]
     if not successes:
         return "unresolved", None, errors
     # Preserve all independently normalized candidates for replay-only
