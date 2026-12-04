@@ -23,7 +23,7 @@ def audit_inventory(timeline, v2_text, *, key_count=4):
             if len(a) not in (3,4):
                 raise ValueError("invalid recorded H")
             c,row,subtype=int(a[2]),int(a[1]),int(a[3]) if len(a)==4 else 0
-            if not 0<=c<key_count or row<0 or subtype not in (0,1):
+            if not 0<=c<key_count:
                 raise ValueError("invalid recorded H reference")
             drops[c,row,subtype]+=1
             continue
