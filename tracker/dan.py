@@ -209,11 +209,12 @@ def synthetic_osu(notes, points, od):
 
 
 class DanEngine(Engine):
-    def estimate(self, source, od, rate):
+    def estimate(self, source, od, rate, *, theoretical_rate=False):
         kind, original, points, notes = source
         text = original if kind == "original_osu" else synthetic_osu(notes, points, od)
         self.process.stdin.write(json.dumps({"osu_text": text, "expected_notes": notes,
-            "od": od, "rate": rate, "adjust_vibro": True}, allow_nan=False) + "\n")
+            "od": od, "rate": rate, "adjust_vibro": True,
+            **({"theoretical_rate":True} if theoretical_rate else {})}, allow_nan=False) + "\n")
         self.process.stdin.flush()
         line = self.process.stdout.readline()
         if not line:
@@ -224,7 +225,26 @@ class DanEngine(Engine):
         if (result.get("version") != VERSION or result.get("upstream_revision") != UPSTREAM_REV
                 or result.get("rate") != rate or result.get("od") != od):
             raise ValueError("unexpected Dan worker response")
+        if theoretical_rate and (result.get("theoretical_rate") is not True or
+                                 result.get("classifier_rate")!=rate):
+            raise ValueError("exact theoretical rate not corroborated")
         return result
+
+    def estimate_theoretical(self, source, od, rate):
+        import os
+        value=os.environ.get("MANIAHUB_THEORETICAL_RATE_ENGINE")
+        if not value:
+            raise ValueError("exact theoretical rate engine not configured")
+        path=Path(value).resolve(strict=True)
+        if path==self.path:
+            raise ValueError("theoretical engine must be separate from ordinary engine")
+        meta=json.loads(path.with_suffix(path.suffix+".json").read_text(encoding="utf-8"))
+        if (meta.get("policy")!="isolated_exact_theoretical_rate_v1" or
+                meta.get("upstream_revision")!=UPSTREAM_REV or
+                meta.get("binary_sha256")!=file_digest(path)):
+            raise ValueError("theoretical engine binary manifest differs")
+        with DanEngine(path) as worker:
+            return worker.estimate(source,od,rate,theoretical_rate=True)
 
 
 class DanStateCache(StateCache):
@@ -290,7 +310,12 @@ class CachedDanEngine:
         return result
 
 
-def classify_one(chart, rates, engine):
+    def estimate_theoretical(self, source, od, rate):
+        # Separate engine and provenance; do not share ordinary Dan cache.
+        return self.engine.estimate_theoretical(source,od,rate)
+
+
+def classify_one(chart, rates, engine, *, theoretical_rates=False):
     source = chart_source(chart)
     initial = None
     if source[0] == "original_osu":
@@ -321,7 +346,13 @@ def classify_one(chart, rates, engine):
     for rate in sorted(set(rates) - {1.0}):
         label = format(rate, ".15g")
         if not supported_rate(rate):
-            errors[label] = "outside supported interval: 0.4 < rate < 2.5"
+            if not theoretical_rates or not math.isfinite(rate) or rate<=0:
+                errors[label] = "outside supported interval: 0.4 < rate < 2.5"
+                continue
+            try:
+                verdicts[label]=engine.estimate_theoretical(source,od,rate)
+            except (OSError,ValueError,TypeError,KeyError,ArithmeticError) as exc:
+                errors[label]=str(exc)
             continue
         try:
             verdicts[label] = engine.estimate(source, od, rate)
