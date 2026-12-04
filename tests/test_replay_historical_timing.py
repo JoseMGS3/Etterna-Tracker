@@ -126,6 +126,34 @@ class HistoricalTimingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"ChartKey"):
                 verify_msvc_v2(replace(timeline,header=replace(h,chart_key="wrong")),geo,chart,v2)
 
+    def test_same_rows_different_header_origin(self):
+        # The source is unchanged in row geometry, but its file offset is
+        # different from the historical InputData origin.
+        base=SSCWarpTiming(bpms=[(0,150)],stops=[],delays=[],warps=[],offset=-.507958)
+        actual=SSCWarpTiming(bpms=[(0,150)],stops=[],delays=[],warps=[],offset=-.436)
+        rows=[(0,0),(1,48)]
+        geometry=fixture_geometry(rows,base)
+        key=_chart_key(geometry,{0:150})
+        header=InputHeader(key,"S",1,-.436,0,"nomods",0,3)
+        timeline=InputTimeline(header,(InputEvent(0,True,.446,0,.01,1,3),
+                                        InputEvent(0,False,.466,0,.03,1,3),
+                                        InputEvent(1,True,.856,48,.02,1,3),
+                                        InputEvent(1,False,.876,48,.04,1,3)),())
+        with TemporaryDirectory() as temp:
+            path=Path(temp)/"fixture.sm"
+            path.write_text("#TITLE:Test;\n#OFFSET:-0.507958;\n#BPMS:0=150;\n"
+                            "#NOTES:dance-single::Challenge:1:0,0,0,0,0:\n"
+                            "1000\n0100\n0000\n0000;\n",encoding="utf-8")
+            chart={"format":"sm","path":str(path),"chart_index":0,
+                   "file_sha256":hashlib.sha256(path.read_bytes()).hexdigest()}
+            recovered,audit,proof=recover_historical_sm(
+                timeline,geometry,chart,"0 0.010000 0\n48 0.020000 1\n")
+            self.assertEqual(proof["policy"],"historical_sm_header_origin_v1")
+            self.assertEqual(proof["row_offset"]["offset_rows"],0)
+            self.assertEqual(recovered.anchors,fixture_geometry(rows,actual).anchors)
+            self.assertLess(audit["global_corrected_max_abs_ms"],.001)
+            self.assertFalse(proof["credit_eligible"])
+
 
 if __name__=="__main__":
     unittest.main()
