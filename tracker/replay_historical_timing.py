@@ -22,16 +22,22 @@ from .vendor import chart_loader as loader
 from .vendor.stepmania_timing import SSCWarpTiming, note_row, FAST_BPM_WARP
 
 
-def _head_types(geometry):
-    if geometry.mines or geometry.rolls:
+def _head_types(geometry, *, allow_unhit_mines=False):
+    if (geometry.mines and not allow_unhit_mines) or geometry.rolls:
         raise ValueError("historical candidate requires tap/hold source")
     return {k: 2 if k in geometry.holds else 1 for k in geometry.anchors}
 
 
-def _chart_key(geometry, bpms, *, lifts=False):
+def _chart_key(geometry, bpms, *, lifts=False, include_mines=False):
     rows = {}
-    for (col, row), kind in _head_types(geometry).items():
+    for (col, row), kind in _head_types(geometry,allow_unhit_mines=include_mines).items():
         rows.setdefault(row, [0]*4)[col] = kind
+    if include_mines:
+        for col,row in geometry.mines:
+            cells=rows.setdefault(row,[0]*4)
+            if cells[col]:
+                raise ValueError("mine overlaps source head")
+            cells[col]=4
     if lifts:
         for col, row in geometry.lifts:
             cells = rows.setdefault(row, [0]*4)
@@ -61,14 +67,16 @@ def read_score_v2(root, timeline):
     return read_text(path)
 
 
-def verify_v2_inventory(timeline, geometry, v2_text, *, allow_early_hold_overlap=False):
+def verify_v2_inventory(timeline, geometry, v2_text, *, allow_early_hold_overlap=False,
+                        allow_unhit_mines=False):
     """Complete typed inventory, exact misses/H multiset and hit offsets.
 
     V2 has no identity header. Caller binds the file to the score key; its
     complete agreement with InputData and source is required. Miss sentinel
     1.000000 is corroboration, not a replacement for physical input.
     """
-    source = _head_types(geometry)
+    source = _head_types(geometry,allow_unhit_mines=allow_unhit_mines)
+    mine_release_refs=0
     if not source:
         raise ValueError("empty historical inventory")
     misses = Counter()
@@ -77,6 +85,11 @@ def verify_v2_inventory(timeline, geometry, v2_text, *, allow_early_hold_overlap
         if event.nearest_row < 0:
             continue
         key = event.column, event.nearest_row
+        if allow_unhit_mines and event.note_type==4 and key in geometry.mines:
+            if event.is_press:
+                raise ValueError("unhit mine proof requires release-only references")
+            mine_release_refs+=1
+            continue
         if (source.get(key) != event.note_type or
                 (event.note_type == 2 and event.note_subtype != 0)):
             raise ValueError("historical event reference differs")
@@ -138,17 +151,23 @@ def verify_v2_inventory(timeline, geometry, v2_text, *, allow_early_hold_overlap
             "misses":len(misses), "hold_markers":sum(input_h.values()),
             "press_miss_overlap":[{"column":c,"row":r,"offsets":presses[c,r]}
                                   for c,r in sorted(overlap)],
+            **({"source_unhit_mines":len(geometry.mines),
+                "verified_mine_release_references":mine_release_refs} if allow_unhit_mines else {}),
             "v2_sha256":hashlib.sha256(v2_text.encode("utf-8")).hexdigest(),
             "credit_eligible":False}
 
 
-def _all_event_clock(timeline, geometry):
+def _all_event_clock(timeline, geometry, *, allow_unhit_mines=False):
     h = timeline.header
     errors = []
     for e in timeline.events:
         if e.nearest_row < 0:
             continue
-        expected = geometry.anchors[e.column,e.nearest_row]
+        key=e.column,e.nearest_row
+        if allow_unhit_mines and e.note_type==4 and key in geometry.mines and not e.is_press:
+            expected=geometry.row_clock.seconds(e.nearest_row/48)
+        else:
+            expected = geometry.anchors[key]
         residual = (e.song_seconds-e.nearest_offset_seconds*h.rate
                     +h.global_offset*h.rate-expected)*1000
         if not math.isfinite(residual) or abs(residual)>1:
@@ -188,11 +207,13 @@ def verify_early_hold_misses(timeline, geometry, chart, v2_text):
             raise ValueError("early hold SM lifts unsupported")
     else:
         raise ValueError("early hold source format unsupported")
-    if _chart_key(geometry,bpms) != timeline.header.chart_key:
+    allow_mines=chart["format"]=="sm" and bool(geometry.mines)
+    if _chart_key(geometry,bpms,include_mines=allow_mines) != timeline.header.chart_key:
         raise ValueError("early hold ChartKey differs")
     if not _all_references_match(timeline,geometry,0):
         raise ValueError("early hold reference mismatch")
-    v2 = verify_v2_inventory(timeline,geometry,v2_text,allow_early_hold_overlap=True)
+    v2 = verify_v2_inventory(timeline,geometry,v2_text,allow_early_hold_overlap=True,
+                             allow_unhit_mines=allow_mines)
     heads = frozenset((p["column"],p["row"]) for p in v2["press_miss_overlap"]
                       if (p["column"],p["row"]) in geometry.holds)
     if not heads or len(heads) != len(v2["press_miss_overlap"]):
@@ -201,7 +222,7 @@ def verify_early_hold_misses(timeline, geometry, chart, v2_text):
                             lift_rows=geometry.lifts)
     if not clock_passes(clock):
         raise ValueError("early hold clock not passed")
-    all_clock = _all_event_clock(timeline,geometry)
+    all_clock = _all_event_clock(timeline,geometry,allow_unhit_mines=allow_mines)
     diagnostics = {}
     counts = validate_full_markers(timeline,geometry,diagnostics=diagnostics,
                                    corroborated_early_misses=heads)
