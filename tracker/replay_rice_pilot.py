@@ -514,6 +514,20 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     result["constant_osu_recovery"] = evidence
                     diagnostic_only = True
                     result["credit_eligible"] = False
+            if (full and chart["format"] == "osu" and isinstance(geometry,str)
+                    and geometry == "chart normalization warnings"):
+                from .replay_quick_recovery import recover_zero_duration_osu
+                from .replay_historical_timing import read_score_v2
+                try:
+                    recovered,audit,evidence = recover_zero_duration_osu(
+                        root,timeline,chart,read_score_v2(root,timeline))
+                except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                    result["zero_duration_osu_failure"] = str(exc)
+                else:
+                    geometry,historical_clock = recovered,audit
+                    result["zero_duration_osu_recovery"] = evidence
+                    diagnostic_only = True
+                    result["credit_eligible"] = False
             if (full and chart["format"] == "sm" and isinstance(geometry,str)
                     and geometry == "chart normalization warnings"):
                 from .replay_quick_recovery import recover_orphan_sm_tails
@@ -795,7 +809,7 @@ def summarize_results(results, *, full, lifts_disabled=False):
                        quick_recovery_diagnostic_simulations=dict(Counter(
                            r[k]["policy"] for r in results.values()
                            for k in ("diagnostic_source_recovery","constant_osu_recovery",
-                                     "orphan_sm_tail_recovery")
+                                     "orphan_sm_tail_recovery","zero_duration_osu_recovery")
                            if r["status"] == "diagnostic_simulated" and k in r)),
                        osu_exact_collision_diagnostic_simulations=sum(
                            r["status"] == "diagnostic_simulated" and "osu_exact_collision_recovery" in r
