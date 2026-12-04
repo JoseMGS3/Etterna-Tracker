@@ -213,9 +213,14 @@ mod tests {
     #[test]
     fn matches_public_dan_calc_entrypoint() {
         for holds in [false, true] {
-            for rate in [0.41, 0.45, 0.75, 1.0, 1.25, 1.5, 2.0, 2.2, 2.49] {
+            let mut rates=vec![0.41, 0.45, 0.75, 1.0, 1.25, 1.5, 2.0, 2.2, 2.49];
+            if dan_core::labels::rate_or_one(Some(3.0))==3.0 {
+                rates.extend([0.39,0.4,2.5,3.0]);
+            }
+            for rate in rates {
                 let mut req = fixture(holds);
                 req.rate = rate;
+                req.theoretical_rate = !supported_rate(rate);
                 let reference = dan_calc::estimate(&req.osu_text, &dan_calc::Options {
                     rate, ..Default::default()
                 }).unwrap();
