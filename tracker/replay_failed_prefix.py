@@ -11,36 +11,36 @@ from .replay_events import load_input_timeline, inspect_timeline, canonicalize_c
 from .replay_geometry import full_geometry, validate_full_markers
 from .replay_historical_timing import read_score_v2
 from .replay_inventory import audit_inventory
-from .replay_native_row_offset import _all_references_match, _source_note_type
+from .replay_native_row_offset import _all_references_match, _source_note_type, recover_native_row_offset
 from .replay_judge import prepare_request
 from .vibro import interpret_vibro
 
 
-def observed_prefix(timeline, geometry, heads):
-    """Pair chart heads by lane and choose only complete, observed components.
+def safe_neutral_prefix(timeline):
+    """Keep the last neutral boundary before the first inconsistent key history.
 
-    All chart objects remain in the judge request, including future objects.
-    Only the specified note indices contribute to reported partial accuracy.
-    Never manufacture a release for a failed play that ended with keys held.
+    Cross-lane sorting is allowed only inside the retained prefix. A later
+    out-of-order event can constrain the observation boundary, never extend it.
     """
-    if geometry.rolls:
-        raise ValueError("partial roll semantics not verified")
-    if not _all_references_match(timeline,geometry,0):
-        raise ValueError("partial replay typed references differ")
-    validate_full_markers(timeline,geometry)
-    if any(_source_note_type(geometry,k) is None or
-           _source_note_type(geometry,k)[0]!=typ for k,(_,typ) in heads.items()):
-        raise ValueError("recorded failed heads differ from source")
-    diag=inspect_timeline(timeline,4)
-    if diag["backwards_events"]:
-        timeline=canonicalize_cross_lane_order(timeline)
-        diag=inspect_timeline(timeline,4)
-    if any(diag[k] for k in ("duplicate_presses","orphan_releases",
-                             "outside_columns","outside_marker_columns")):
-        raise ValueError("partial input state inconsistent")
+    previous={}
     down=set()
+    cut=len(timeline.events)
     neutral=0
-    for i,e in enumerate(timeline.events,1):
+    for i,e in enumerate(timeline.events):
+        p=previous.get(e.column)
+        if p is not None and e.song_seconds<p[1]:
+            cut=p[0]
+            break
+        if not 0<=e.column<4 or (e.column in down)==e.is_press:
+            cut=i
+            break
+        if e.is_press:
+            down.add(e.column)
+        else:
+            down.remove(e.column)
+        previous[e.column]=(i,e.song_seconds)
+    down=set()
+    for i,e in enumerate(timeline.events[:cut],1):
         if e.is_press:
             down.add(e.column)
         else:
@@ -48,10 +48,123 @@ def observed_prefix(timeline, geometry, heads):
         if not down:
             neutral=i
     if not neutral:
-        raise ValueError("no recorded neutral input boundary")
+        raise ValueError("no clean recorded neutral boundary before input fault")
     prefix=replace(timeline,events=timeline.events[:neutral])
+    prefix=canonicalize_cross_lane_order(prefix)
+    omitted=timeline.events[neutral:]
+    end=min([prefix.events[-1].song_seconds]+[e.song_seconds for e in omitted])
+    return prefix,neutral,end,{"policy":"clean_neutral_prefix_before_input_fault_v1",
+                              "first_fault_cut_index":cut,"omitted_events":len(omitted),
+                              "earliest_omitted_song_seconds":min((e.song_seconds for e in omitted),default=None)}
+
+
+def validate_partial_source(timeline,geometry,heads,*,allow_recovery=False):
+    """Validate every recorded reference; never infer unplayed heads."""
+    proof={}
+    if not _all_references_match(timeline,geometry,0):
+        if not allow_recovery:
+            raise ValueError("partial replay typed references differ")
+        recovery=recover_native_row_offset(timeline,geometry)
+        if recovery is None:
+            raise ValueError("partial replay typed references differ")
+        shift=recovery.evidence["offset_rows"]
+        timeline=recovery.timeline
+        heads={(c,r+shift):v for (c,r),v in heads.items()}
+        proof["native_row_offset_recovery"]=recovery.evidence
+    if any(_source_note_type(geometry,k) is None or
+           _source_note_type(geometry,k)[0]!=typ for k,(_,typ) in heads.items()):
+        raise ValueError("recorded failed heads differ from source")
+    if allow_recovery:
+        errors=[]
+        h=timeline.header
+        for e in timeline.events:
+            if e.nearest_row<0:
+                continue
+            k=e.column,e.nearest_row
+            expected=geometry.anchors.get(k)
+            if expected is None:
+                if geometry.row_clock is None:
+                    raise ValueError("partial reference clock missing")
+                expected=geometry.row_clock.seconds(e.nearest_row/48)
+            residual=(e.song_seconds-e.nearest_offset_seconds*h.rate+
+                      h.global_offset*h.rate-expected)*1000
+            if not math.isfinite(residual) or abs(residual)>1:
+                raise ValueError("partial recovered all-event clock exceeds 1ms")
+            errors.append(abs(residual))
+        if not errors:
+            raise ValueError("partial recovered reference clock empty")
+        proof["all_event_clock"]={"references":len(errors),"max_abs_ms":max(errors)}
+    try:
+        validate_full_markers(timeline,geometry)
+    except ValueError as prior:
+        if not allow_recovery:
+            raise
+        # Source-independent audit_inventory already checked the exact X/H
+        # multiset and V2 hit offsets. Only V2-confirmed missed ordinary
+        # holds with exclusively outside-window presses can own expiry H.
+        presses=defaultdict(list)
+        for e in timeline.events:
+            if e.is_press and e.nearest_row>=0:
+                presses[e.column,e.nearest_row].append(e)
+        early=frozenset(k for k,(o,typ) in heads.items() if
+            o==1 and typ==2 and k in geometry.holds and presses[k] and
+            all(e.note_type==2 and e.note_subtype==0 and
+                abs(e.nearest_offset_seconds)>.181 for e in presses[k]))
+        if not early:
+            raise
+        marker_diag={}
+        validate_full_markers(timeline,geometry,diagnostics=marker_diag,
+                              corroborated_early_misses=early)
+        used={(r["column"],r["head_row"]) for r in marker_diag.get("hold_marker_associations",[])
+              if any(c.get("head_press_nonhit_v2") and c["head_row"]==r["head_row"]
+                     for c in r["miss_candidates"])}
+        if used!=early:
+            raise ValueError("partial early hold overlap not fully explained") from prior
+        proof["early_hold_miss_corroboration"]={"policy":"partial_v2_outside_window_hold_miss_v1",
+                    "heads":[list(k) for k in sorted(early)],
+                    "hold_associations":marker_diag["hold_marker_associations"]}
+    return timeline,heads,proof
+
+
+def observed_prefix(timeline, geometry, heads, *, allow_recovery=False):
+    """Pair chart heads by lane and choose only complete, observed components.
+
+    All chart objects remain in the judge request, including future objects.
+    Only the specified note indices contribute to reported partial accuracy.
+    Never manufacture a release for a failed play that ended with keys held.
+    """
+    if geometry.rolls and not allow_recovery:
+        raise ValueError("partial roll semantics not verified")
+    timeline,heads,recovery_proof=validate_partial_source(timeline,geometry,heads,
+                                                         allow_recovery=allow_recovery)
+    diag=inspect_timeline(timeline,4)
+    try:
+        if diag["backwards_events"]:
+            timeline=canonicalize_cross_lane_order(timeline)
+            diag=inspect_timeline(timeline,4)
+        if any(diag[k] for k in ("duplicate_presses","orphan_releases",
+                                 "outside_columns","outside_marker_columns")):
+            raise ValueError("partial input state inconsistent")
+        down=set()
+        neutral=0
+        for i,e in enumerate(timeline.events,1):
+            if e.is_press:
+                down.add(e.column)
+            else:
+                down.remove(e.column)
+            if not down:
+                neutral=i
+        if not neutral:
+            raise ValueError("no recorded neutral input boundary")
+        prefix=replace(timeline,events=timeline.events[:neutral])
+        observed_song_end=prefix.events[-1].song_seconds
+    except ValueError:
+        if not allow_recovery:
+            raise
+        prefix,neutral,observed_song_end,order_proof=safe_neutral_prefix(timeline)
+        recovery_proof["input_prefix_recovery"]=order_proof
     h=timeline.header
-    observed_end=(prefix.events[-1].song_seconds+h.global_offset*h.rate)*1000
+    observed_end=(observed_song_end+h.global_offset*h.rate)*1000
     # One second in the slower of chart and play time is deliberately
     # conservative. The worker separately verifies its actual judge windows.
     guard=1000*max(1.,h.rate,1./h.rate)
@@ -68,8 +181,24 @@ def observed_prefix(timeline, geometry, heads):
         if len(notes)!=len(anchors):
             raise ValueError("partial lane head counts differ")
         for (start,i),(ms,row) in zip(notes,anchors):
-            if not math.isfinite(start-ms) or abs(start-ms)>1.000001:
-                raise ValueError("partial source head pairing exceeds 1ms")
+            delta=abs(start-ms)
+            if not math.isfinite(delta):
+                raise ValueError("partial source head pairing not finite")
+            if delta>1.000001:
+                # OSU raw endpoints are independently quantized by the
+                # full-geometry validator. Check the specific local row.
+                quant=geometry.local_row_quantization.get("heads",{})
+                valid_local=(allow_recovery and geometry.row_clock is not None
+                    and geometry.geometry_policy in ("osu_local_row_quantization","osu_typed_source_v2_v1")
+                    and quant.get("count")==len(geometry.notes)
+                    and quant.get("over_half_local_row")==0)
+                if valid_local:
+                    neighbor=row-1 if ms>start and row>0 else row+1
+                    bound=abs(geometry.row_clock.seconds(neighbor/48)*1000-ms)/2
+                    valid_local=delta<=bound+.001
+                if not valid_local:
+                    raise ValueError("partial source head pairing exceeds 1ms")
+                recovery_proof["head_pairing_policy"]="verified_osu_half_local_row_v1"
             indices[i]=(c,row)
     # A missing earlier recorded head is not assumed to be a miss. End the
     # selected prefix at the first such head or the observation boundary.
@@ -96,7 +225,12 @@ def observed_prefix(timeline, geometry, heads):
         complete=True
     else:
         complete=False
-    return prefix,selected,{"policy":"failed_observed_prefix_v1",
+    if geometry.rolls:
+        if any(geometry.notes[i][2] is not None for i,k in indices.items() if k in geometry.rolls):
+            raise ValueError("partial roll not represented as tap head")
+        recovery_proof["roll_policy"]="flattened_roll_heads_only_v1"
+        recovery_proof["selected_roll_heads"]=sum(indices[i] in geometry.rolls for i in selected)
+    return prefix,selected,{"policy":"failed_observed_prefix_v1",**recovery_proof,
                             "observed_end_ms":observed_end,"guard_ms":guard,
                             "prefix_boundary_ms":boundary,
                             "recorded_events_used":neutral,
@@ -122,16 +256,23 @@ def simulate_failed(root,play,chart,candidates,engine,judge):
         raise ValueError("failed play geometry modifier unsupported")
     inventory,heads=audit_inventory(t,read_score_v2(root,t))
     resolution={}
-    if not chart or chart.get("source_ambiguous") or chart.get("od_ambiguous"):
-        if not candidates or any(c.get("stale_cache_alias_paths") for c in candidates):
-            raise ValueError("failed play source unresolved")
-        from .replay_recovery import prepare_candidates,resolve_candidates
-        chart,geometry=resolve_candidates(prepare_candidates(candidates),t,resolution,play=play)
-    else:
-        geometry=full_geometry(chart)
+    try:
+        if not chart or chart.get("source_ambiguous") or chart.get("od_ambiguous"):
+            if not candidates or any(c.get("stale_cache_alias_paths") for c in candidates):
+                raise ValueError("failed play source unresolved")
+            from .replay_recovery import prepare_candidates,resolve_candidates
+            source,geometry=resolve_candidates(prepare_candidates(candidates),t,resolution,play=play)
+        else:
+            source,geometry=chart,full_geometry(chart)
+        return judge_partial(play,t,source,geometry,heads,resolution,engine,judge)
+    except (ValueError,OSError,TypeError,KeyError,ArithmeticError,IndexError) as prior:
+        return recover_failed(root,play,t,chart,candidates,heads,engine,judge,str(prior))
+
+
+def judge_partial(play,t,chart,geometry,heads,resolution,engine,judge,*,allow_recovery=False):
     if chart.get("chart_key")!=t.header.chart_key:
         raise ValueError("failed play source key differs")
-    prefix,indices,proof=observed_prefix(t,geometry,heads)
+    prefix,indices,proof=observed_prefix(t,geometry,heads,allow_recovery=allow_recovery)
     clock=clock_residuals(prefix,geometry.anchors,mine_rows=geometry.mines,lift_rows=geometry.lifts)
     verdict=classify_one(chart,{play["rate"]},engine)
     row=verdict["rate_verdicts"].get(format(play["rate"],".15g"))
@@ -147,3 +288,53 @@ def simulate_failed(root,play,chart,candidates,engine,judge):
                 chart_category=row["category"],od=verdict["reference_od"],
                 simulation=simulation,full_attempt=False,credit_eligible=False,
                 player_dan_credit=None,theoretical_dan_credit=None)
+
+
+def recover_failed(root,play,t,chart,candidates,heads,engine,judge,prior):
+    """Retry deterministic source models without changing successful v2 paths."""
+    from .replay_msvc_sort import MSVC_POLICY
+    from .replay_cached_timing import prepare_cached_geometry
+    sources=[chart] if chart and not chart.get("source_ambiguous") and not chart.get("od_ambiguous") else candidates or []
+    failures=[]
+    successes=[]
+    seen=set()
+    for c in sources:
+        key=c["file_sha256"],c["chart_index"]
+        if key in seen:
+            continue
+        seen.add(key)
+        source=dict(c,variants=[],source_ambiguous=False,od_ambiguous=False)
+        methods=[("ordinary_geometry",lambda: (full_geometry(source),{}))]
+        if source["format"]=="osu":
+            methods.extend([
+                ("msvc_geometry",lambda:(full_geometry(source,sort_policy=MSVC_POLICY),{})),
+                ("cached_geometry",lambda:prepare_cached_geometry(root,source)),
+                ("cached_source_rows",lambda:prepare_cached_geometry(root,source,source_rows=True))])
+        for method,run in methods:
+            try:
+                geo,evidence=run()
+                if evidence and abs(t.header.song_offset-evidence["cache_song_offset"])>.00000051:
+                    raise ValueError("partial cache header offset differs")
+                # Source-row pairing for cached geometry is kept strict:
+                # the full source proof must not silently change endpoints.
+                out=judge_partial(play,t,source,geo,heads,
+                      {"policy":"failed_recovery_candidate_v1","method":method,"source_proof":evidence},
+                      engine,judge,allow_recovery=True)
+            except (ValueError,OSError,TypeError,KeyError,ArithmeticError,IndexError) as exc:
+                failures.append({"file_sha256":key[0],"method":method,"reason":str(exc)})
+                continue
+            successes.append((key,geo,out))
+            break
+    if not successes:
+        raise ValueError(prior+"; recovery: "+("; ".join(
+            f["method"]+": "+f["reason"] for f in failures) or "no known source"))
+    first=successes[0]
+    if any(g!=first[1] or out["od"]!=first[2]["od"] or
+           out["chart_category"]!=first[2]["chart_category"] or
+           out["simulation"]!=first[2]["simulation"] for _,g,out in successes[1:]):
+        raise ValueError(prior+"; distinct validated failed-play source candidates")
+    chosen=min(successes,key=lambda x:(x[0][0],str(x[0][1])))[2]
+    chosen["recovery_audit"]={"prior_failure":prior,"failed_trials":failures,
+                             "successful_source_count":len(successes),
+                             "historical_identity_confirmed":False}
+    return chosen
