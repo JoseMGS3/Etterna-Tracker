@@ -40,7 +40,7 @@ def theoretical_credit_4k(*, chart_dan, side, simulation, primary_tile=None,
             "raw_chart_dan":chart_dan,"exclusion_reason":exclusion_reason,
             "credit_eligible":False,"player_dan_credit":None,
             "theoretical_dan_credit":None,"theoretical_dan_credit_range":None}
-    if not od_assigned or not full_attempt:
+    if not od_assigned or not full_attempt or simulation.get("full_attempt") is False:
         result["reason"]="unassigned OD or partial attempt"
         return result
     # Only fully validated physical-input simulations, not a V2 estimate.
