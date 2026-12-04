@@ -731,8 +731,38 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                         timeline = projected
                         result["input_edge_recovery"] = evidence
             # Check the clock/timeline before invoking the Dan engine.
-            prepare_request(timeline, notes, 8, clock, chart_category="rice",
-                            profile_modifiers=play.get("modifiers"))
+            try:
+                prepare_request(timeline, notes, 8, clock, chart_category="rice",
+                                profile_modifiers=play.get("modifiers"))
+            except ValueError as input_error:
+                if full and str(input_error)=="unsupported input sequence":
+                    # Separate recorded-judgment audit: do not turn a V2
+                    # inventory into a physical-input simulation or credit.
+                    from .replay_recorded_v2 import audit_recorded_v2, fixed_tap_estimate
+                    from .replay_historical_timing import read_score_v2
+                    try:
+                        proof,offsets,misses=audit_recorded_v2(
+                            timeline,geometry,chart,read_score_v2(root,timeline))
+                    except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:
+                        result["recorded_v2_failure"]=str(exc)
+                    else:
+                        result["recorded_v2_evidence"]=proof
+                        try:
+                            if geometry_key not in verdicts:
+                                verdicts[geometry_key]=classify_one(chart,rates[ck],engine)
+                            vd=verdicts[geometry_key]
+                            if isinstance(vd,str):
+                                raise ValueError(vd)
+                            vr=vd["rate_verdicts"].get(format(rate,".15g"))
+                            if (vd["od_source"].startswith("fallback") or not vr or
+                                    vr["category"]!="rice" or
+                                    interpret_vibro(vr)["vibro_display_status"]!="clean"):
+                                raise ValueError("fixed tap estimate requires resolved clean rice classification")
+                            result["recorded_v2_tap_estimate"]=fixed_tap_estimate(
+                                offsets,misses,vd["reference_od"],rate)
+                        except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:
+                            result["recorded_v2_tap_estimate_unavailable"]=str(exc)
+                raise
             if geometry_key not in verdicts:
                 try:
                     verdicts[geometry_key] = classify_one(chart, rates[ck], engine)
@@ -835,6 +865,11 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r.get("hold_markers_outside_associated_span", 0) for r in good),
                        hold_markers_overriding_other_span=sum(
                            r.get("hold_markers_overriding_other_span", 0) for r in good),
+                       recorded_v2_evidence_counts=dict(Counter(
+                           r["recorded_v2_evidence"]["policy"] for r in results.values()
+                           if "recorded_v2_evidence" in r)),
+                       recorded_v2_fixed_tap_estimates=sum(
+                           "recorded_v2_tap_estimate" in r for r in results.values()),
                        cache_inventory_diagnostic_simulations=sum(
                            r["status"] == "diagnostic_simulated" and
                            ("cache_inventory_recovery" in r or
