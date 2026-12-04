@@ -44,9 +44,15 @@ class EarlyHoldMissTests(unittest.TestCase):
             self.assertEqual(proof["all_event_clock"]["references"],4)
             self.assertEqual(timeline.events,events)
             self.assertEqual(timeline.markers,markers)
+            late_events=(events[0],events[1],
+                         InputEvent(0,True,1.181158,0,.181158,2,0),
+                         InputEvent(0,False,1.200,0,.200,2,0),*events[2:])
+            _,_,late_proof=verify_early_hold_misses(
+                replace(timeline,events=late_events),geometry,chart,v2)
+            self.assertEqual(late_proof["policy"],"native_v2_outside_window_hold_miss_v1")
             # In-window press still fails even when V2 claims a miss.
             wrong=replace(timeline,events=(replace(events[0],song_seconds=.9,nearest_offset_seconds=-.1),*events[1:]))
-            with self.assertRaisesRegex(ValueError,"not exclusively early"):
+            with self.assertRaisesRegex(ValueError,"not exclusively outside native window"):
                 verify_early_hold_misses(wrong,geometry,chart,v2)
             with self.assertRaisesRegex(ValueError,"V2 miss inventory"):
                 verify_early_hold_misses(timeline,geometry,chart,v2.replace("1.000000","-.275000"))
