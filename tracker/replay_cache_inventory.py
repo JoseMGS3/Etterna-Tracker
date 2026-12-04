@@ -16,7 +16,11 @@ import struct
 
 from .replay_cached_timing import read_cache_row, cache_bpms
 from .replay_geometry import Geometry, full_geometry
-from .replay_historical_timing import _chart_key, read_score_v2
+from .replay_historical_timing import _chart_key, read_score_v2, _all_event_clock, verify_v2_inventory
+from .replay_native_row_offset import _all_references_match
+from .replay_geometry import validate_full_markers
+from .replay_clock import clock_residuals
+from .replay_origin import clock_passes
 from .replay_quick_recovery import _check_source, _finish
 from .replay_osu_clock import native_stoi, sections
 from .vendor.stepmania_timing import SSCWarpTiming
@@ -134,7 +138,9 @@ def recover_cache_inventory(root,timeline,chart,v2_text):
     mapper=RelativeRows(bpms)
     replay=typed_v2(v2_text)
     replay_masks=_masks(replay)
-    if _key_from_typed(replay,bpms)!=timeline.header.chart_key:
+    replay_key=_key_from_typed(replay,bpms)
+    repartition=replay_key!=timeline.header.chart_key
+    if repartition and chart["format"]!="osu":
         raise ValueError("cache inventory replay ChartKey differs")
     h=timeline.header
     if not math.isfinite(h.song_offset):
@@ -142,6 +148,7 @@ def recover_cache_inventory(root,timeline,chart,v2_text):
     clock=SSCWarpTiming(bpms=[(r/48,b) for r,b in bpms.items()],
                          stops=[],delays=[],warps=[],offset=h.song_offset)
     source=defaultdict(list)
+    omitted=[]
     original=None
     if chart["format"]=="sm":
         # The SM fallback is deliberately tap-only, constant BPM.
@@ -167,13 +174,23 @@ def recover_cache_inventory(root,timeline,chart,v2_text):
         for line in data["HitObjects"]:
             a=line.split(",")
             x,ms,kind=native_stoi(a[0]),native_stoi(a[2]),native_stoi(a[3])
-            if not 0<=x<512 or (kind!=128 and not(kind&1 and not kind&128)):
+            if not 0<=x<512:
+                raise ValueError("cache inventory unsupported OSU lane")
+            if kind==132 and repartition:
+                # NotesLoaderOSU accepts exact 128 holds or bit-1 taps;
+                # exact 132 is neither. Only omit this known object type.
+                tail=native_stoi(a[5])
+                if tail<=ms:
+                    raise ValueError("invalid omitted type132 duration")
+                omitted.append((x//128,ms,tail))
+                continue
+            if kind!=128 and not(kind&1 and not kind&128):
                 raise ValueError("cache inventory unsupported OSU object")
             tail=native_stoi(a[5]) if kind==128 else None
             if tail is not None and tail<=ms:
                 raise ValueError("cache inventory unsupported hold duration")
             objects.append((x//128,ms,tail))
-        if not objects or Counter(objects)!=Counter(tuple(n) for n in chart["notes"]):
+        if not objects or Counter(objects+omitted)!=Counter(tuple(n) for n in chart["notes"]):
             raise ValueError("cache inventory source endpoints differ from import")
         first_ms=min(ms for c,ms,t in objects)
         if abs(first_ms/1000+h.song_offset)>.00000051:
@@ -182,7 +199,15 @@ def recover_cache_inventory(root,timeline,chart,v2_text):
         for c,ms,t in objects:
             source[c].append((mapper.row((ms-first_ms)/1000),ms,t))
     cache_rows,proof=cache_heads(cache["SERIALIZEDNOTEDATA"],mapper,first)
-    shifts=_compare_chords(cache_rows,replay_masks)
+    if repartition:
+        # Only the distinct chord-count failure is supported. The per-lane
+        # bijection, independent cache key and complete replay proof below
+        # remain mandatory. Do not claim a matching playback ChartKey.
+        if len(cache_rows)==len(replay_masks):
+            raise ValueError("cache inventory unexplained playback key mismatch")
+        shifts=None
+    else:
+        shifts=_compare_chords(cache_rows,replay_masks)
     cache_by_lane=defaultdict(list)
     for row,mask in cache_rows:
         for c in range(4):
@@ -208,7 +233,7 @@ def recover_cache_inventory(root,timeline,chart,v2_text):
         last_row=-1
         for (sr,ms,tail),cr,(rr,kind) in zip(src,cached,played):
             if (ms<=last_raw or rr<=last_row or kind!=(2 if tail is not None else 1)
-                    or abs(sr-cr)>1 or abs(sr-rr)>1):
+                    or abs(sr-cr)>1 or abs(sr-rr)>1 or abs(cr-rr)>1):
                 raise ValueError("cache inventory source lane/type/row differs")
             if original is not None and sr!=cr:
                 raise ValueError("cache inventory SM source row differs from cache")
@@ -239,10 +264,28 @@ def recover_cache_inventory(root,timeline,chart,v2_text):
     if original is not None and not any(k for k in source_replay):
         raise ValueError("cache inventory SM local row recovery not needed")
     policy=("sm_cache_v2_local_rows_v1" if original is not None
+            else "osu_cache_v2_chord_repartition_v1" if repartition
             else "osu_cache_v2_local_rows_v1")
     geo=Geometry(anchors,sorted(notes,key=lambda n:(n[1],n[0])),set(),{},holds,
                  head_delta,tail_delta,set(),policy,{},clock)
-    audit,evidence=_finish(timeline,geo,bpms,v2_text)
+    if repartition:
+        # The cache key has just been independently reproduced. The
+        # playback key deliberately differs; do not weaken any other gate.
+        if not _all_references_match(timeline,geo,0):
+            raise ValueError("cache repartition typed references differ")
+        v2=verify_v2_inventory(timeline,geo,v2_text)
+        audit=clock_residuals(timeline,geo.anchors)
+        if not clock_passes(audit):
+            raise ValueError("cache repartition press clock not passed")
+        all_clock=_all_event_clock(timeline,geo)
+        diag={}
+        validate_full_markers(timeline,geo,diagnostics=diag)
+        evidence={"chart_key":timeline.header.chart_key,"v2":v2,
+                  "all_event_clock":all_clock,
+                  "hold_associations":diag.get("hold_marker_associations",[]),
+                  "credit_eligible":False}
+    else:
+        audit,evidence=_finish(timeline,geo,bpms,v2_text)
     evidence.update(proof,policy=policy,source_cache_row_shifts=dict(source_cache),
                     source_replay_row_shifts=dict(source_replay),
                     cache_replay_chord_shifts=shifts,
@@ -251,5 +294,9 @@ def recover_cache_inventory(root,timeline,chart,v2_text):
                     source_sha256=chart["file_sha256"],
                     osu_raw_endpoints_preserved=original is None,
                     historical_tail_identity_proven=False,
-                    maximum_source_head_row_difference=1)
+                    maximum_source_head_row_difference=1,
+                    cache_chart_key=timeline.header.chart_key,playback_chart_key=replay_key,
+                    playback_key_matches=not repartition,
+                    cache_chord_count=len(cache_rows),playback_chord_count=len(replay_masks),
+                    omitted_type132=omitted)
     return geo,audit,evidence
