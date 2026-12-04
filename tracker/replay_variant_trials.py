@@ -6,6 +6,7 @@ yield this diagnostic status. A failed parser/marker/OD gate is not proof
 that a source is historically impossible.
 """
 import math
+from datetime import datetime
 
 from .chart_variant import variant_key
 
@@ -64,11 +65,19 @@ def collect_variant_trials(trials):
             "raw_dan_range":interval(a["raw_dan"] for a in accepted)}
 
 
-def select_best_accuracy(evidence):
+def replay_concordance(trial):
+    """Comparable residuals only; missing evidence never wins a tie."""
+    values=(trial.get("clock", {}).get("global_corrected_max_abs_ms"),
+            trial.get("geometry_max_delta_ms"), trial.get("geometry_tail_max_delta_ms"))
+    return tuple(values) if all(isinstance(v,(int,float)) and math.isfinite(v) and v>=0
+                                for v in values) else None
+
+
+def select_best_accuracy(evidence, recent_scores=()):
     """Project policy: highest category-specific accuracy, not source identity.
 
     Keep the complete audit and choose only among fully validated trials.
-    Exact ties use the stable variant key, never input order or Raw Dan.
+    Exact ties use replay concordance, independent recent evidence, then key.
     This does not issue player credit (the aggregation phase is separate).
     """
     trials=evidence["variant_simulations"]
@@ -81,9 +90,46 @@ def select_best_accuracy(evidence):
     metric="accuracy_v1_percent" if category=="rice" else "accuracy_v2_percent"
     if any(not math.isfinite(t["simulation"][metric]) for t in trials):
         raise ValueError("nonfinite variant accuracy")
-    chosen=min(trials,key=lambda t:(-t["simulation"][metric],t["variant_key"]))
-    return {"policy":"maximum_category_accuracy_v1","metric":metric,
+    maximum=max(t["simulation"][metric] for t in trials)
+    tied=[t for t in trials if t["simulation"][metric]==maximum]
+    count=len(tied)
+    criterion="category_accuracy" if count==1 else "stable_variant_key"
+    reference=None
+    if len(tied)>1 and all(replay_concordance(t) is not None for t in tied):
+        best=min(replay_concordance(t) for t in tied)
+        tied=[t for t in tied if replay_concordance(t)==best]
+        if len(tied)==1:
+            criterion="replay_concordance"
+    if len(tied)>1:
+        keys={t["variant_key"] for t in tied}
+        recent=[]
+        for score_key,r in recent_scores:
+            # Only independently resolved ordinary simulations, never policy
+            # selections or diagnostics. Require matching chart/category/OD.
+            if (r.get("status")!="simulated" or r.get("source_resolution")!="unique_clock_candidate"
+                    or r.get("variant_key") not in keys
+                    or any(r.get(f)!=tied[0].get(f) for f in ("chart_key","chart_category","od"))
+                    or r.get("credit_eligible") is False):
+                continue
+            try:
+                when=datetime.fromisoformat(r["date_time"])
+            except (KeyError,TypeError,ValueError):
+                continue
+            # Etterna profile timestamps are local, without timezones.
+            if when.tzinfo is not None:
+                continue
+            recent.append((when,score_key,r["variant_key"]))
+        if recent:
+            newest=max(x[0] for x in recent)
+            newest_records=[x for x in recent if x[0]==newest]
+            if len({x[2] for x in newest_records})==1:
+                _,reference,key=min(newest_records)
+                tied=[t for t in tied if t["variant_key"]==key]
+                criterion="recent_independent_score"
+    chosen=min(tied,key=lambda t:t["variant_key"])
+    return {"policy":"maximum_category_accuracy_v2","metric":metric,
+            "tie_breaker":criterion,"recent_reference_score_key":reference,
             "variant_key":chosen["variant_key"],"source_identity_resolved":False,
             "selected_accuracy_percent":chosen["simulation"][metric],
-            "ties":sum(t["simulation"][metric]==chosen["simulation"][metric] for t in trials),
+            "ties":count,
             "selected_trial":chosen}
