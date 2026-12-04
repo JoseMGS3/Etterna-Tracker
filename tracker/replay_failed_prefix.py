@@ -161,8 +161,17 @@ def observed_prefix(timeline, geometry, heads, *, allow_recovery=False, source_p
     except ValueError:
         if not allow_recovery:
             raise
-        prefix,neutral,observed_song_end,order_proof=safe_neutral_prefix(timeline)
-        recovery_proof["input_prefix_recovery"]=order_proof
+        from .replay_edges import recover_failed_preroll
+        try:
+            kept,edge=recover_failed_preroll(timeline,geometry.notes)
+        except ValueError:
+            prefix,neutral,observed_song_end,order_proof=safe_neutral_prefix(timeline)
+            recovery_proof["input_prefix_recovery"]=order_proof
+        else:
+            prefix,selected,proof=observed_prefix(kept,geometry,heads,
+                allow_recovery=True,source_proof=source_proof)
+            proof.update(recovery_proof,input_edge_recovery=edge)
+            return prefix,selected,proof
     h=timeline.header
     observed_end=(observed_song_end+h.global_offset*h.rate)*1000
     # One second in the slower of chart and play time is deliberately
