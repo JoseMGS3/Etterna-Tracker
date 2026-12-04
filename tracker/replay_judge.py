@@ -28,11 +28,15 @@ def scoring_mode(chart_category):
     raise ValueError("missing or unsupported chart classification")
 
 
-def prepare_request(timeline, notes, od, clock, *, chart_category, profile_modifiers=None):
+def prepare_request(timeline, notes, od, clock, *, chart_category, profile_modifiers=None,
+                    theoretical_rate=False):
     scoring_mode(chart_category)
     header = timeline.header
-    if not (math.isfinite(header.rate) and 0.4 < header.rate < 2.5):
+    ordinary_rate=math.isfinite(header.rate) and 0.4 < header.rate < 2.5
+    if not ordinary_rate and not (theoretical_rate and math.isfinite(header.rate) and header.rate>0):
         raise ValueError("unsupported rate")
+    if theoretical_rate and ordinary_rate:
+        raise ValueError("theoretical rate flag requires out-of-interval rate")
     if not math.isfinite(od) or not 0 <= od <= 10:
         raise ValueError("invalid OD")
     if invalid_score_modifiers(profile_modifiers, header.modifiers):
@@ -52,6 +56,7 @@ def prepare_request(timeline, notes, od, clock, *, chart_category, profile_modif
         "chart_category": chart_category,
         "rate": header.rate, "od": od, "global_offset": header.global_offset,
         "header_modifiers": header.modifiers, "profile_modifiers": profile_modifiers,
+        **({"theoretical_rate":True} if theoretical_rate else {}),
         "notes": list(notes),
         "events": [{"column": e.column, "is_press": e.is_press,
                     "song_seconds": e.song_seconds} for e in timeline.events],
@@ -106,6 +111,8 @@ def validate_response(request, result):
         raise ValueError("unexpected replay judge version")
     if "error" in result:
         raise ValueError(result["error"])
+    if bool(result.get("theoretical_rate")) != bool(request.get("theoretical_rate")):
+        raise ValueError("theoretical replay rate policy differs")
     counts = result.get("counts")
     mode = scoring_mode(request["chart_category"])
     indices=request.get("partial_note_indices")
