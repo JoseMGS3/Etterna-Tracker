@@ -216,7 +216,14 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
         try:
             blocked = invalid_score_modifiers(play.get("modifiers"))
             if blocked:
-                result.update(status="invalid", invalid_modifiers=blocked)
+                result.update(status="invalid", invalid_modifiers=blocked, credit_eligible=False)
+                if full:
+                    from .replay_invalid_theory import evaluate_invalid
+                    try:
+                        result["theoretical_dan"]=evaluate_invalid(
+                            root,play,report["charts"].get(ck),engine,judge)
+                    except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
+                        result["theoretical_dan_unavailable"]=str(exc)
                 continue
             if full and str(play.get("grade") or "").strip().casefold() in ("failed","grade_failed"):
                 result.update(status="failed", reason="native grade Failed",
@@ -286,6 +293,14 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             chosen_geometry = None
             geometry_key = ck
             candidates = report.get("replay_candidates", {}).get(ck)
+            # Stale cache paths may be omitted only for an explicitly
+            # non-creditable diagnostic trial; never establish eligibility.
+            if candidates and any(c.get("stale_cache_alias_paths") for c in candidates):
+                if diagnostic_only and play.get("valid") is False:
+                    result["stale_cache_alias_diagnostic"]=sorted({
+                        p for c in candidates for p in c.get("stale_cache_alias_paths",[])})
+                else:
+                    candidates=None
             if full and candidates and (not chart or chart.get("source_ambiguous") or chart.get("od_ambiguous")):
                 from .replay_recovery import prepare_candidates, resolve_candidates
                 if ck not in candidate_cache:
@@ -826,9 +841,9 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                                     profile_modifiers=play.get("modifiers"))
                                 estimate=judge.judge(request)
                             except (OSError,ValueError,TypeError,KeyError,ArithmeticError) as exc:
-                                result["theoretical_od9_failure"]=str(exc)
+                                result["diagnostic_od9_failure"]=str(exc)
                             else:
-                                result["theoretical_od9"]={
+                                result["diagnostic_od9"]={
                                     "policy":"unassigned_reference_od9_what_if_v1",
                                     "od_is_assigned":False,"credit_eligible":False,
                                     "player_dan_credit":None,
