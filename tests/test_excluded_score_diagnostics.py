@@ -124,3 +124,22 @@ class ExcludedScoreDiagnosticsTests(unittest.TestCase):
         projected,_,proof=project_original(original,g,"FailImmediateContinue",heads)
         self.assertEqual(projected.events,t.events)
         self.assertEqual(proof["input_edge_recovery"]["excluded_referenced_events"],0)
+
+    def test_missing_source_scope_requires_corroborated_extra_lane_hit(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            save=root/"Save"
+            inp=save/"InputData"/"S"
+            v2=save/"ReplaysV2"/"S"
+            inp.parent.mkdir(parents=True)
+            v2.parent.mkdir()
+            inp.write_text("X S 1 -1 0 nomods 0 3\n4 1 1.01 0 .01 1 3\n4 0 1.04 0 .04 1 3\n")
+            play={"chart_status":"missing_chart","chart_key":"X","score_key":"S","rate":1.,
+                  "replay_paths":{"InputData":str(inp)}}
+            v2.write_text("0 .01 4\n")
+            evidence=non_4k_scope(root,play)
+            self.assertEqual(evidence["corroborated_extra_columns"],[4])
+            self.assertEqual(evidence["observed_minimum_keys"],5)
+            v2.write_text("0 .03 4\n")
+            self.assertIsNone(non_4k_scope(root,play))
+            self.assertIsNone(non_4k_scope(root,dict(play,chart_status="matched_cache")))
