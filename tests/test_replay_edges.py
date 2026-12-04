@@ -2,7 +2,7 @@ import os
 import unittest
 from dataclasses import replace
 from tracker.replay_events import InputHeader, InputEvent, InputTimeline, InputMarker
-from tracker.replay_edges import recover_isolated_edges, input_anomaly_details
+from tracker.replay_edges import recover_isolated_edges, input_anomaly_details, recover_failed_preroll
 from tracker.replay_judge import prepare_request, ReplayJudge
 
 H = InputHeader("X","S",1,0,0,"nomods",0,3)
@@ -164,3 +164,14 @@ class IsolatedEdgesTests(unittest.TestCase):
                             InputTimeline(h,initial_release+PREFIX+BODY+SUFFIX,()),NOTES)
                         self.assertEqual(audit["initial_release_count"],1)
                         self.assertEqual(worker.judge(req(recovered.events)),worker.judge(req(BODY)))
+
+    def test_failed_preroll_keeps_open_ending_and_original_times(self):
+        t=InputTimeline(H,(event(3,False,-5000),)+PREFIX+BODY[:-1],MARKS)
+        fixed,proof=recover_failed_preroll(t,NOTES)
+        self.assertEqual(fixed.events,BODY[:-1])
+        self.assertEqual(fixed.markers,MARKS)
+        self.assertEqual(proof["excluded_referenced_events"],0)
+        self.assertEqual(proof["held_at_end"],[1])
+        bad=replace(t,events=(replace(t.events[0],nearest_row=48),)+t.events[1:])
+        with self.assertRaises(ValueError):
+            recover_failed_preroll(bad,NOTES)
