@@ -339,3 +339,82 @@ def verify_msvc_v2(timeline, geometry, chart, v2_text):
                   "all_event_clock":all_clock,"v2":v2,
                   "hold_associations":diag.get("hold_marker_associations",[]),
                   "credit_eligible":False}
+
+
+def recover_osu_exact_tap_hold_collision(timeline, chart, v2_text):
+    """Reproduce AddHoldNote removing a coincident tap; diagnostic only.
+
+    Native NotesLoaderOSU adds taps before holds. NoteData::AddHoldNote
+    removes the existing tap at the head. Restrict this policy to exact
+    source timestamps, no other overlaps or approximate row collisions.
+    """
+    from .dan import chart_source
+    from .replay_geometry import Geometry, osu_objects, compare_geometry
+    from .replay_osu_clock import native_stoi
+    if (chart["format"]!="osu" or chart.get("source_ambiguous")
+            or chart.get("od_ambiguous") or chart.get("warnings")
+            or chart.get("zero_duration_holds")):
+        raise ValueError("unsupported collision source")
+    kind,original,_,_=chart_source(chart)
+    if kind!="original_osu":
+        raise ValueError("collision source not original OSU")
+    path=Path(chart["path"])
+    if hashlib.sha256(path.read_bytes()).hexdigest()!=chart["file_sha256"]:
+        raise ValueError("collision source changed")
+    data=sections(original)
+    raw_objects=[]
+    holds_at=Counter()
+    for line in data["HitObjects"]:
+        a=line.split(",")
+        c,h,t=native_stoi(a[0])//128,native_stoi(a[2]),native_stoi(a[3])
+        if not 0<=c<4:
+            raise ValueError("collision source lane invalid")
+        if t==128:
+            holds_at[c,h]+=1
+        raw_objects.append((line,c,h,t))
+    removed=[]
+    kept=[]
+    for line,c,h,t in raw_objects:
+        if t&1 and not t&128 and (c,h) in holds_at:
+            if holds_at[c,h]!=1 or (c,h,None) in removed:
+                raise ValueError("collision head ambiguous")
+            removed.append((c,h,None))
+        else:
+            kept.append(line)
+    if not removed:
+        raise ValueError("no exact tap/hold source collision")
+    # Preserve all other native source sections. The strict OSU parser
+    # still rejects any residual overlap, short hold or unsupported type.
+    cleaned="\n".join(original.split("[HitObjects]",1)[:1])+ "[HitObjects]\n"+"\n".join(kept)
+    clocks=[]
+    quantization={}
+    anchors,holds,notes,objects=osu_objects(cleaned,clock_out=clocks,
+                                           quantization=quantization)
+    imported=Counter(tuple(n) for n in chart["notes"])
+    if imported!=Counter([*notes,*removed]):
+        raise ValueError("collision imported inventory not exactly corroborated")
+    hd,td=compare_geometry(notes,objects,osu_quantization=quantization)
+    clock=clocks[0]
+    geometry=Geometry(anchors=anchors,notes=sorted(notes,key=lambda n:(n[1],n[0])),
+                      mines=set(),rolls={},holds=holds,head_delta_ms=hd,tail_delta_ms=td,
+                      row_clock=clock,geometry_policy="osu_exact_tap_hold_collision_v1",
+                      local_row_quantization=quantization)
+    bpms=osu_bpms(data["TimingPoints"])
+    if _chart_key(geometry,bpms)!=timeline.header.chart_key:
+        raise ValueError("collision ChartKey differs")
+    if abs(timeline.header.song_offset*1000+min(n[1] for n in notes))>1:
+        raise ValueError("collision header origin differs")
+    if not _all_references_match(timeline,geometry,0):
+        raise ValueError("collision event references differ")
+    v2=verify_v2_inventory(timeline,geometry,v2_text)
+    audit=clock_residuals(timeline,anchors)
+    if not clock_passes(audit):
+        raise ValueError("collision clock not passed")
+    all_clock=_all_event_clock(timeline,geometry)
+    diag={}
+    validate_full_markers(timeline,geometry,diagnostics=diag)
+    return geometry,audit,{"policy":"osu_exact_tap_hold_collision_v1",
+        "removed_coincident_taps":removed,"chart_key":timeline.header.chart_key,
+        "all_event_clock":all_clock,"v2":v2,
+        "hold_associations":diag.get("hold_marker_associations",[]),
+        "credit_eligible":False}
