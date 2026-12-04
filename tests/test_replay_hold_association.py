@@ -1,4 +1,6 @@
 import unittest
+from dataclasses import replace
+from tracker.replay_cached_timing import NativeForwardRowClock
 from tracker.replay_events import InputTimeline, InputHeader, InputEvent, InputMarker
 from tracker.replay_geometry import Geometry, validate_full_markers
 from tracker.vendor.stepmania_timing import SSCWarpTiming
@@ -72,3 +74,21 @@ class HoldAssociationTests(unittest.TestCase):
             self.assertEqual(counts["missed_head_expiry_markers"], 1)
             self.assertEqual(validate_full_markers(InputTimeline(header, (),
                 (hold(0,105),)), geo)["native_hold_drop_markers"], 1)
+
+
+    def test_native_forward_float_clock_hold_expiry_and_direct_drop(self):
+        # Exercise the same marker ownership branch that previously raised
+        # AttributeError in the parallel profile worker on a real replay.
+        header, geo = fixture({(0,100):108})
+        native = NativeForwardRowClock({0:200})
+        geo = replace(geo, row_clock=native,
+                      anchors={(0,100):native.seconds(100/48)},
+                      notes=[(0,native.seconds(100/48)*1000,native.seconds(108/48)*1000)])
+        counts = validate_full_markers(InputTimeline(header, (),
+            (hold(0,130), miss(0,100))), geo)
+        self.assertEqual(counts["missed_head_expiry_markers"], 1)
+        self.assertEqual(validate_full_markers(InputTimeline(header, (),
+            (hold(0,105),)), geo)["native_hold_drop_markers"], 1)
+        with self.assertRaisesRegex(ValueError, "ownership"):
+            validate_full_markers(InputTimeline(header, (),
+                (hold(0,160), miss(0,100))), geo)
