@@ -34,7 +34,10 @@ function judge(r) {
   if (!["rice", "ln", "hybrid"].includes(category))
     throw Error("missing or unsupported chart classification");
   const rate = finite(r.rate), od = finite(r.od), offset = finite(r.global_offset);
-  if (!(rate > 0.4 && rate < 2.5) || od < 0 || od > 10)
+  const ordinaryRate = rate > 0.4 && rate < 2.5;
+  const theoreticalRate = r.theoretical_rate === true;
+  if ((!ordinaryRate && !(theoreticalRate && rate > 0)) ||
+      (theoreticalRate && ordinaryRate) || od < 0 || od > 10)
     throw Error("unsupported rate or OD");
   if (typeof r.header_modifiers !== "string" ||
       (r.profile_modifiers != null && typeof r.profile_modifiers !== "string"))
@@ -79,6 +82,8 @@ function judge(r) {
   if (state !== 0) throw Error("unreleased key at end of recorded input");
   // No fabricated releases, sampled frames, sorting of input or rate division.
   const ruleset = getManiaReplayRuleset(false, category === "rice" ? [] : ["SV2"], false, rate);
+  if (theoreticalRate && ruleset.speedMultiplier !== rate)
+    throw Error("theoretical replay rate normalized unexpectedly");
   const windows = getManiaReplayHitWindows(od, ruleset);
   const partial = r.partial_note_indices;
   let selected = null;
@@ -114,6 +119,7 @@ function judge(r) {
     accuracy_v1_percent:finite(calculateReplayAccuracy(counts,"stable")),
     accuracy_v2_percent:finite(calculateReplayAccuracy(counts,"stable-scorev2")),
     ...(selected ? {partial_note_indices:partial,full_attempt:false} : {}),
+    ...(theoreticalRate ? {theoretical_rate:true} : {}),
     status:"simulated", player_dan_credit:null};
 }
 
