@@ -131,3 +131,28 @@ def canonicalize_cross_lane_order(timeline, key_count=4):
                              "outside_marker_columns", "held_at_end")):
         raise ValueError("unsupported input sequence")
     return ordered
+
+
+def inspect_same_lane_order(timeline, *, max_examples=12):
+    """Audit original file-order inversions; do not reorder physical inputs."""
+    previous={}
+    examples=[]
+    count=0
+    max_backwards=0.0
+    for i,e in enumerate(timeline.events):
+        prior=previous.get(e.column)
+        if prior is not None and e.song_seconds<prior[1].song_seconds:
+            j,p=prior
+            delta=(p.song_seconds-e.song_seconds)*1000
+            count+=1
+            max_backwards=max(max_backwards,delta)
+            if len(examples)<max_examples:
+                examples.append({"previous_index":j,"index":i,"column":e.column,
+                    "previous_song_seconds":p.song_seconds,"song_seconds":e.song_seconds,
+                    "backwards_ms":delta,"previous_is_press":p.is_press,
+                    "is_press":e.is_press,"previous_row":p.nearest_row,
+                    "row":e.nearest_row,"previous_offset_seconds":p.nearest_offset_seconds,
+                    "offset_seconds":e.nearest_offset_seconds})
+        previous[e.column]=(i,e)
+    return {"policy":"original_same_lane_order_audit_v1","count":count,
+            "max_backwards_ms":max_backwards,"examples":examples}
