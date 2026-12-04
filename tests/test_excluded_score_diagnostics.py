@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from tracker.charts import Chart,resolve_chart
 from tracker.replay_events import InputHeader,InputEvent,InputTimeline
 from tracker.replay_geometry import Geometry
-from tracker.replay_inventory import audit_inventory
+from tracker.replay_inventory import audit_inventory, non_4k_scope
 from tracker.replay_invalid_theory import project_original,remove_invalid_token,original_coordinates,original_v2_coordinates
 from tracker.vendor.stepmania_timing import SSCWarpTiming
 
@@ -107,3 +107,20 @@ class ExcludedScoreDiagnosticsTests(unittest.TestCase):
         self.assertEqual(proof["inventory_key_count"],6)
         self.assertIn((4,0),heads)
         self.assertFalse(proof["credit_eligible"])
+
+    def test_non_4k_scope_known_cache_mode_does_not_read_replay(self):
+        result=non_4k_scope(None,{"chart_status":"non_4k","non_4k_stepstypes":["dance-solo"]})
+        self.assertEqual(result["policy"],"cache_non_4k")
+        self.assertIsNone(non_4k_scope(None,{"chart_status":"matched_cache"}))
+
+    def test_invalid_mod_isolated_preroll_preserves_full_scoring_events(self):
+        t,g=self.fixture("FailImmediateContinue")
+        g=replace(g,anchors={(0,0):1.},notes=[(0,1000,None)])
+        pre=(InputEvent(1,False,-5.,-1,0.,9,3),
+             InputEvent(1,True,-5.1,-1,0.,9,3),
+             InputEvent(1,False,-4.9,-1,0.,9,3))
+        original=replace(t,events=pre+t.events)
+        _,heads=audit_inventory(original,"0 .010000 0\n")
+        projected,_,proof=project_original(original,g,"FailImmediateContinue",heads)
+        self.assertEqual(projected.events,t.events)
+        self.assertEqual(proof["input_edge_recovery"]["excluded_referenced_events"],0)
