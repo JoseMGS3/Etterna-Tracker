@@ -9,7 +9,8 @@ The input report is trusted output of Phase 3, not an arbitrary score API.
 Never mutate it, and never promote diagnostic/theoretical simulations.
 """
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -43,10 +44,17 @@ def interpolate(points,x):
 
 
 def label(raw,side):
-    level=max(1,min(17 if side=="ln" else len(LABELS),jsround(raw)))
-    d=jsround((raw-level)*1e6)/1e6
-    suffix="--" if d<-.3 else "-" if d<-.1 else "" if d<.1 else "+" if d<.3 else "++"
-    return (str(level) if side=="ln" else LABELS[level-1])+suffix
+    # Mania Tracker display bands start at the integer, not at n-0.5.
+    # Preserve the numerical credit/OD policies and the pre-existing floor.
+    scaled=jsround(raw*1e6)
+    level=max(1,min(17 if side=="ln" else len(LABELS),scaled//1000000))
+    d=scaled-level*1000000
+    suffix="--" if d<200000 else "-" if d<400000 else "" if d<600000 else "+" if d<800000 else "++"
+    if side=="ln" or level<=10:
+        name=str(level)+{1:"st",2:"nd",3:"rd"}.get(level if not 11<=level<=13 else 0,"th")
+    else:
+        name=LABELS[level-1].capitalize()
+    return name+(" "+suffix if suffix else "")
 
 
 def credited_dan(raw,accuracy,side,primary=None):
@@ -186,8 +194,12 @@ def score_clears(key,r):
             if credit is None: raise ValueError("below_bar")
             clears.append({"score_key":key,"chart_key":t["chart_key"],"variant_key":t["variant_key"],
                 "song":t.get("song",r.get("song")),"pack":t.get("pack",r.get("pack")),
-                "date_time":t.get("date_time"),"rate":t["rate"],"od":t["od"],"side":side,
-                "role":item["role"],"chart_dan":raw,"credited_dan":credit,"accuracy":acc,
+                "date_time":t.get("date_time"),"rate":t["rate"],"played_rate":t["rate"],
+                "od":t["od"],"od_source":t["od_source"],
+                "od_reference_rate":1.0 if t["od_source"] in ("estimated_at_1x","floored_to_dan1_at_1x") else None,
+                "side":side,
+                "role":item["role"],"chart_dan":raw,"chart_dan_label":label(raw,side),
+                "credited_dan":credit,"credited_dan_label":label(credit,side),"accuracy":acc,
                 "bar":.96 if side=="rc" else .97,"currency":"stable" if side=="rc" else "v2",
                 "tiles":tiles,"variant_policy_selected":r["status"]=="simulated_ambiguous_variant"})
         except (ValueError,TypeError,KeyError,ArithmeticError) as e:
@@ -297,7 +309,8 @@ def aggregate(report):
             clears=[];rejects={"score":str(e)}
         candidates.extend(clears)
         reasons.update(rejects.values())
-        audit[key]={"source_status":r.get("status"),"candidate_sides":[c["side"] for c in clears],"rejections":rejects,
+        audit[key]={"source_status":r.get("status"),"played_rate":r.get("rate"),
+                    "candidate_sides":[c["side"] for c in clears],"rejections":rejects,
                     "kept_sides":[],"repeat_rejections":{}}
     families=exact_chart_families(candidates)
     for c in candidates: c["family_key"]=families[c["chart_key"]]
@@ -307,6 +320,8 @@ def aggregate(report):
     by_side={s:[c for c in kept if c["side"]==s] for s in ("rc","ln")}
     return {"schema":"player-dan-4k-v1","policy":POLICY,"upstream_revision":REV,
             "parity_validation_pending":True,
+            "label_policy":"mania_tracker_integer_start_five_bands_v1",
+            "od_policy":"unchanged_frozen_reference_od_from_phase3",
             "identity_policy":"native_ChartKey_and_exact_selected_source_variant_per_side",
             "family_aliases":{k:v for k,v in families.items() if k!=v},
             "course_policy":"no_verified_official_course_catalog",
@@ -318,6 +333,49 @@ def aggregate(report):
               "selected_by_side":{s:len(v) for s,v in by_side.items()}},
             "ratings":{s:aggregate_side(v,s) for s,v in by_side.items()},
             "candidate_clears":candidates,"selected_clears":kept,"repeat_rejected_clears":duplicates,"score_audit":audit}
+
+
+def progression(result):
+    """Retrospective cumulative history, recomputed from ALL dated clears.
+
+    Fixed final-profile source identity and selected variant policy are
+    retrospective. No future score credit enters an earlier time point.
+    Group equal timestamps atomically; publish end-of-day snapshots.
+    Missing dates are not guessed. The final point must reproduce current
+    ratings if all candidate clears have dates.
+    """
+    by_day=defaultdict(list)
+    undated=[]
+    for c in result["candidate_clears"]:
+        try:
+            stamp=datetime.strptime(c.get("date_time") or "", "%Y-%m-%d %H:%M:%S")
+        except (ValueError,TypeError):
+            undated.append({"score_key":c["score_key"],"side":c["side"]})
+            continue
+        by_day[stamp.date().isoformat()].append((stamp,c))
+    best={}
+    points=[]
+    for day,entries in sorted(by_day.items()):
+        changed=[]
+        for stamp,c in sorted(entries,key=lambda x:(x[0],rank_key(x[1]),x[1]["side"])):
+            k=c["side"],c.get("family_key",c["chart_key"])
+            old=best.get(k)
+            if old is None or rank_key(c)<rank_key(old):
+                best[k]=c
+                changed.append({"score_key":c["score_key"],"side":c["side"],"played_rate":c["rate"],
+                                "replaces_score_key":old["score_key"] if old else None})
+        # One winner per family is equivalent to the upstream slot + family
+        # filter because each slot belongs to one fixed family.
+        kept=sorted(best.values(),key=rank_key)
+        ratings={side:aggregate_side([c for c in kept if c["side"]==side],side) for side in ("rc","ln")}
+        points.append({"date":day,"candidate_side_clears_added":len(entries),
+                       "selected_side_clears":len(kept),"changes":changed,"ratings":ratings})
+    if not undated and points and points[-1]["ratings"]!=result["ratings"]:
+        raise ValueError("history terminal ratings differ from current profile")
+    return {"policy":"cumulative_end_of_recorded_day_v1","timestamp_policy":"native_profile_wall_clock_no_timezone_inferred",
+            "identity_policy":"fixed_final_profile_family_and_variant_selection_retrospective",
+            "undated_candidate_clears":undated,"terminal_matches_current":bool(points and points[-1]["ratings"]==result["ratings"]),
+            "points":points}
 
 
 def load_report(path):
@@ -346,6 +404,7 @@ def main():
     report,digest=load_report(a.report)
     result=aggregate(report)
     result["source_report_sha256"]=digest
+    result["history"]=progression(result)
     with a.output.open("x",encoding="utf-8") as f: json.dump(result,f,ensure_ascii=True,indent=2,allow_nan=False)
     print(json.dumps({"summary":result["summary"],"ratings":result["ratings"]},indent=2))
     return 0
