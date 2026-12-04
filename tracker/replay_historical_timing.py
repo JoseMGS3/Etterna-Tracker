@@ -1,0 +1,265 @@
+"""Historical replay candidates, never automatic player-credit evidence.
+
+Etterna reference 2d706147cc4bcf95a8ceb24dc4f4129be207f803:
+Steps.cpp FillStringWithBPMs; NotesLoaderSM.cpp ProcessBPMsAndStops;
+Replay.cpp WriteReplayData; Player.cpp input recording before judgment.
+No residual fitting, modified input times, or new judgments from V2.
+"""
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from dataclasses import replace
+import hashlib
+import math
+from pathlib import Path
+
+from .replay_audit import read_text
+from .replay_clock import clock_residuals
+from .replay_geometry import simfile_objects, validate_full_markers
+from .replay_native_row_offset import recover_native_row_offset, _all_references_match
+from .replay_origin import clock_passes
+from .replay_osu_clock import f32, osu_bpms, sections
+from .vendor import chart_loader as loader
+from .vendor.stepmania_timing import SSCWarpTiming, note_row, FAST_BPM_WARP
+
+
+def _head_types(geometry):
+    if geometry.mines or geometry.rolls:
+        raise ValueError("historical candidate requires tap/hold source")
+    return {k: 2 if k in geometry.holds else 1 for k in geometry.anchors}
+
+
+def _chart_key(geometry, bpms, *, lifts=False):
+    rows = {}
+    for (col, row), kind in _head_types(geometry).items():
+        rows.setdefault(row, [0]*4)[col] = kind
+    if lifts:
+        for col, row in geometry.lifts:
+            cells = rows.setdefault(row, [0]*4)
+            if cells[col]:
+                raise ValueError("historical lift collision")
+            cells[col] = 5
+    ordered = sorted(bpms)
+    if not ordered or ordered[0] != 0:
+        raise ValueError("historical BPM origin missing")
+    pieces = []
+    for row, cells in sorted(rows.items()):
+        bpm = bpms[ordered[bisect_right(ordered, row)-1]]
+        effective = f32(f32(bpm / 60) * 60)
+        pieces.append("".join(map(str, cells)) + str(int(f32(effective + f32(.374643)))))
+    return "X" + hashlib.sha1("".join(pieces).encode("ascii")).hexdigest()
+
+
+def read_score_v2(root, timeline):
+    """Use only the score-key basename under the installation's Save."""
+    key = timeline.header.score_key
+    if not key or key in (".", "..") or Path(key).name != key or "/" in key or "\\" in key:
+        raise ValueError("invalid V2 score key")
+    directory = (Path(root).resolve() / "Save" / "ReplaysV2").resolve()
+    path = (directory / key).resolve()
+    if not path.is_relative_to(Path(root).resolve() / "Save") or path.parent != directory:
+        raise ValueError("V2 path outside Save")
+    return read_text(path)
+
+
+def verify_v2_inventory(timeline, geometry, v2_text):
+    """Complete typed inventory, exact misses/H multiset and hit offsets.
+
+    V2 has no identity header. Caller binds the file to the score key; its
+    complete agreement with InputData and source is required. Miss sentinel
+    1.000000 is corroboration, not a replacement for physical input.
+    """
+    source = _head_types(geometry)
+    if not source:
+        raise ValueError("empty historical inventory")
+    misses = Counter()
+    presses = defaultdict(list)
+    for event in timeline.events:
+        if event.nearest_row < 0:
+            continue
+        key = event.column, event.nearest_row
+        if (source.get(key) != event.note_type or
+                (event.note_type == 2 and event.note_subtype != 0)):
+            raise ValueError("historical event reference differs")
+        if event.is_press:
+            presses[key].append(event.nearest_offset_seconds)
+    for marker in timeline.markers:
+        if marker.kind == "miss":
+            key = marker.column, marker.row
+            if (source.get(key) != marker.note_type or
+                    (marker.note_type == 2 and marker.note_subtype != 0)):
+                raise ValueError("historical miss reference differs")
+            misses[key] += 1
+        elif marker.kind != "hold_drop":
+            raise ValueError("unsupported historical marker")
+    if any(n != 1 for n in misses.values()) or set(presses) | set(misses) != set(source):
+        raise ValueError("historical head inventory incomplete or contradictory")
+    v2 = {}
+    v2_h = Counter()
+    for line in v2_text.splitlines():
+        t = line.split()
+        if not t:
+            raise ValueError("empty V2 record")
+        if t[0] == "H":
+            if len(t) not in (3,4):
+                raise ValueError("invalid V2 H record")
+            v2_h[int(t[2]), int(t[1]), int(t[3]) if len(t)==4 else 0] += 1
+            continue
+        if len(t) not in (3,4):
+            raise ValueError("V2 requires full typed rows")
+        row, offset, col = int(t[0]), float(t[1]), int(t[2])
+        kind = int(t[3]) if len(t)==4 else 1
+        key = col, row
+        if key in v2 or source.get(key) != kind or not math.isfinite(offset):
+            raise ValueError("V2 row inventory differs")
+        v2[key] = offset
+    if set(v2) != set(source):
+        raise ValueError("V2 source inventory incomplete")
+    if {k for k,v in v2.items() if v==1.0} != set(misses):
+        raise ValueError("V2 miss inventory differs")
+    for k, offset in v2.items():
+        if offset != 1.0 and not any(abs(offset-p)<=.000002 for p in presses[k]):
+            raise ValueError("V2 hit offset not corroborated")
+    input_h = Counter((m.column,m.row,m.note_subtype)
+                      for m in timeline.markers if m.kind=="hold_drop")
+    if input_h != v2_h:
+        raise ValueError("V2 H inventory differs")
+    overlap = set(presses) & set(misses)
+    if any(source[k]!=1 for k in overlap):
+        raise ValueError("historical hold press/miss overlap unsupported")
+    return {"policy":"native_v2_miss_corroboration_v1",
+            "source_heads":len(source), "v2_heads":len(v2),
+            "misses":len(misses), "hold_markers":sum(input_h.values()),
+            "press_miss_overlap":[{"column":c,"row":r,"offsets":presses[c,r]}
+                                  for c,r in sorted(overlap)],
+            "v2_sha256":hashlib.sha256(v2_text.encode("utf-8")).hexdigest(),
+            "credit_eligible":False}
+
+
+def _all_event_clock(timeline, geometry):
+    h = timeline.header
+    errors = []
+    for e in timeline.events:
+        if e.nearest_row < 0:
+            continue
+        expected = geometry.anchors[e.column,e.nearest_row]
+        residual = (e.song_seconds-e.nearest_offset_seconds*h.rate
+                    +h.global_offset*h.rate-expected)*1000
+        if not math.isfinite(residual) or abs(residual)>1:
+            raise ValueError("historical all-event clock exceeds 1ms")
+        errors.append(abs(residual))
+    if not errors:
+        raise ValueError("empty historical clock")
+    return {"references":len(errors),"max_abs_ms":max(errors)}
+
+
+def recover_historical_sm(timeline, geometry, chart, v2_text):
+    """Construct a separate per-score historical geometry; fail closed.
+
+    Constant BPM uses original replay coordinates and header origin.
+    The segment candidate is limited to a single leading negative BPM
+    followed by positive segments (no stops/delays/fakes). Native SM
+    ProcessBPMsAndStops does not initialize warpstart from that leading
+    value; positive BPM segments retain their original rows. The first
+    positive BPM is extended to row zero as a diagnostic candidate.
+    Neither path is historical installation identity proof.
+    """
+    if chart["format"]!="sm" or geometry.lifts or geometry.mines or geometry.rolls:
+        raise ValueError("unsupported historical SM source")
+    if chart.get("source_ambiguous") or chart.get("od_ambiguous") or chart.get("warnings"):
+        raise ValueError("ambiguous historical SM source")
+    path = Path(chart["path"])
+    if hashlib.sha256(path.read_bytes()).hexdigest()!=chart["file_sha256"]:
+        raise ValueError("historical SM source changed")
+    data = loader.load_chart_file(path)
+    selected = [c for c in data["charts"] if c["index"]==chart["chart_index"]]
+    if len(selected)!=1:
+        raise ValueError("historical SM index unresolved")
+    raw = data.get("xdc1_sm_timing") or data
+    if any(raw.get(k) or data.get(k) for k in ("stops","delays","warps","fakes")):
+        raise ValueError("historical SM pauses or explicit warps unsupported")
+    pairs = sorted((note_row(b),f32(v)) for b,v in raw["bpms"])
+    if not pairs or pairs[0][0]!=0 or len({r for r,_ in pairs})!=len(pairs):
+        raise ValueError("historical SM BPM origin ambiguous")
+    if len(pairs)==1 and 0<pairs[0][1]<=FAST_BPM_WARP:
+        policy="historical_sm_constant_bpm_v1"
+        bpms=dict(pairs)
+    elif (len(pairs)>1 and pairs[0][1]<0
+          and all(r>0 and 0<v<=FAST_BPM_WARP for r,v in pairs[1:])):
+        policy="historical_sm_segment_timing_v1"
+        bpms={0:pairs[1][1], **dict(pairs[1:])}
+    else:
+        raise ValueError("historical SM BPM pattern unsupported")
+    # A unique row offset must be established using the current source.
+    recovery=recover_native_row_offset(timeline,geometry)
+    if recovery is None:
+        raise ValueError("historical SM requires unique nonzero row translation")
+    delta=recovery.evidence["offset_rows"]
+    if delta<=0:
+        raise ValueError("historical SM negative translation unsupported")
+    h=timeline.header
+    if not math.isfinite(h.song_offset) or not math.isfinite(h.rate) or h.rate<=0:
+        raise ValueError("invalid historical header")
+    clock=SSCWarpTiming(bpms=[(r/48,b) for r,b in bpms.items()],
+                         stops=[],delays=[],warps=[],offset=h.song_offset)
+    source_rows=loader._parse_sm_rows(selected[0]["note_data"])
+    shifted=[(beat-delta/48,symbols) for beat,symbols in source_rows
+             if any(c!="0" for c in symbols)]
+    if any(beat<0 or any(c not in "0123" for c in symbols) for beat,symbols in shifted):
+        raise ValueError("unsupported historical SM note rows")
+    anchors,mines,rolls,holds,objects,lifts=simfile_objects(shifted,clock)
+    if (set(anchors)!={(c,r-delta) for c,r in geometry.anchors}
+            or holds!={(c,r-delta):t-delta for (c,r),t in geometry.holds.items()}):
+        raise ValueError("historical SM translated source inventory differs")
+    notes=sorted([(c,head,tail) for c,head,tail,_ in objects],key=lambda n:(n[1],n[0]))
+    recovered=replace(geometry,anchors=anchors,holds=holds,notes=notes,
+                      row_clock=clock,geometry_policy=policy)
+    if _chart_key(recovered,bpms)!=h.chart_key:
+        raise ValueError("historical SM ChartKey differs")
+    if not _all_references_match(timeline,recovered,0):
+        raise ValueError("historical SM reference mismatch")
+    v2=verify_v2_inventory(timeline,recovered,v2_text)
+    audit=clock_residuals(timeline,anchors,mine_rows=mines,lift_rows=lifts)
+    if not clock_passes(audit):
+        raise ValueError("historical SM clock not passed")
+    all_clock=_all_event_clock(timeline,recovered)
+    diag={}
+    validate_full_markers(timeline,recovered,diagnostics=diag)
+    return recovered,audit,{"policy":policy,"row_offset":recovery.evidence,
+        "chart_key":h.chart_key,"header_song_offset_seconds":h.song_offset,
+        "bpms":sorted(bpms.items()),"all_event_clock":all_clock,
+        "v2":v2,"hold_associations":diag.get("hold_marker_associations",[]),
+        "credit_eligible":False}
+
+
+def verify_msvc_v2(timeline, geometry, chart, v2_text):
+    """Diagnostic-only MSVC fallback for fully corroborated tap misses."""
+    from .replay_msvc_sort import MSVC_POLICY
+    if chart["format"]!="osu":
+        raise ValueError("MSVC V2 requires OSU source")
+    raw=Path(chart["path"]).read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=chart["file_sha256"]:
+        raise ValueError("MSVC V2 source changed")
+    bpms=osu_bpms(sections(raw.decode("utf-8-sig"))["TimingPoints"],
+                  sort_policy=MSVC_POLICY)
+    # The present candidate supports the no-generated-lift identity only.
+    if _chart_key(geometry,bpms)!=timeline.header.chart_key:
+        raise ValueError("MSVC V2 ChartKey differs")
+    if abs(timeline.header.song_offset*1000+min(n[1] for n in geometry.notes))>1:
+        raise ValueError("MSVC V2 header origin differs")
+    if not _all_references_match(timeline,geometry,0):
+        raise ValueError("MSVC V2 reference mismatch")
+    v2=verify_v2_inventory(timeline,geometry,v2_text)
+    if not v2["press_miss_overlap"]:
+        raise ValueError("MSVC V2 fallback requires corroborated overlap")
+    audit=clock_residuals(timeline,geometry.anchors,mine_rows=geometry.mines,
+                          lift_rows=geometry.lifts)
+    if not clock_passes(audit):
+        raise ValueError("MSVC V2 clock not passed")
+    all_clock=_all_event_clock(timeline,geometry)
+    diag={}
+    validate_full_markers(timeline,geometry,diagnostics=diag)
+    return audit,{"policy":"native_v2_miss_corroboration_v1",
+                  "timing_policy":MSVC_POLICY,"chart_key":timeline.header.chart_key,
+                  "all_event_clock":all_clock,"v2":v2,
+                  "hold_associations":diag.get("hold_marker_associations",[]),
+                  "credit_eligible":False}
