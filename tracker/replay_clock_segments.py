@@ -79,3 +79,37 @@ def audit_clock_segments(timeline,geometry):
                   h.global_offset*h.rate-expected)*1000
         refs.append((i,e.song_seconds,e.nearest_row,e.column,residual))
     return summarize_reference_segments(refs)
+
+
+def audit_failed_clock_segments(root,play,chart):
+    """Use the exact source, native inventory and all typed references.
+    Only a failed static-clock recovery calls this reporting path.
+    """
+    from pathlib import Path
+    from types import SimpleNamespace
+    from .replay_events import load_input_timeline
+    from .replay_geometry import full_geometry
+    from .replay_historical_timing import read_score_v2
+    from .replay_inventory import audit_inventory
+    from .replay_native_row_offset import _source_note_type
+    from .replay_quick_recovery import _check_source
+    if not chart or chart.get("source_ambiguous") or chart.get("od_ambiguous"):
+        raise ValueError("segmented clock source unresolved")
+    _check_source(chart)
+    paths=play.get("replay_paths",{})
+    path=paths.get("InputDataCompressed") or paths.get("InputData")
+    if not path:
+        raise ValueError("InputData unavailable")
+    path=Path(path).resolve(strict=True)
+    if not path.is_relative_to(Path(root).resolve()/"Save"):
+        raise ValueError("input outside Save")
+    timeline=load_input_timeline(path,SimpleNamespace(**play),compressed=bool(paths.get("InputDataCompressed")))
+    _,heads=audit_inventory(timeline,read_score_v2(root,timeline))
+    geometry=full_geometry(chart)
+    if any(_source_note_type(geometry,k) is None or
+           _source_note_type(geometry,k)[0]!=typ for k,(_,typ) in heads.items()):
+        raise ValueError("segmented clock V2 heads differ from source")
+    evidence=audit_clock_segments(timeline,geometry)
+    return dict(evidence,source_sha256=chart["file_sha256"],source_chart_key=chart["chart_key"],
+                recorded_heads=len(heads),source_heads=len(geometry.notes),
+                hold_marker_ownership_not_certified=True)
