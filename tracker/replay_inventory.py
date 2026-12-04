@@ -15,7 +15,7 @@ def audit_inventory(timeline, v2_text):
     heads={}
     drops=Counter()
     others=Counter()
-    for line in v2_text.splitlines():
+    for line_number,line in enumerate(v2_text.splitlines(),1):
         a=line.split()
         if a and a[0]=="H":
             if len(a) not in (3,4):
@@ -27,7 +27,7 @@ def audit_inventory(timeline, v2_text):
         r,o,c=int(a[0]),float(a[1]),int(a[2])
         typ=int(a[3]) if len(a)==4 else 1
         if r<0 or not 0<=c<4 or not math.isfinite(o):
-            raise ValueError("invalid recorded V2 reference")
+            raise ValueError(f"invalid recorded V2 reference: line={line_number}, row={r}, column={c}, type={typ}, offset={o!r}")
         if typ not in (1,2):
             others[typ]+=1
             continue
