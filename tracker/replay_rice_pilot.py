@@ -285,6 +285,16 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                                     root,play,report["charts"].get(ck))
                             except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError,EOFError,zlib.error) as audit_exc:
                                 result["reference_clock_segments_unavailable"]=str(audit_exc)
+                            else:
+                                from .replay_clock_segments import load_failed_clock_source
+                                from .replay_piecewise import diagnose_piecewise
+                                try:
+                                    source=report["charts"].get(ck)
+                                    t,g,heads=load_failed_clock_source(root,play,source)
+                                    result["piecewise_clock_diagnostic"]=diagnose_piecewise(
+                                        play,t,g,source,heads,engine,judge)
+                                except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError,EOFError,zlib.error) as audit_exc:
+                                    result["piecewise_clock_diagnostic_unavailable"]=str(audit_exc)
                 continue
             native = reject_native(play)
             diagnostic_only = False
@@ -1050,6 +1060,10 @@ def summarize_results(results, *, full, lifts_disabled=False):
             r["input_sequence_diagnostic"]["policy"] for r in results.values()
             if "input_sequence_diagnostic" in r))
         summary["piecewise_clock_diagnostic_scores"]=sum("reference_clock_segments" in r for r in results.values())
+        summary["post_conflict_suffix_scores"]=sum(
+            "post_conflict_suffix" in r.get("input_sequence_diagnostic",{}) for r in results.values())
+        summary["piecewise_conditional_partial_scores"]=sum(
+            "conditional_partial" in r.get("piecewise_clock_diagnostic",{}) for r in results.values())
         summary["rice_primary_tiles"]=dict(Counter(t["primary_tile"] for t in tile_records if t))
         summary["hybrid_side_evidence_scores"]=len(hybrid_records)
         summary["hybrid_secondary_simulations"]=sum(
