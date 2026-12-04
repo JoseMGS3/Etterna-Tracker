@@ -191,6 +191,22 @@ def reject_native(play):
     return None
 
 
+def excluded_source_evidence(report,play):
+    ck=play["chart_key"]
+    chart=report["charts"].get(ck)
+    candidates=report.get("replay_candidates",{}).get(ck,[])
+    def describe(c):
+        return {**{k:c.get(k) for k in ("format","file_sha256","chart_index","path",
+                   "stepstype","source_ambiguous","od_ambiguous","key_source")},
+                "note_count":len(c.get("notes") or []),
+                "stale_cache_alias_paths":c.get("stale_cache_alias_paths",[])}
+    return {"chart_status":play.get("chart_status"),
+            "chart_issues":report.get("chart_issues",{}).get(ck,[]),
+            "cache_stepstypes":play.get("non_4k_stepstypes",[]),
+            "source":describe(chart) if chart else None,
+            "candidates":[describe(c) for c in candidates]}
+
+
 def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
           selected_keys=None, full=False):
     if full:
@@ -225,6 +241,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                             report.get("replay_candidates",{}).get(ck),engine,judge)
                     except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
                         result["theoretical_dan_unavailable"]=str(exc)
+                        result["excluded_source_evidence"]=excluded_source_evidence(report,play)
                         if "same-lane input timestamps" in str(exc):
                             from .replay_inventory import attach_inventory
                             try:
@@ -240,6 +257,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     attach_inventory(root,play,result)
                 except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
                     result["recorded_inventory_failure"]=str(exc)
+                    result["excluded_source_evidence"]=excluded_source_evidence(report,play)
                 else:
                     if play.get("chart_status")=="non_4k":
                         result["partial_simulation_unavailable"]="non-4K chart outside replay judge scope"
@@ -250,6 +268,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                             report["charts"].get(ck),report.get("replay_candidates",{}).get(ck),engine,judge)
                     except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
                         result["partial_simulation_unavailable"]=str(exc)
+                        result["excluded_source_evidence"]=excluded_source_evidence(report,play)
                 continue
             native = reject_native(play)
             diagnostic_only = False
