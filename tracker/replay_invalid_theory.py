@@ -254,13 +254,15 @@ def evaluate_invalid(root,play,chart,engine,judge):
         result["theoretical_rate_evidence"]={"classifier_rate":row["classifier_rate"],
             "replay_rate":simulation["rate"],"msd":row["msd"],
             "upstream_revision":row["upstream_revision"]}
+    from .replay_judge import attach_rice_tiles
+    attach_rice_tiles(result,verdict,row,judge)
     if proof.get("source_difficulty_geometry_comparable") is False:
         result.update(theoretical_dan_credit=None,theoretical_dan_credit_range=None,
                       reason="historical geometry difficulty not independently certified")
     elif category in ("rice","ln"):
         side="rc" if category=="rice" else "ln"
         credit=theoretical_credit_4k(chart_dan=row["primary"]["raw_dan"],side=side,
-            simulation=simulation,primary_tile=row.get("primary_tile"),
+            simulation=simulation,primary_tile=result.get("rice_tile_evidence",{}).get("primary_tile"),
             od_assigned=True,full_attempt=True,exclusion_reason=reason)
         result.update(theoretical_dan_credit=credit["theoretical_dan_credit"],
                       theoretical_dan_credit_range=credit["theoretical_dan_credit_range"],
