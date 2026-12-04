@@ -468,6 +468,19 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                         result["native_v2_miss_corroboration"] = evidence
                         result["credit_eligible"] = False
                         diagnostic_only = True
+            if (full and chart["format"] == "osu" and isinstance(geometry,str)
+                    and geometry == "osu native row overlap or collision"):
+                from .replay_historical_timing import read_score_v2, recover_osu_exact_tap_hold_collision
+                try:
+                    recovered,audit,evidence = recover_osu_exact_tap_hold_collision(
+                        timeline,chart,read_score_v2(root,timeline))
+                except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                    result["osu_exact_collision_failure"] = str(exc)
+                else:
+                    geometry,historical_clock = recovered,audit
+                    result["osu_exact_collision_recovery"] = evidence
+                    result["credit_eligible"] = False
+                    diagnostic_only = True
             if full and isinstance(geometry, GeometryMismatch):
                 result["geometry_diagnostic"] = geometry.diagnostics
                 if geometry.anchors is not None:
@@ -731,6 +744,9 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r.get("hold_markers_outside_associated_span", 0) for r in good),
                        hold_markers_overriding_other_span=sum(
                            r.get("hold_markers_overriding_other_span", 0) for r in good),
+                       osu_exact_collision_diagnostic_simulations=sum(
+                           r["status"] == "diagnostic_simulated" and "osu_exact_collision_recovery" in r
+                           for r in results.values()),
                        early_hold_miss_diagnostic_simulations=sum(
                            r["status"] == "diagnostic_simulated" and "early_hold_miss_corroboration" in r
                            for r in results.values()),
