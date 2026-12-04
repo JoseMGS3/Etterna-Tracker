@@ -91,7 +91,7 @@ class ReplayJudge:
                 self.process.stdout.close()
                 self.process = None
 
-    def judge(self, request):
+    def _request(self, request):
         if self.process is None:
             raise RuntimeError("open ReplayJudge as a context manager")
         self.process.stdin.write(json.dumps(request, allow_nan=False,
@@ -100,8 +100,45 @@ class ReplayJudge:
         line = self.process.stdout.readline()
         if not line:
             raise ValueError(f"replay judge terminated (exit={self.process.poll()})")
-        result = json.loads(line)
-        return validate_response(request, result)
+        return json.loads(line)
+
+    def judge(self, request):
+        return validate_response(request, self._request(request))
+
+    def rice_tiles(self, base, played):
+        result = self._request({"operation":"rice_tiles","base":base,"played":played})
+        return validate_rice_tiles(played,result)
+
+
+def validate_rice_tiles(played, result):
+    if not isinstance(result,dict):
+        raise ValueError("invalid tile response")
+    if "error" in result:
+        raise ValueError(result["error"])
+    primary=result.get("primary_tile")
+    secondary=result.get("secondary_tiles")
+    if (result.get("policy")!="upstream_4k_rice_tiles_v1"
+            or result.get("upstream_revision")!=UPSTREAM_REV
+            or result.get("rate")!=played["rate"] or result.get("od")!=played["od"]
+            or primary not in ("jack","tech","speed","stamina")
+            or not isinstance(secondary,list)
+            or any(t not in ("jack","tech","speed","stamina") for t in secondary)
+            or len(set([primary,*secondary]))!=1+len(secondary)
+            or result.get("jack_damping") is not (primary=="jack")
+            or result.get("credit_eligible") is not False
+            or "player_dan_credit" not in result or result["player_dan_credit"] is not None):
+        raise ValueError("invalid Rice tile response")
+    return result
+
+
+def attach_rice_tiles(result, verdict, row, judge):
+    """Additional evidence only; failure must not destroy a valid simulation."""
+    if (row.get("primary") or {}).get("family")!="rice":
+        return
+    try:
+        result["rice_tile_evidence"]=judge.rice_tiles(verdict["rate_verdicts"]["1"],row)
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError) as exc:
+        result["rice_tile_unavailable"]=str(exc)
 
 
 def validate_response(request, result):
@@ -172,6 +209,10 @@ class CachedReplayJudge:
         self.namespace = digest([VERSION, UPSTREAM_REV, file_digest(SCRIPT),
                                  file_digest(__file__), node_version,
                                  file_digest(node_path), hashlib.sha256(source).hexdigest()])
+
+    def rice_tiles(self, base, played):
+        # Do not mix classification evidence with the simulation cache.
+        return self.worker.rice_tiles(base,played)
 
     def judge(self, request):
         key = digest([self.namespace, request])
