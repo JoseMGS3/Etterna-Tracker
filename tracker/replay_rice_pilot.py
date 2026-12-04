@@ -278,6 +278,13 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
                         result["partial_simulation_unavailable"]=str(exc)
                         result["excluded_source_evidence"]=excluded_source_evidence(report,play)
+                        if "nonstationary_reference_clock" in str(exc):
+                            from .replay_clock_segments import audit_failed_clock_segments
+                            try:
+                                result["reference_clock_segments"]=audit_failed_clock_segments(
+                                    root,play,report["charts"].get(ck))
+                            except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError,EOFError,zlib.error) as audit_exc:
+                                result["reference_clock_segments_unavailable"]=str(audit_exc)
                 continue
             native = reject_native(play)
             diagnostic_only = False
@@ -837,8 +844,9 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     from .replay_recorded_v2 import audit_recorded_v2, fixed_tap_estimate
                     from .replay_historical_timing import read_score_v2
                     try:
+                        v2_text=read_score_v2(root,timeline)
                         proof,offsets,misses=audit_recorded_v2(
-                            timeline,geometry,chart,read_score_v2(root,timeline))
+                            timeline,geometry,chart,v2_text)
                     except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:
                         result["recorded_v2_failure"]=str(exc)
                     else:
@@ -858,6 +866,14 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                                 offsets,misses,vd["reference_od"],rate)
                         except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:
                             result["recorded_v2_tap_estimate_unavailable"]=str(exc)
+                        else:
+                            result["credit_eligible"]=False
+                            from .replay_input_diagnostics import diagnose_incompatible
+                            try:
+                                result["input_sequence_diagnostic"]=diagnose_incompatible(
+                                    play,timeline,geometry,chart,v2_text,proof,vd,vr,engine,judge)
+                            except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:
+                                result["input_sequence_diagnostic_unavailable"]=str(exc)
                 raise
             if geometry_key not in verdicts:
                 try:
@@ -1030,6 +1046,10 @@ def summarize_results(results, *, full, lifts_disabled=False):
                         for r in results.values()]
         hybrid_records.extend(t.get("hybrid_side_evidence") for t in theory)
         hybrid_records=[h for h in hybrid_records if h]
+        summary["input_sequence_diagnostics"]=dict(Counter(
+            r["input_sequence_diagnostic"]["policy"] for r in results.values()
+            if "input_sequence_diagnostic" in r))
+        summary["piecewise_clock_diagnostic_scores"]=sum("reference_clock_segments" in r for r in results.values())
         summary["rice_primary_tiles"]=dict(Counter(t["primary_tile"] for t in tile_records if t))
         summary["hybrid_side_evidence_scores"]=len(hybrid_records)
         summary["hybrid_secondary_simulations"]=sum(
