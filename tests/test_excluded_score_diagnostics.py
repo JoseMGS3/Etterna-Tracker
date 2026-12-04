@@ -7,7 +7,7 @@ from tracker.charts import Chart,resolve_chart
 from tracker.replay_events import InputHeader,InputEvent,InputTimeline
 from tracker.replay_geometry import Geometry
 from tracker.replay_inventory import audit_inventory
-from tracker.replay_invalid_theory import project_original,remove_invalid_token
+from tracker.replay_invalid_theory import project_original,remove_invalid_token,original_coordinates,original_v2_coordinates
 from tracker.vendor.stepmania_timing import SSCWarpTiming
 
 
@@ -89,3 +89,21 @@ class ExcludedScoreDiagnosticsTests(unittest.TestCase):
                          [e.song_seconds for e in t.events])
         with self.assertRaises(ValueError):
             project_original(shifted,g,"Left",dict(heads,**{}) | {(1,96):(.01,1)})
+
+    def test_projected_v2_preserves_offsets_and_hold_marker_rows(self):
+        t,g=self.fixture()
+        mapped=original_coordinates(t,"Left")
+        self.assertEqual(mapped.events[0].column,2)
+        self.assertEqual(mapped.events[0].song_seconds,t.events[0].song_seconds)
+        self.assertEqual(original_v2_coordinates("48 .010000 0 2\nH 96 3 0\n","Left"),
+                         "48 .010000 2 2\nH 96 1 0\n")
+
+    def test_non_4k_inventory_does_not_remap_fifth_lane(self):
+        t,_=self.fixture()
+        t=replace(t,events=tuple(replace(e,column=4) for e in t.events))
+        with self.assertRaisesRegex(ValueError,"column=4"):
+            audit_inventory(t,"0 .010000 4\n")
+        proof,heads=audit_inventory(t,"0 .010000 4\n",key_count=6)
+        self.assertEqual(proof["inventory_key_count"],6)
+        self.assertIn((4,0),heads)
+        self.assertFalse(proof["credit_eligible"])
