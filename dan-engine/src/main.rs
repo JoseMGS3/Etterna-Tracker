@@ -6,11 +6,12 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use chart_pipeline::{
     classifier::{ChartContext, ClassifyInput, DanVerdictHalf},
     companella::classify_chart_with_companella,
-    lean::is_hybrid_chart,
+    lean::{is_hybrid_chart, lean_classification, chord_jack_rows},
     msd::{compute_msd, MsdOptions},
     json::stringify,
 };
-use dan_core::{parse_mania_beatmap, star_rating::calculate_mania_star_rating};
+use dan_core::{parse_mania_beatmap, star_rating::calculate_mania_star_rating,
+    motion_features::motion_features, rice_shape::rice_shape, note_bpm::compute_note_bpm};
 use leoblack_ett::OsuFileParser;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -122,6 +123,23 @@ fn calculate(req: Request) -> Result<Value, String> {
         "companella_pending": c.companella_pending,
         "warnings": c.warnings, "msd": msd_json
     });
+    // Upstream stores structural classification at base rate; played-rate
+    // MinaCalc values are combined with that evidence by the tile classifier.
+    if req.rate == 1.0 {
+        let kc = map.key_count as f64;
+        let lean = lean_classification(c, compute_note_bpm(&req.osu_text),
+            motion_features(&map.notes, kc),
+            rice_shape(&map.notes, kc, map.timing_points.as_deref(), map.bpm),
+            chord_jack_rows(&map.notes));
+        let classification: Value = serde_json::from_str(
+            &stringify(&lean.to_js()).ok_or("structural classification serialization failed")?)
+            .map_err(|e| e.to_string())?;
+        output["tile_base"] = json!({
+            "policy": "upstream_lean_base_v1",
+            "classification": classification,
+            "length_seconds": map.total_length / 1000.0
+        });
+    }
     if req.theoretical_rate {
         output["theoretical_rate"] = json!(true);
         output["classifier_rate"] = json!(dan_core::labels::rate_or_one(Some(req.rate)));
@@ -168,6 +186,21 @@ mod tests {
             notes.push((col,head,tail));
         }
         Request { osu_text: text, expected_notes: notes, od: 8.0, rate: 1.0, adjust_vibro: false, theoretical_rate: false }
+    }
+
+    #[test]
+    fn tile_evidence_is_base_rate_only() {
+        let base = calculate(fixture(false)).unwrap();
+        let evidence = &base["tile_base"];
+        assert_eq!(evidence["policy"], "upstream_lean_base_v1");
+        assert_eq!(evidence["classification"]["keyCount"], 4);
+        assert!(evidence["classification"]["patterns"].is_array());
+        assert!(evidence["classification"]["clusters"].is_array());
+        assert!(evidence["classification"]["jackDemand"]["detected"].is_boolean());
+        assert!(evidence["length_seconds"].as_f64().unwrap() > 0.0);
+        let mut faster = fixture(false);
+        faster.rate = 1.5;
+        assert!(calculate(faster).unwrap().get("tile_base").is_none());
     }
 
     #[test]
