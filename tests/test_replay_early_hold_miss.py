@@ -63,6 +63,43 @@ class EarlyHoldMissTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"ChartKey"):
                 verify_early_hold_misses(replace(timeline,header=replace(header,chart_key="wrong")),geometry,chart,v2)
 
+    def test_unhit_sm_mines_are_in_key_and_release_clock(self):
+        from tracker.replay_geometry import simfile_objects
+        from tracker.vendor.stepmania_timing import SSCWarpTiming
+        clock=SSCWarpTiming(bpms=[(0,120)],stops=[],delays=[],warps=[],offset=-1)
+        symbols=["2000","3000","2000","3000","M000"]+["0000"]*11
+        anchors,mines,rolls,holds,objects,lifts=simfile_objects(
+            [(i/4,v) for i,v in enumerate(symbols)],clock)
+        notes=[(c,h,t) for c,h,t,_ in objects]
+        geo=Geometry(anchors=anchors,notes=notes,mines=mines,rolls=rolls,
+                     holds=holds,head_delta_ms=0,tail_delta_ms=0,row_clock=clock)
+        h=InputHeader(_chart_key(geo,{0:120},include_mines=True),"S",1,-1,0,"nomods",0,3)
+        events=(InputEvent(0,True,.725,0,-.275,2,0),
+                InputEvent(0,False,.750,0,-.250,2,0),
+                InputEvent(0,True,1.255,24,.005,2,0),
+                InputEvent(0,False,1.400,48,-.100,4,3))
+        markers=(InputMarker("miss",0,0,2,0),InputMarker("hold_drop",18,0,note_subtype=0))
+        timeline=InputTimeline(h,events,markers)
+        v2="0 1.000000 0 2\n24 0.005000 0 2\nH 18 0\n"
+        with TemporaryDirectory() as temp:
+            p=Path(temp)/"fixture.sm"
+            p.write_text("#TITLE:Test;\n#OFFSET:-1;\n#BPMS:0=120;\n"
+                         "#NOTES:dance-single::Hard:1:0,0,0,0,0:\n"+
+                         "\n".join(symbols)+";\n",encoding="utf-8")
+            chart={"format":"sm","path":str(p),"chart_index":0,
+                   "file_sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
+            counts,diag,proof=verify_early_hold_misses(timeline,geo,chart,v2)
+            self.assertEqual(counts["native_hold_drop_markers"],1)
+            self.assertEqual(proof["v2"]["source_unhit_mines"],1)
+            self.assertEqual(proof["v2"]["verified_mine_release_references"],1)
+            self.assertEqual(proof["all_event_clock"]["references"],4)
+            self.assertFalse(proof["credit_eligible"])
+            for bad in (replace(timeline,events=(*events[:3],replace(events[3],is_press=True))),
+                        replace(timeline,events=(*events[:3],replace(events[3],song_seconds=1.403))),
+                        replace(timeline,markers=(*markers,InputMarker("mine",48,0)))):
+                with self.assertRaises(ValueError):
+                    verify_early_hold_misses(bad,geo,chart,v2)
+
 
 if __name__=="__main__":
     unittest.main()
