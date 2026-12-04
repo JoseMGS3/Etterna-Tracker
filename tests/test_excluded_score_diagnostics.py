@@ -76,3 +76,16 @@ class ExcludedScoreDiagnosticsTests(unittest.TestCase):
             resolve_chart({"X":[replace(old,description="different"),c]},"X",
                           normalizer=normalizer,candidate_sink=sink)
             self.assertEqual(sink,{})
+
+    def test_invalid_mod_global_row_shift_preserves_time_and_full_inventory(self):
+        t,g=self.fixture()
+        # Recorded row 48 is actually source row 0; timestamps are unchanged.
+        shifted=replace(t,events=tuple(replace(e,nearest_row=48) for e in t.events))
+        _,heads=audit_inventory(shifted,"48 0.010000 0\n")
+        projected,_,proof=project_original(shifted,g,"Left",heads)
+        self.assertEqual(proof["native_row_offset_recovery"]["offset_rows"],-48)
+        self.assertEqual([e.nearest_row for e in projected.events],[0,0])
+        self.assertEqual([e.song_seconds for e in projected.events],
+                         [e.song_seconds for e in t.events])
+        with self.assertRaises(ValueError):
+            project_original(shifted,g,"Left",dict(heads,**{}) | {(1,96):(.01,1)})
