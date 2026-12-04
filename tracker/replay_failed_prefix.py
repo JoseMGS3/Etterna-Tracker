@@ -337,7 +337,7 @@ def simulate_failed(root,play,chart,candidates,engine,judge):
         return recover_failed(root,play,t,chart,candidates,heads,engine,judge,str(prior))
 
 
-def judge_partial(play,t,chart,geometry,heads,resolution,engine,judge,*,allow_recovery=False):
+def judge_partial(play,t,chart,geometry,heads,resolution,engine,judge,*,allow_recovery=False,diagnostic_signature=False):
     if chart.get("chart_key")!=t.header.chart_key:
         raise ValueError("failed play source key differs")
     prefix,indices,proof=observed_prefix(t,geometry,heads,allow_recovery=allow_recovery,
@@ -352,6 +352,8 @@ def judge_partial(play,t,chart,geometry,heads,resolution,engine,judge,*,allow_re
     request=prepare_request(prefix,geometry.notes,verdict["reference_od"],clock,
                             chart_category=row["category"],profile_modifiers=play.get("modifiers"))
     request["partial_note_indices"]=indices
+    if diagnostic_signature:
+        request["diagnostic_judgment_signature"]=True
     simulation=judge.judge(request)
     return dict(proof,source_resolution=resolution,file_sha256=chart["file_sha256"],
                 chart_category=row["category"],od=verdict["reference_od"],
