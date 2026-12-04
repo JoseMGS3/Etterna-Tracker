@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -70,8 +69,8 @@ def main():
         if lock.exists():
             shutil.copy2(lock,worker/"Cargo.lock")
         # The regular worker parity tests still run, plus exact-rate tests.
-        run("cargo","test","--release","--manifest-path",worker/"Cargo.toml")
-        run("cargo","build","--release","--locked","--manifest-path",worker/"Cargo.toml")
+        run("cargo","test","--release","--target-dir",worker/"target","--manifest-path",worker/"Cargo.toml")
+        run("cargo","build","--release","--locked","--target-dir",worker/"target","--manifest-path",worker/"Cargo.toml")
         binary=worker/"target"/"release"/("etterna-dan-engine.exe" if os.name=="nt" else "etterna-dan-engine")
         output.parent.mkdir(parents=True,exist_ok=True)
         shutil.copy2(binary,output)
