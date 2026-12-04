@@ -121,6 +121,48 @@ class QuickRecoveryTests(unittest.TestCase):
                 recover_orphan_sm_tails(timeline,dict(chart,notes=notes[:1]),
                                        "0 0.010000 0\n48 0.010000 1 2\n")
 
+    def test_exact_zero_hold_preserves_head_and_requires_cache(self):
+        from tracker.replay_quick_recovery import recover_zero_duration_osu
+        text=("osu file format v14\n[General]\nMode:3\n[Difficulty]\n"
+              "CircleSize:4\nOverallDifficulty:8\n"
+              "[TimingPoints]\n0,499.9999,4,2,0,100,1,0\n500,-80,4,2,0,100,0,0\n"
+              "[HitObjects]\n64,192,1000,128,0,1000:0:0:0:\n"
+              "192,192,1500,128,0,1625:0:0:0:\n")
+        clean=text.replace("64,192,1000,128","64,192,1000,1")
+        clocks=[]
+        a,holds,notes,_=osu_objects(clean,bpms_override={0:120},clock_out=clocks)
+        geo=Geometry(anchors=a,notes=notes,mines=set(),rolls={},holds=holds,
+                     head_delta_ms=0,tail_delta_ms=0,row_clock=clocks[0])
+        h=InputHeader(_chart_key(geo,{0:120}),"S",1,-1,0,"nomods",0,3)
+        timeline=InputTimeline(h,(
+            InputEvent(0,True,1.01,0,.01,1,3),
+            InputEvent(0,False,1.03,0,.03,1,3),
+            InputEvent(1,True,1.51,48,.01,2,0),
+            InputEvent(1,False,1.64,48,.14,2,0)),())
+        v2="0 0.010000 0\n48 0.010000 1 2\n"
+        cache=dict(TIMINGDATAID=None,STOPS="",DELAYS="",WARPS="",FAKES="",
+                   BPMS="0.000=120.000",OFFSET=-1.,
+                   SERIALIZEDNOTEDATA=struct.pack("<IfIf",1,0.,2,.5))
+        with TemporaryDirectory() as temp:
+            p=Path(temp)/"fixture.osu"
+            p.write_text(text,encoding="utf-8")
+            chart=dict(format="osu",path=str(p),original_od=8,chart_index=None,
+                       notes=notes,zero_duration_holds=1,warnings=["zero-duration hold"],
+                       file_sha256=hashlib.sha256(p.read_bytes()).hexdigest())
+            with patch("tracker.replay_quick_recovery.read_cache_row",return_value=cache):
+                result,audit,proof=recover_zero_duration_osu(temp,timeline,chart,v2)
+                self.assertEqual(proof["converted_zero_holds"],[(0,1000)])
+                self.assertEqual(result.notes,notes)
+                self.assertEqual(result.holds,holds)
+                self.assertFalse(proof["credit_eligible"])
+                self.assertLess(audit["global_corrected_max_abs_ms"],.001)
+                with self.assertRaisesRegex(ValueError,"warning inventory"):
+                    recover_zero_duration_osu(temp,timeline,dict(chart,zero_duration_holds=2),v2)
+            with patch("tracker.replay_quick_recovery.read_cache_row",
+                       return_value=dict(cache,SERIALIZEDNOTEDATA=struct.pack("<IfIf",1,0.,2,.503))):
+                with self.assertRaisesRegex(ValueError,"serialized note clock"):
+                    recover_zero_duration_osu(temp,timeline,chart,v2)
+
 
 if __name__=="__main__":
     unittest.main()
