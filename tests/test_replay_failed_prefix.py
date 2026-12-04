@@ -81,3 +81,18 @@ class FailedPrefixTests(unittest.TestCase):
         g=replace(g,anchors={(0,48):1.003,(1,240):4.})
         with self.assertRaisesRegex(ValueError,"all-event clock"):
             observed_prefix(t,g,heads,allow_recovery=True)
+
+    def test_short_guard_only_when_first_window_is_observed(self):
+        t,g,heads=self.fixture()
+        t=replace(t,events=t.events[:2]+(
+            InputEvent(2,True,1.65,-1,0.,0,0),
+            InputEvent(2,False,1.7,-1,0.,0,0)))
+        with self.assertRaises(ValueError):
+            observed_prefix(t,g,heads)
+        prefix,indices,proof=observed_prefix(t,g,heads,allow_recovery=True)
+        self.assertEqual(indices,[0])
+        self.assertEqual(proof["guard_ms"],500.)
+        self.assertEqual(prefix.events,t.events)
+        t=replace(t,events=t.events[:2])
+        with self.assertRaises(ValueError):
+            observed_prefix(t,g,heads,allow_recovery=True)
