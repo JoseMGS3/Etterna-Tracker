@@ -26,6 +26,8 @@ struct Request {
     rate: f64,
     #[serde(default)]
     adjust_vibro: bool,
+    #[serde(default)]
+    theoretical_rate: bool,
 }
 
 fn half(h: &DanVerdictHalf) -> Value {
@@ -42,7 +44,15 @@ fn supported_rate(rate: f64) -> bool {
 }
 
 fn calculate(req: Request) -> Result<Value, String> {
-    if !supported_rate(req.rate) {
+    if req.theoretical_rate {
+        // The ordinary pinned engine must fail closed: its dependency
+        // silently normalizes out-of-range rates to 1x. An isolated patched
+        // theoretical engine must prove it accepts the exact played rate.
+        if supported_rate(req.rate) || !req.rate.is_finite() || req.rate <= 0.0
+            || dan_core::labels::rate_or_one(Some(req.rate)) != req.rate {
+            return Err("exact theoretical rate unavailable".into());
+        }
+    } else if !supported_rate(req.rate) {
         return Err("rate outside supported interval: 0.4 < rate < 2.5".into());
     }
     if !req.od.is_finite() || !(0.0..=10.0).contains(&req.od) {
@@ -97,6 +107,8 @@ fn calculate(req: Request) -> Result<Value, String> {
     Ok(json!({
         "version": VERSION, "upstream_revision": REV,
         "rate": req.rate, "od": map.od, "supported": c.supported,
+        "theoretical_rate": req.theoretical_rate,
+        "classifier_rate": dan_core::labels::rate_or_one(Some(req.rate)),
         "category": if hybrid {"hybrid"} else {match c.primary.as_ref() {
             Some(p) if p.kind == "ln" => "ln", Some(_) => "rice", None => "unrated"
         }},
@@ -152,7 +164,7 @@ mod tests {
             }
             notes.push((col,head,tail));
         }
-        Request { osu_text: text, expected_notes: notes, od: 8.0, rate: 1.0, adjust_vibro: false }
+        Request { osu_text: text, expected_notes: notes, od: 8.0, rate: 1.0, adjust_vibro: false, theoretical_rate: false }
     }
 
     #[test]
@@ -167,7 +179,6 @@ mod tests {
         use dan_core::labels::rate_or_one;
         for rate in [0.0, 0.39, 0.4, 2.5, 2.51, 3.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert!(!supported_rate(rate));
-            assert_eq!(rate_or_one(Some(rate)), 1.0);
             let mut req = fixture(false);
             req.rate = rate;
             assert!(calculate(req).unwrap_err().contains("rate outside"));
@@ -175,6 +186,24 @@ mod tests {
         for rate in [0.400001, 0.41, 0.45, 0.5, 1.0, 2.0, 2.2, 2.49, 2.499999] {
             assert!(supported_rate(rate));
             assert_eq!(rate_or_one(Some(rate)), rate);
+        }
+    }
+
+    #[test]
+    fn theoretical_rate_is_explicit_and_never_silently_normalized() {
+        for rate in [0.39, 0.4, 2.5, 3.0] {
+            let mut req = fixture(false);
+            req.rate = rate;
+            req.theoretical_rate = true;
+            if dan_core::labels::rate_or_one(Some(rate)) != rate {
+                assert!(calculate(req).unwrap_err().contains("exact theoretical rate unavailable"));
+            } else {
+                let output=calculate(req).unwrap();
+                assert_eq!(output["rate"], rate);
+                assert_eq!(output["classifier_rate"], rate);
+                assert_eq!(output["theoretical_rate"], true);
+                assert_eq!(output["msd"]["etternaVersion"], "0.72.3");
+            }
         }
     }
 
