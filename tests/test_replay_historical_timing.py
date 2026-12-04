@@ -154,6 +154,45 @@ class HistoricalTimingTests(unittest.TestCase):
             self.assertLess(audit["global_corrected_max_abs_ms"],.001)
             self.assertFalse(proof["credit_eligible"])
 
+    def test_exact_tap_hold_collision(self):
+        from tracker.replay_historical_timing import recover_osu_exact_tap_hold_collision
+        from tracker.replay_geometry import osu_objects
+        source=("osu file format v14\n[General]\nMode:3\n"
+                "[Difficulty]\nCircleSize:4\nOverallDifficulty:8\n"
+                "[TimingPoints]\n0,500,4,2,0,100,1,0\n"
+                "[HitObjects]\n64,192,1000,1,0,0:0:0:0:\n"
+                "64,192,1000,128,0,1125:0:0:0:0:\n"
+                "192,192,1500,1,0,0:0:0:0:\n")
+        clean=source.replace("64,192,1000,1,0,0:0:0:0:\n","")
+        clocks=[]
+        anchors,holds,notes,_=osu_objects(clean,clock_out=clocks)
+        geo=Geometry(anchors=anchors,notes=notes,mines=set(),rolls={},holds=holds,
+                     head_delta_ms=0,tail_delta_ms=0,row_clock=clocks[0])
+        key=_chart_key(geo,{0:120})
+        header=InputHeader(key,"S",1,-1,0,"nomods",0,3)
+        timeline=InputTimeline(header,(
+            InputEvent(0,True,1.01,0,.01,2,0),
+            InputEvent(0,False,1.15,0,.15,2,0),
+            InputEvent(1,True,1.51,48,.01,1,3),
+            InputEvent(1,False,1.55,48,.05,1,3)),())
+        v2="0 0.010000 0 2\n48 0.010000 1\n"
+        with TemporaryDirectory() as temp:
+            path=Path(temp)/"fixture.osu"
+            path.write_text(source,encoding="utf-8")
+            chart={"format":"osu","original_od":8,"path":str(path),
+                   "file_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),
+                   "notes":[*notes,(0,1000,None)]}
+            recovered,audit,proof=recover_osu_exact_tap_hold_collision(
+                timeline,chart,v2)
+            self.assertEqual(proof["removed_coincident_taps"],[(0,1000,None)])
+            self.assertEqual(recovered.notes,notes)
+            self.assertFalse(proof["credit_eligible"])
+            self.assertLess(audit["global_corrected_max_abs_ms"],.001)
+            with self.assertRaisesRegex(ValueError,"collision imported inventory"):
+                recover_osu_exact_tap_hold_collision(timeline,dict(chart,notes=notes),v2)
+            with self.assertRaisesRegex(ValueError,"V2 miss inventory"):
+                recover_osu_exact_tap_hold_collision(timeline,chart,v2.replace("0.010000 0","1.000000 0"))
+
 
 if __name__=="__main__":
     unittest.main()
