@@ -104,11 +104,9 @@ fn calculate(req: Request) -> Result<Value, String> {
     let hybrid = is_hybrid_chart(c.key_count, Some(c.ln_ratio), c.ln_rice_share, c.ln_work_share);
     let msd_json: Value = serde_json::from_str(&stringify(&msd.to_js()).ok_or("MSD serialization failed")?)
         .map_err(|e| e.to_string())?;
-    Ok(json!({
+    let mut output = json!({
         "version": VERSION, "upstream_revision": REV,
         "rate": req.rate, "od": map.od, "supported": c.supported,
-        "theoretical_rate": req.theoretical_rate,
-        "classifier_rate": dan_core::labels::rate_or_one(Some(req.rate)),
         "category": if hybrid {"hybrid"} else {match c.primary.as_ref() {
             Some(p) if p.kind == "ln" => "ln", Some(_) => "rice", None => "unrated"
         }},
@@ -123,7 +121,12 @@ fn calculate(req: Request) -> Result<Value, String> {
         "eligibility_reason": c.analysis.dan_eligibility.reason,
         "companella_pending": c.companella_pending,
         "warnings": c.warnings, "msd": msd_json
-    }))
+    });
+    if req.theoretical_rate {
+        output["theoretical_rate"] = json!(true);
+        output["classifier_rate"] = json!(dan_core::labels::rate_or_one(Some(req.rate)));
+    }
+    Ok(output)
 }
 
 fn main() -> io::Result<()> {
