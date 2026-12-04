@@ -250,7 +250,14 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 native = reject_native(dict(play, valid=True))
             if native:
                 if native == "unsupported rate":
-                    result["status"] = "invalid"
+                    result.update(status="invalid", credit_eligible=False)
+                    if full:
+                        from .replay_inventory import attach_inventory
+                        try:
+                            attach_inventory(root,play,result)
+                        except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
+                            result["recorded_inventory_failure"]=str(exc)
+                        result["theoretical_dan_unavailable"]="played rate outside native engine interval; exact-rate engine support required"
                 raise ValueError(native)
             if limit and simulated >= limit:
                 result["status"] = "not_selected"
@@ -285,7 +292,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             mods = (play.get("modifiers"), timeline.header.modifiers)
             blocked = invalid_score_modifiers(*mods)
             if blocked:
-                result.update(status="invalid", invalid_modifiers=blocked)
+                result.update(status="invalid", invalid_modifiers=blocked, credit_eligible=False)
                 continue
             if geometry_modifiers(*mods):
                 raise ValueError("geometry-changing modifier pending validation")
@@ -883,6 +890,20 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 print(f"Replay pilot: {simulated} simulated", file=sys.stderr)
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError, EOFError, zlib.error) as exc:
             result["reason"] = str(exc)
+    if full:
+        # Resolve ties in a second pass so processing order cannot determine
+        # whether independent source evidence is available.
+        from .replay_variant_trials import select_best_accuracy
+        independent=tuple((k,r) for k,r in results.items() if r["status"]=="simulated")
+        for r in results.values():
+            if r["status"]!="simulated_ambiguous_variant":
+                continue
+            selection=select_best_accuracy(r["variant_evidence"],independent)
+            selected=selection["selected_trial"]
+            r.update(variant_selection={k:v for k,v in selection.items() if k!="selected_trial"},
+                     selected_simulation=selected["simulation"],selected_raw_dan=selected["raw_dan"],
+                     selected_variant_key=selected["variant_key"],
+                     selected_chart_category=selected["chart_category"],selected_od=selected["od"])
     return summarize_results(results, full=full,
                              lifts_disabled=lifts_disabled if full else False)
 
@@ -903,6 +924,14 @@ def summarize_results(results, *, full, lifts_disabled=False):
         summary["ambiguous_variant_trials"] = sum(
             len(r["variant_evidence"]["variant_simulations"]) for r in ambiguous)
         good = [r for r in results.values() if r["status"] == "simulated"]
+        theory=[r["theoretical_dan"] for r in results.values() if "theoretical_dan" in r]
+        summary.update(ordinary_simulations=len(good),
+                       diagnostic_simulations=sum(r["status"]=="diagnostic_simulated" for r in results.values()),
+                       counterfactual_simulations=sum(t.get("simulation",{}).get("status")=="simulated" for t in theory),
+                       theoretical_numeric_scores=sum(t.get("theoretical_dan_credit") is not None for t in theory),
+                       theoretical_range_scores=sum(t.get("theoretical_dan_credit_range") is not None for t in theory),
+                       recorded_inventory_scores=sum("recorded_inventory" in r for r in results.values()),
+                       ambiguous_tie_breakers=dict(Counter(r.get("variant_selection",{}).get("tie_breaker","unknown") for r in ambiguous)))
         summary.update(simulated_categories=dict(Counter(r["chart_category"] for r in good)),
                        simulated_formats=dict(Counter(r["format"] for r in good)),
                        simulated_scores_with_holds=sum(r["source_holds"] > 0 for r in good),
