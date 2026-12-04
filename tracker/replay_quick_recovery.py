@@ -181,6 +181,22 @@ def resolve_diagnostic_sources(root,timeline,candidates,play,diagnostics):
             else:
                 viable.append((chart,geo,audit,proof))
                 evidence.append({"file_sha256":key[0],"policy":policy,"passed":True})
+    # Only after all earlier methods fail. Never add new competing
+    # geometry to an existing successful source resolution.
+    if not viable:
+        from .replay_cache_inventory import recover_cache_inventory
+        for c in candidates:
+            chart=dict(c,variants=[],source_ambiguous=False,od_ambiguous=False)
+            key=chart["file_sha256"],chart["chart_index"]
+            if chart["format"]!="osu":
+                continue
+            try:
+                geo,audit,proof=recover_cache_inventory(root,timeline,chart,v2)
+            except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:
+                evidence.append({"file_sha256":key[0],"policy":"cache_v2_inventory","failure":str(exc)})
+            else:
+                viable.append((chart,geo,audit,proof))
+                evidence.append({"file_sha256":key[0],"policy":"cache_v2_inventory","passed":True})
     diagnostics["diagnostic_source_trials"]=evidence
     if not viable:
         raise ValueError("no fully corroborated diagnostic source")
