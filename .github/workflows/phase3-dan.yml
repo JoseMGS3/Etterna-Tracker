@@ -36,3 +36,18 @@ jobs:
       - run: rustup update stable
       - run: cargo test --release --manifest-path dan-engine/Cargo.toml
       - run: cargo build --release --manifest-path dan-engine/Cargo.toml
+  theoretical-rate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - uses: actions/checkout@v4
+        with:
+          repository: aleju03/mania-hub
+          ref: ed96e5341fa5d73d13dbccbb2556c1aedee14a68
+          path: reference-mania-hub
+          persist-credentials: false
+      - run: rustup update stable
+      - run: python scripts/build-theoretical-rate-engine.py --upstream reference-mania-hub --output "$RUNNER_TEMP/etterna-dan-theoretical"
