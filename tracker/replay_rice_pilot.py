@@ -450,6 +450,24 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                         else:
                             geometry,historical_clock = candidate,audit
                             result["cached_osu_timing"] = evidence
+            # Last-resort corroborated MSVC candidate: never displace an
+            # existing successful path or grant credit from V2.
+            if (full and chart["format"] == "osu" and chosen_geometry is None
+                    and not base_ok and "alternate_osu_timing" not in result
+                    and "cached_osu_timing" not in result):
+                candidate = alternate_geometries.get(geometry_key)
+                if candidate is not None and not isinstance(candidate, (str, GeometryMismatch)):
+                    from .replay_historical_timing import read_score_v2, verify_msvc_v2
+                    try:
+                        audit, evidence = verify_msvc_v2(
+                            timeline, candidate, chart, read_score_v2(root,timeline))
+                    except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                        result["native_v2_miss_failure"] = str(exc)
+                    else:
+                        geometry,historical_clock = candidate,audit
+                        result["native_v2_miss_corroboration"] = evidence
+                        result["credit_eligible"] = False
+                        diagnostic_only = True
             if full and isinstance(geometry, GeometryMismatch):
                 result["geometry_diagnostic"] = geometry.diagnostics
                 if geometry.anchors is not None:
@@ -473,6 +491,29 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                         geometry, historical_clock = recovered, audit
                         result["historical_origin"] = evidence
                         result["historical_origin_base_clock"] = base_clock
+                        result["credit_eligible"] = False
+                        diagnostic_only = True
+            if full and chart["format"] == "sm" and chosen_geometry is None:
+                from .replay_origin import clock_passes
+                current_clock = clock_residuals(
+                    timeline,geometry.anchors,mine_rows=geometry.mines,lift_rows=geometry.lifts)
+                current_ok = clock_passes(current_clock)
+                if current_ok:
+                    try:
+                        validate_full_markers(timeline,geometry)
+                    except ValueError:
+                        current_ok = False
+                if not current_ok:
+                    from .replay_historical_timing import read_score_v2, recover_historical_sm
+                    try:
+                        recovered,audit,evidence = recover_historical_sm(
+                            timeline,geometry,chart,read_score_v2(root,timeline))
+                    except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                        result["historical_sm_failure"] = str(exc)
+                    else:
+                        geometry,historical_clock = recovered,audit
+                        result["historical_sm_timing"] = evidence
+                        result["historical_sm_base_clock"] = current_clock
                         result["credit_eligible"] = False
                         diagnostic_only = True
             if full:
@@ -670,6 +711,15 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r.get("hold_markers_outside_associated_span", 0) for r in good),
                        hold_markers_overriding_other_span=sum(
                            r.get("hold_markers_overriding_other_span", 0) for r in good),
+                       historical_sm_candidates=dict(Counter(
+                           r["historical_sm_timing"]["policy"] for r in results.values()
+                           if "historical_sm_timing" in r)),
+                       historical_sm_diagnostic_simulations=sum(
+                           r["status"] == "diagnostic_simulated" and "historical_sm_timing" in r
+                           for r in results.values()),
+                       v2_miss_diagnostic_simulations=sum(
+                           r["status"] == "diagnostic_simulated" and "native_v2_miss_corroboration" in r
+                           for r in results.values()),
                        scores_with_native_row_offset_recovery=sum(
                            "native_row_offset_recovery" in r for r in results.values()),
                        simulated_scores_with_native_row_offset_recovery=sum(
