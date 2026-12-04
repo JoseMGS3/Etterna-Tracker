@@ -225,6 +225,12 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                             report.get("replay_candidates",{}).get(ck),engine,judge)
                     except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
                         result["theoretical_dan_unavailable"]=str(exc)
+                        if "same-lane input timestamps" in str(exc):
+                            from .replay_inventory import attach_inventory
+                            try:
+                                attach_inventory(root,play,result)
+                            except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as audit_exc:
+                                result["recorded_inventory_failure"]=str(audit_exc)
                 continue
             if full and str(play.get("grade") or "").strip().casefold() in ("failed","grade_failed"):
                 result.update(status="failed", reason="native grade Failed",
@@ -235,6 +241,9 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
                     result["recorded_inventory_failure"]=str(exc)
                 else:
+                    if play.get("chart_status")=="non_4k":
+                        result["partial_simulation_unavailable"]="non-4K chart outside replay judge scope"
+                        continue
                     from .replay_failed_prefix import simulate_failed
                     try:
                         result["partial_simulation"]=simulate_failed(root,play,
