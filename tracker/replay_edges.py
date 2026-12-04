@@ -325,3 +325,39 @@ def recover_neutral_edge_boundaries(timeline, notes):
                          "retained_release_min_real_seconds_before_head":0.9}
                         if crossing_releases else {})}
     raise ValueError("no isolated neutral edge boundary")
+
+
+def recover_failed_preroll(timeline, notes):
+    """Isolate only a proven neutral unreferenced preroll, retaining an open
+    ending for failed plays. Never drop an in-song event or guess key state.
+    """
+    h=timeline.header
+    before=inspect_timeline(timeline,4)
+    if (not notes or not timeline.events or not 0.4<h.rate<2.5 or
+            before["outside_columns"] or before["outside_marker_columns"]):
+        raise ValueError("preroll requires valid notes and columns")
+    first=min(n[1] for n in notes)/1000
+    times=[e.song_seconds+h.global_offset*h.rate for e in timeline.events]
+    if not all(map(math.isfinite,times)):
+        raise ValueError("nonfinite preroll time")
+    prior=-math.inf
+    for i,e in enumerate(timeline.events,1):
+        prior=max(prior,times[i-1])
+        if (times[i-1]>=first-GUARD_REAL_SECONDS*h.rate or e.nearest_row!=-1
+                or e.nearest_offset_seconds!=0):
+            break
+        if i==len(times) or prior>=min(times[i:]):
+            continue
+        try:
+            initial=_audit_unknown_initial_prefix(timeline.events[:i])
+        except ValueError:
+            continue
+        kept=replace(timeline,events=timeline.events[i:])
+        diag=inspect_timeline(kept,4)
+        if any(diag[k] for k in ISSUES if k!="held_at_end"):
+            continue
+        return kept,{"policy":"failed_neutral_preroll_v1","prefix_events":i,
+                     "excluded_referenced_events":0,"initial_release_audit":initial,
+                     "prefix_latest_ms":prior*1000,"first_head_ms":first*1000,
+                     "retained_events":len(kept.events),"held_at_end":diag["held_at_end"]}
+    raise ValueError("no proven neutral failed preroll boundary")
