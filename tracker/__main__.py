@@ -52,7 +52,9 @@ def import_profile(root, profile, cache=None, *, state=None, replay_candidates=F
         plays.append({**score.to_dict(), "chart_status": status,
                       "chart_source_ambiguous": (chart["source_ambiguous"] if chart is not None else None),
                       "chart_od_ambiguous": (chart["od_ambiguous"] if chart is not None else None),
-                      "replay_paths": replay_paths(root, score.score_key)})
+                      "replay_paths": replay_paths(root, score.score_key),
+                      **({"non_4k_stepstypes":sorted({str(c.stepstype).strip().casefold()
+                            for c in index.get(score.chart_key,[])})} if status=="non_4k" else {})})
     return {"schema_version": 1, "profile": str(profile),
             "summary": {"scores": len(plays), "indexed_keys": len(index),
                         "matched_4k_charts": len(charts),
