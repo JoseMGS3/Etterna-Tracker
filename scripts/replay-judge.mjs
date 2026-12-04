@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { stripTypeScriptTypes } from "node:module";
 import readline from "node:readline";
 import assert from "node:assert/strict";
+import {loadRiceTiles,selfTestRiceTiles} from "./dan-tiles.mjs";
 
 const REV = "ed96e5341fa5d73d13dbccbb2556c1aedee14a68";
 const VERSION = "replay-judge-v2";
@@ -123,7 +124,17 @@ function judge(r) {
     status:"simulated", player_dan_credit:null};
 }
 
+let tileClassifier;
+async function dispatch(request) {
+  if (request.operation === "rice_tiles") {
+    tileClassifier ??= await loadRiceTiles(root);
+    return tileClassifier(request);
+  }
+  return judge(request);
+}
+
 if (process.argv.includes("--self-test")) {
+  selfTestRiceTiles(await loadRiceTiles(root));
   const event = (column,is_press,ms)=>({column,is_press,song_seconds:ms/1000});
   const base = {clock:"unshifted_song_ms",key_count:4,chart_category:"rice",od:5,rate:1,
     global_offset:0,header_modifiers:"nomods",notes:[[0,1000,null]],
@@ -193,7 +204,7 @@ if (process.argv.includes("--self-test")) {
   const rl = readline.createInterface({input:process.stdin,crlfDelay:Infinity});
   for await (const line of rl) {
     try {
-      console.log(JSON.stringify(judge(JSON.parse(line))));
+      console.log(JSON.stringify(await dispatch(JSON.parse(line))));
     } catch (error) {
       console.log(JSON.stringify({version:VERSION,upstream_revision:REV,error:String(error.message ?? error),
         player_dan_credit:null}));
