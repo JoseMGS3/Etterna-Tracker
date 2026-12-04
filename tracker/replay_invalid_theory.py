@@ -107,11 +107,24 @@ def project_original(timeline, geometry, mod, heads):
     if not errors:
         raise ValueError("invalid-mod empty reference clock")
     diag=inspect_timeline(projected,4)
-    if diag["backwards_events"]:
-        projected=canonicalize_cross_lane_order(projected)
+    edge_proof=None
+    if any(diag[k] for k in ("backwards_events","orphan_releases","duplicate_presses","held_at_end")):
+        try:
+            projected=canonicalize_cross_lane_order(projected)
+            after=inspect_timeline(projected,4)
+            if any(after[k] for k in ("orphan_releases","duplicate_presses","held_at_end")):
+                raise ValueError("unsupported input sequence")
+        except ValueError as prior:
+            from .replay_edges import recover_isolated_edges
+            try:
+                projected,edge_proof=recover_isolated_edges(projected,geometry.notes)
+            except ValueError:
+                raise prior
     proof={"all_event_references":len(errors),"max_abs_ms":max(errors),
            "played_to_original_lanes":list(lane),
            "original_hold_tails_restored":mod=="NoHolds"}
+    if edge_proof is not None:
+        proof["input_edge_recovery"]=edge_proof
     if recovery is not None:
         proof["native_row_offset_recovery"]=recovery.evidence
     return projected,played,proof
