@@ -81,7 +81,7 @@ def audit_clock_segments(timeline,geometry):
     return summarize_reference_segments(refs)
 
 
-def audit_failed_clock_segments(root,play,chart):
+def load_failed_clock_source(root,play,chart):
     """Use the exact source, native inventory and all typed references.
     Only a failed static-clock recovery calls this reporting path.
     """
@@ -109,6 +109,11 @@ def audit_failed_clock_segments(root,play,chart):
     if any(_source_note_type(geometry,k) is None or
            _source_note_type(geometry,k)[0]!=typ for k,(_,typ) in heads.items()):
         raise ValueError("segmented clock V2 heads differ from source")
+    return timeline,geometry,heads
+
+
+def audit_failed_clock_segments(root,play,chart):
+    timeline,geometry,heads=load_failed_clock_source(root,play,chart)
     evidence=audit_clock_segments(timeline,geometry)
     return dict(evidence,source_sha256=chart["file_sha256"],source_chart_key=chart["chart_key"],
                 recorded_heads=len(heads),source_heads=len(geometry.notes),
