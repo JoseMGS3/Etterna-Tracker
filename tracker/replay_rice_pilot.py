@@ -230,6 +230,15 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                   "player_dan_credit": None}
         results[sk] = result
         try:
+            from .replay_inventory import non_4k_scope
+            try:
+                scope=non_4k_scope(root,play)
+            except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error):
+                scope=None
+            if scope is not None:
+                result.update(status="ignored_non_4k",reason="outside 4K scope",
+                              credit_eligible=False,scope_evidence=scope)
+                continue
             blocked = invalid_score_modifiers(play.get("modifiers"))
             if blocked:
                 result.update(status="invalid", invalid_modifiers=blocked, credit_eligible=False)
@@ -991,6 +1000,8 @@ def summarize_results(results, *, full, lifts_disabled=False):
                "simulated_scores_with_mines": sum(r["status"] == "simulated" and r["source_mines"] > 0 for r in results.values()),
                "simulated_scores_with_rolls": sum(r["status"] == "simulated" and r["source_rolls"] > 0 for r in results.values()),
                "player_dan_credit": None}
+    summary["ignored_non_4k_scores"]=sum(r["status"]=="ignored_non_4k" for r in results.values())
+    summary["considered_4k_or_unknown"]=len(results)-summary["ignored_non_4k_scores"]
     if full:
         ambiguous = [r for r in results.values() if r["status"] == "simulated_ambiguous_variant"]
         summary["ambiguous_variant_scores"] = len(ambiguous)
