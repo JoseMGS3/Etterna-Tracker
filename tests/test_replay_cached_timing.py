@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from dataclasses import replace
 from tracker.replay_cached_timing import (
-    FloatRowClock,cache_bpms,source_timing,prepare_cached_geometry,verify_cached_replay,
+    FloatRowClock,NativeForwardRowClock,prepare_native_float_geometry,cache_bpms,source_timing,prepare_cached_geometry,verify_cached_replay,
     extended_source_timing,normalize_cached_objects,segment_row,omit_combo_flagged_holds,precision_timing_matches)
 from tracker.replay_events import InputHeader,InputTimeline,InputEvent,InputMarker
 
@@ -89,6 +89,13 @@ class CachedTimingTests(unittest.TestCase):
                 blob=struct.pack("<IfIfIf",1,0.,2,.5,4,1.5)
                 db.execute("INSERT INTO steps VALUES(1,?,NULL,?,1,?)",
                            ("/Songs/pack/map.osu",blob,key))
+            native,nproof=prepare_native_float_geometry(root,chart)
+            self.assertEqual(native.notes,[(0,500,None),(1,1000,1500),(2,2000,None)])
+            self.assertEqual(native.holds,{(1,48):96})
+            self.assertEqual(native.anchors,{(0,0):.5,(1,48):1.,(2,144):2.})
+            self.assertEqual(nproof["native_forward_policy"],"osu_native_forward_float32_diagnostic_v1")
+            self.assertEqual(nproof["verified_endpoints"],4)
+            self.assertEqual(nproof["serialized_max_delta_ms"],0.)
             geo,proof=prepare_cached_geometry(root,chart)
             self.assertEqual(geo.notes,[(0,500,None),(1,1000,1500),(2,2000,None)])
             self.assertEqual(geo.holds,{(1,48):96})
@@ -164,6 +171,8 @@ class CachedTimingTests(unittest.TestCase):
                            (struct.pack("<IfIfIf",1,0.,2,.5,8,1.5),))
             with self.assertRaisesRegex(ValueError,"serialized note mask"):
                 prepare_cached_geometry(root,chart)
+            with self.assertRaisesRegex(ValueError,"serialized note mask"):
+                prepare_native_float_geometry(root,chart)
             with closing(sqlite3.connect(cache)) as db, db:
                 db.execute("UPDATE steps SET SERIALIZEDNOTEDATA=?",(blob,))
                 db.execute("UPDATE songs SET BPMS='0.000=121.000'")
@@ -280,3 +289,15 @@ class CachedTimingTests(unittest.TestCase):
                            (struct.pack("<IfIf",1,0.,4,9601*60/(48*bpm)),))
             with self.assertRaises(ValueError):
                 prepare_cached_geometry(root,chart,source_rows=True)
+
+
+    def test_native_forward_clock_is_independent_of_input_data(self):
+        # Changing tempo accumulates float32 rounding, unlike an exact
+        # mathematical sum. The same model must validate inverse rows.
+        bpms={i*12:123.456 if i%2==0 else 234.567 for i in range(2000)}
+        clock=NativeForwardRowClock(bpms,-.5)
+        for row in (0,12,24,48,480,12000,23988,24000):
+            ms=clock.relative_seconds(row)*1000
+            self.assertEqual(clock.row(ms,bpms),row)
+            self.assertAlmostEqual(clock.seconds(row/48),ms/1000+.5,places=5)
+        self.assertNotEqual(clock.floats[-1],clock.exact[-1])
