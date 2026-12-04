@@ -93,9 +93,12 @@ export async function loadRiceTiles(root) {
        typeof p.jackDemand?.detected!=="boolean"||!Number.isFinite(p.lnRatio)||
        !Number.isFinite(evidence.length_seconds)||evidence.length_seconds<=0)
       throw Error("incomplete structural tile evidence");
-    // This stage covers Rice-primary plays. LN-primary hybrid rice
-    // contribution needs the phase 3C secondary-side policy.
-    if(played.primary?.family!=="rice") throw Error("Rice-primary tile assignment required");
+    // Hybrid Rice-side requests are made only after the separate validated
+    // target policy selects that side. Etterna has no calibrated osu SSR
+    // for the hypothetical play: use exact-rate chart MSD explicitly.
+    const hybridRice=r.hybrid_rice_side===true && played.category==="hybrid" &&
+      played.hybrid===true && base.hybrid===true && played.rice?.family==="rice";
+    if(played.primary?.family!=="rice"&&!hybridRice) throw Error("Rice-primary tile assignment required");
     const values={base:checkedValues(base.msd.values),rate:checkedValues(played.msd.values)};
     const out=upstream.riceTiles(p,values,played.rate,evidence.length_seconds);
     if(!Array.isArray(out.tiles)||!out.tiles.length||new Set(out.tiles).size!==out.tiles.length||
@@ -103,6 +106,7 @@ export async function loadRiceTiles(root) {
     return {policy:TILE_POLICY,upstream_revision:REV,rate:played.rate,od:played.od,
       primary_tile:out.tiles[0],secondary_tiles:out.tiles.slice(1),
       jack_damping:out.tiles[0]==="jack",evidence:out.evidence,
+      values_policy:"etterna_chart_msd_at_exact_rate_v1",
       player_dan_credit:null,credit_eligible:false};
   };
 }
