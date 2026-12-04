@@ -66,7 +66,7 @@ class ExcludedScoreDiagnosticsTests(unittest.TestCase):
             old=replace(c,path=str(Path(tmp)/"old"/"song"/"chart.sm"))
             def normalizer(entry):
                 Path(entry.path).read_bytes()
-                return {"path":entry.path}
+                return {"path":entry.path,"original_od":None}
             sink={}
             status,chart,errors=resolve_chart({"X":[old,c]},"X",normalizer=normalizer,candidate_sink=sink)
             self.assertEqual(status,"unresolved")
