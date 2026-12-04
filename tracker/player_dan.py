@@ -33,7 +33,18 @@ def finite(x):
 
 
 def jsround(x):
-    return math.floor(x+.5)
+    # Math.round(x): avoid x + .5 rounding a second time near the edge.
+    lower=math.floor(x)
+    return lower+int(x-lower>=.5)
+
+
+def js_sum(values):
+    # Python >=3.12 sum(float) is compensated; the upstream JS reduce
+    # adds binary64 numbers sequentially. Match its exact operation order.
+    total=0.
+    for v in values:
+        total+=v
+    return total
 
 
 def interpolate(points,x):
@@ -256,7 +267,7 @@ def window(clears):
     ordered,_=select_clears(clears)
     top=ordered[:20]
     ref=top[:5]
-    cut=sum(c["credited_dan"] for c in ref)/len(ref)-5 if ref else None
+    cut=js_sum(c["credited_dan"] for c in ref)/len(ref)-5 if ref else None
     n=0
     while n<len(top)-4 and top[-1-n]["credited_dan"]<cut: n+=1
     counted=top[:len(top)-n]
@@ -266,7 +277,7 @@ def window(clears):
 def verdict(clears,side):
     ordered,top,counted,n=window(clears)
     if len(ordered)<4: return None
-    raw=jsround(sum(c["credited_dan"] for c in counted)/len(counted)*100)/100
+    raw=jsround(js_sum(c["credited_dan"] for c in counted)/len(counted)*100)/100
     return {"raw_dan":raw,"label":label(raw,side),"clears":sum(c["credited_dan"]>=raw-.005 for c in ordered),
         "clear_window":{"have":len(top),"need":20},"unique_clears":len(ordered),
         "ignored_strays":n,"window_score_keys":[c["score_key"] for c in counted],
@@ -281,7 +292,7 @@ def aggregate_side(clears,side):
     primary={t:[c for c in pools[t] if c["tiles"][0]==t] for t in TILES}
     skillsets={t:verdict(pools[t],side) if len(primary[t])>=4 else None for t in TILES}
     rated=[v for v in skillsets.values() if v is not None]
-    raw=jsround(sum(v["raw_dan"] for v in rated)/len(rated)*100)/100 if len(rated)>=2 else overall["raw_dan"]
+    raw=jsround(js_sum(v["raw_dan"] for v in rated)/len(rated)*100)/100 if len(rated)>=2 else overall["raw_dan"]
     headline=dict(overall)
     if len(rated)>=2:
         for key in ("window_score_keys","ignored_strays"): headline.pop(key,None)
@@ -335,6 +346,10 @@ def aggregate(report):
             "candidate_clears":candidates,"selected_clears":kept,"repeat_rejected_clears":duplicates,"score_audit":audit}
 
 
+def selection_digest(clears):
+    return hashlib.sha256("\n".join(c["score_key"]+"|"+c["side"] for c in clears).encode("utf-8")).hexdigest()
+
+
 def progression(result):
     """Retrospective cumulative history, recomputed from ALL dated clears.
 
@@ -369,7 +384,8 @@ def progression(result):
         kept=sorted(best.values(),key=rank_key)
         ratings={side:aggregate_side([c for c in kept if c["side"]==side],side) for side in ("rc","ln")}
         points.append({"date":day,"candidate_side_clears_added":len(entries),
-                       "selected_side_clears":len(kept),"changes":changed,"ratings":ratings})
+                       "selected_side_clears":len(kept),"selection_sha256":selection_digest(kept),
+                       "changes":changed,"ratings":ratings})
     if not undated and points and points[-1]["ratings"]!=result["ratings"]:
         raise ValueError("history terminal ratings differ from current profile")
     return {"policy":"cumulative_end_of_recorded_day_v1","timestamp_policy":"native_profile_wall_clock_no_timezone_inferred",
