@@ -531,3 +531,162 @@ def verify_cached_replay(timeline,geometry,evidence):
     clock,audit=verify_alternate_osu(timeline,geometry)
     return clock,dict(evidence,inventory={k:v for k,v in audit.items()
                       if k not in ("policy","reference_revision")})
+
+
+class NativeForwardRowClock(FloatRowClock):
+    """Native float32 elapsed-time candidate for diagnostic failed plays.
+
+    This clock is independent of replay timestamps. Inverse placement must
+    remain nearest-row in the *same* forward clock, and callers must prove
+    the entire import inventory against ChartKey and serialized NoteInfo.
+    """
+    def __init__(self,bpms,offset=0.):
+        super().__init__(bpms)
+        self.offset=offset
+
+    def relative_seconds(self,row):
+        if row<0:
+            raise ValueError("negative native float row")
+        i=bisect_right(self.rows,row)-1
+        return f32(self.floats[i]+f32(f32(f32(row-self.rows[i])/48)/self.bps[i]))
+
+    def seconds(self,beat):
+        return self.relative_seconds(round(beat*48))-self.offset
+
+    def row(self,ms,_bpms,*,timing_segment=False):
+        t=f32(f32(ms)/1000)
+        if t<0:
+            raise ValueError("negative osu relative timestamp")
+        i=bisect_right(self.floats,t)-1
+        beat=f32(f32(f32(self.rows[i])/48)+f32(f32(t-self.floats[i])*self.bps[i]))
+        value=f32(beat*48)
+        rounded=math.floor(abs(value)+.5)
+        at=self.relative_seconds(rounded)
+        delta=abs(at-t)
+        neighbors=[self.relative_seconds(rounded+1)]
+        if rounded:
+            neighbors.append(self.relative_seconds(rounded-1))
+        # Native float32 rounding permits a few ULPs at segment boundaries.
+        # No relaxation of recorded replay or serialized clock checks.
+        epsilon=max(.000001,abs(t)*2**-21)
+        if not timing_segment and delta>min(abs(v-t) for v in neighbors)+epsilon:
+            raise ValueError("native float forward inverse not nearest row")
+        self.max_inverse_error_ms=max(self.max_inverse_error_ms,delta*1000)
+        self.max_round_distance=max(self.max_round_distance,abs(rounded-value))
+        self.endpoints+=1
+        return rounded
+
+
+def prepare_native_float_geometry(root,chart,*,source_rows=False):
+    """Diagnostic-only OSU fallback, no inferred inputs or timing fit.
+
+    Keep import and playback coordinate models distinct. Both must
+    reproduce the native key, and the import clock must independently
+    reproduce all cached NoteInfo masks and times. The failed-replay caller
+    must still verify every observed typed reference, offset and marker.
+    """
+    if (chart.get("source_ambiguous") or chart.get("od_ambiguous") or
+            chart.get("warnings") or chart.get("zero_duration_holds")):
+        raise ValueError("native float fallback requires unambiguous clean source")
+    kind,text,_,_=chart_source(chart)
+    if kind!="original_osu":
+        raise ValueError("native float fallback requires OSU")
+    data=sections(text)
+    for section,key,value in (("General","Mode","3"),("Difficulty","CircleSize","4")):
+        fields=dict((k.strip(),v.strip()) for k,v in
+                    (l.split(":",1) for l in data.get(section,[]) if ":" in l))
+        if fields.get(key)!=value:
+            raise ValueError("native float fallback requires 4K mania")
+    cache=read_cache_row(root,chart)
+    if cache["TIMINGDATAID"] is not None or any(cache[k] not in ("",None)
+            for k in ("STOPS","DELAYS","WARPS","FAKES")):
+        raise ValueError("native float fallback requires song BPM-only timing")
+    cached=cache_bpms(cache["BPMS"])
+    offset=float(cache["OFFSET"])
+    if not math.isfinite(offset):
+        raise ValueError("invalid native float cache offset")
+    candidates={}
+    for resolver in (lambda:extended_source_timing(text,cached,chart["path"]),
+                     lambda:precision_source_timing(text,cached,chart["path"])):
+        try:
+            original,policies,timing_evidence=resolver()
+        except ValueError:
+            continue
+        candidates.setdefault(tuple(original.items()),(original,policies,timing_evidence))
+    if not candidates:
+        raise ValueError("no independently corroborated native float source BPMs")
+    accepted=[]
+    failures=[]
+    for original,policies,timing_evidence in candidates.values():
+        try:
+            imp=NativeForwardRowClock(original,offset)
+            play=NativeForwardRowClock(cached,offset)
+            oa,oh,raw,_=osu_objects(text,bpms_override=original,row_mapper=imp.row)
+            a,h,notes,_=osu_objects(text,bpms_override=cached,row_mapper=play.row)
+            imported=[tuple(n) for n in chart["notes"]]
+            if sorted(raw)!=sorted(notes) or sorted(notes)!=sorted(imported):
+                raise ValueError("native float raw object inventory differs")
+            if abs(offset+f32(min(n[1] for n in notes)/1000))>0.00000051:
+                raise ValueError("native float source offset differs from cache")
+            modes=set(key_modes(oa,oh,original,chart["chart_key"]))&set(
+                key_modes(a,h,cached,chart["chart_key"]))
+            if not modes or (h and len(modes)!=1):
+                raise ValueError("native float ChartKey or lift mode not corroborated")
+            lifts_enabled=True in modes and bool(h)
+            # Cache serialization must be independently reproduced by the
+            # import model, not by matching a subset of replay events.
+            evidence=validate_blob(cache["SERIALIZEDNOTEDATA"],oa,imp)
+            if source_rows:
+                a,h=oa,oh
+            anchors={k:play.seconds(k[1]/48) for k in a}
+            # Build a stable raw-object to typed-row pairing in each lane.
+            # The full source endpoint inventory and ordering are preserved.
+            by_lane=defaultdict(list)
+            row_lanes=defaultdict(list)
+            for n in notes:
+                by_lane[n[0]].append(n)
+            for c,row in anchors:
+                row_lanes[c].append(row)
+            hd,td=[],[]
+            for c,objects in by_lane.items():
+                rows=sorted(row_lanes[c])
+                objects=sorted(objects,key=lambda n:n[1])
+                if len(rows)!=len(objects):
+                    raise ValueError("native float lane head count differs")
+                for row,(_,start,end) in zip(rows,objects):
+                    tail=h.get((c,row))
+                    if (end is None)!=(tail is None):
+                        raise ValueError("native float typed lane order differs")
+                    head_ms=anchors[c,row]*1000
+                    hd.append({"column":c,"imported_ms":start,"candidate_ms":head_ms,
+                               "delta_ms":head_ms-start})
+                    if tail is not None:
+                        tail_ms=play.seconds(tail/48)*1000
+                        td.append({"column":c,"imported_ms":end,"candidate_ms":tail_ms,
+                                   "delta_ms":tail_ms-end})
+            heads,tails=endpoint_summary(hd),endpoint_summary(td)
+            if imp.endpoints!=len(notes)+len(oh) or play.endpoints!=len(notes)+len(h):
+                raise ValueError("native float endpoint proof incomplete")
+            lifts={(c,r) for (c,_),r in h.items()} if lifts_enabled else set()
+            holds={k:r-1 if lifts_enabled else r for k,r in h.items()}
+            evidence.update(timing_evidence,policy=POLICY,
+                native_forward_policy="osu_native_forward_float32_diagnostic_v1",
+                cache_song_offset=offset,cache_step_id=cache["step_id"],cache_version=248,
+                source_sort_policies=policies,source_heads=len(a),source_holds=len(h),
+                verified_endpoints=len(notes)+len(h),heads=heads,tails=tails,
+                playback_rows="source" if source_rows else "cached",
+                native_lifts=lifts_enabled,bpm_segments=len(cached),
+                import_inverse_max_ms=imp.max_inverse_error_ms,
+                playback_inverse_max_ms=play.max_inverse_error_ms)
+            geo=Geometry(anchors,sorted(notes,key=lambda n:(n[1],n[0])),set(),{},holds,
+                         heads["max_abs_ms"],tails.get("max_abs_ms",0),lifts,POLICY,{},play)
+            accepted.append((geo,evidence))
+        except (ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:
+            failures.append(str(exc))
+    if not accepted:
+        raise ValueError("native float source proof rejected: "+"; ".join(failures))
+    first=accepted[0]
+    if any(g.anchors!=first[0].anchors or g.holds!=first[0].holds or
+           g.notes!=first[0].notes or g.lifts!=first[0].lifts for g,_ in accepted[1:]):
+        raise ValueError("distinct native float source proofs")
+    return first
