@@ -12,7 +12,7 @@ import math
 from .replay_clock import invalid_score_modifiers, clock_residuals
 from .replay_events import load_input_timeline, inspect_timeline, canonicalize_cross_lane_order
 from .replay_geometry import full_geometry, validate_full_markers
-from .replay_native_row_offset import _all_references_match
+from .replay_native_row_offset import _all_references_match, recover_native_row_offset
 from .replay_historical_timing import read_score_v2
 from .replay_inventory import audit_inventory
 from .replay_judge import prepare_request
@@ -47,7 +47,19 @@ def project_original(timeline, geometry, mod, heads):
         events=tuple(replace(e,column=lane[e.column]) for e in timeline.events),
         markers=tuple(replace(m,column=lane[m.column]) for m in timeline.markers))
     typed={(c,r):2 if (c,r) in played.holds or (c,r) in played.rolls else 1 for c,r in played.anchors}
-    if {(lane[c],r):t for (c,r),(o,t) in heads.items()}!=typed:
+    if any(not 0<=c<4 for c,r in heads):
+        raise ValueError("invalid recorded head column")
+    observed={(lane[c],r):t for (c,r),(o,t) in heads.items()}
+    recovery=None
+    if observed!=typed or not _all_references_match(projected,played,0):
+        recovery=recover_native_row_offset(projected,played)
+        if recovery is not None:
+            shift=recovery.evidence["offset_rows"]
+            if {(c,r+shift):t for (c,r),t in observed.items()}!=typed:
+                raise ValueError("invalid-mod translated full played inventory differs from source")
+            projected=recovery.timeline
+            observed=typed
+    if observed!=typed:
         raise ValueError("invalid-mod full played inventory differs from source")
     if not _all_references_match(projected,played,0):
         raise ValueError("invalid-mod typed played references differ")
@@ -70,9 +82,12 @@ def project_original(timeline, geometry, mod, heads):
     diag=inspect_timeline(projected,4)
     if diag["backwards_events"]:
         projected=canonicalize_cross_lane_order(projected)
-    return projected,played,{"all_event_references":len(errors),"max_abs_ms":max(errors),
-                            "played_to_original_lanes":list(lane),
-                            "original_hold_tails_restored":mod=="NoHolds"}
+    proof={"all_event_references":len(errors),"max_abs_ms":max(errors),
+           "played_to_original_lanes":list(lane),
+           "original_hold_tails_restored":mod=="NoHolds"}
+    if recovery is not None:
+        proof["native_row_offset_recovery"]=recovery.evidence
+    return projected,played,proof
 
 
 def evaluate_invalid(root,play,chart,engine,judge):
@@ -105,6 +120,8 @@ def evaluate_invalid(root,play,chart,engine,judge):
     inventory,heads=audit_inventory(timeline,read_score_v2(root,timeline))
     geometry=full_geometry(chart)
     projected,played,proof=project_original(timeline,geometry,mod,heads)
+    proof.update(geometry_max_delta_ms=geometry.head_delta_ms,
+                 geometry_tail_max_delta_ms=geometry.tail_delta_ms)
     clock=clock_residuals(projected,played.anchors,mine_rows=played.mines,lift_rows=played.lifts)
     verdict=classify_one(chart,{play["rate"]},engine)
     row=verdict["rate_verdicts"].get(format(play["rate"],".15g"))
@@ -119,6 +136,7 @@ def evaluate_invalid(root,play,chart,engine,judge):
     simulation=judge.judge(request)
     result={"policy":"invalid_modifier_original_chart_v1","invalidating_modifier":mod,
             "file_sha256":chart["file_sha256"],"original_chart_key":chart["chart_key"],
+            "chart_index":chart["chart_index"],
             "chart_category":category,"od":od,"od_source":verdict["od_source"],
             "raw_chart_dan":row["primary"]["raw_dan"],"recorded_inventory":inventory,
             "geometry_evidence":proof,"simulation":simulation,
@@ -134,3 +152,63 @@ def evaluate_invalid(root,play,chart,engine,judge):
     else:
         result.update(theoretical_dan_credit=None,reason="hybrid credit assignment pending")
     return result
+
+
+def evaluate_invalid_sources(root,play,chart,candidates,engine,judge):
+    """Recover invalid-mod candidates independently; never issue actual credit.
+
+    Unresolved alternatives stay in the audit. A selected what-if is not
+    evidence that its historical source was the one played.
+    """
+    if chart and not chart.get("source_ambiguous") and not chart.get("od_ambiguous"):
+        return evaluate_invalid(root,play,chart,engine,judge)
+    if not candidates:
+        raise ValueError("original chart unavailable or ambiguous")
+    from .chart_variant import variant_key
+    from .replay_variant_trials import select_best_accuracy
+    trials, failures, seen = [], [], set()
+    for candidate in candidates:
+        key=variant_key(candidate["file_sha256"],candidate["chart_index"])
+        if key in seen:
+            continue
+        seen.add(key)
+        source=dict(candidate,variants=[],source_ambiguous=False,od_ambiguous=False)
+        try:
+            result=evaluate_invalid(root,play,source,engine,judge)
+        except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError) as exc:
+            failures.append({"variant_key":key,"reason":str(exc)})
+            continue
+        trials.append(dict(result,variant_key=key))
+    if not trials:
+        return {"policy":"invalid_modifier_ambiguous_source_v1",
+                "source_identity_resolved":False,"credit_eligible":False,
+                "player_dan_credit":None,"theoretical_dan_credit":None,
+                "theoretical_dan_credit_range":None,"variant_trials":[],
+                "variant_failures":sorted(failures,key=lambda t:t["variant_key"]),
+                "reason":"no fully validated invalid-mod candidate"}
+    semantics={(t["chart_category"],t["od"],t["simulation"]["total_judgments"])
+               for t in trials}
+    audit={"variant_trials":sorted(trials,key=lambda t:t["variant_key"]),
+           "variant_failures":sorted(failures,key=lambda t:t["variant_key"]),
+           "source_identity_resolved":False}
+    if len(semantics)!=1:
+        return dict(audit,policy="invalid_modifier_ambiguous_source_v1",
+                    credit_eligible=False,player_dan_credit=None,
+                    theoretical_dan_credit=None,theoretical_dan_credit_range=None,
+                    reason="incomparable counterfactual candidate semantics")
+    if len(trials)==1:
+        selected=trials[0]
+        selection={"tie_breaker":"only_validated_counterfactual",
+                   "variant_key":selected["variant_key"]}
+    else:
+        adapted=[dict(t,status="simulated",
+                      clock={"global_corrected_max_abs_ms":t["geometry_evidence"]["max_abs_ms"]},
+                      geometry_max_delta_ms=t["geometry_evidence"]["geometry_max_delta_ms"],
+                      geometry_tail_max_delta_ms=t["geometry_evidence"]["geometry_tail_max_delta_ms"])
+                 for t in trials]
+        selection=select_best_accuracy({"variant_simulations":adapted,
+                                       "source_identity_resolved":False})
+        selected=next(t for t in trials if t["variant_key"]==selection["variant_key"])
+        selection={k:v for k,v in selection.items() if k!="selected_trial"}
+    return dict(selected,**audit,variant_selection=selection,
+                policy="invalid_modifier_ambiguous_source_v1")
