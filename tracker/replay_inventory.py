@@ -2,16 +2,18 @@
 from collections import Counter, defaultdict
 import hashlib
 import math
-from .replay_events import inspect_timeline
+from .replay_events import inspect_timeline, inspect_same_lane_order
 from .replay_historical_timing import read_score_v2
 
 
-def audit_inventory(timeline, v2_text):
+def audit_inventory(timeline, v2_text, *, key_count=4):
     """Check every recorded tap/hold head, X and H against InputData.
 
     Other typed V2 records (e.g. mines) are counted separately; this
     policy does not certify their ownership or map completeness.
     """
+    if type(key_count) is not int or not 1<=key_count<=32:
+        raise ValueError("unsupported inventory key count")
     heads={}
     drops=Counter()
     others=Counter()
@@ -20,13 +22,16 @@ def audit_inventory(timeline, v2_text):
         if a and a[0]=="H":
             if len(a) not in (3,4):
                 raise ValueError("invalid recorded H")
-            drops[int(a[2]),int(a[1]),int(a[3]) if len(a)==4 else 0]+=1
+            c,row,subtype=int(a[2]),int(a[1]),int(a[3]) if len(a)==4 else 0
+            if not 0<=c<key_count or row<0 or subtype not in (0,1):
+                raise ValueError("invalid recorded H reference")
+            drops[c,row,subtype]+=1
             continue
         if len(a) not in (3,4):
             raise ValueError("invalid recorded V2 record")
         r,o,c=int(a[0]),float(a[1]),int(a[2])
         typ=int(a[3]) if len(a)==4 else 1
-        if r<0 or not 0<=c<4 or not math.isfinite(o):
+        if r<0 or not 0<=c<key_count or not math.isfinite(o):
             raise ValueError(f"invalid recorded V2 reference: line={line_number}, row={r}, column={c}, type={typ}, offset={o!r}")
         if typ not in (1,2):
             others[typ]+=1
@@ -51,7 +56,7 @@ def audit_inventory(timeline, v2_text):
     for (c,r),(o,t) in heads.items():
         if o!=1 and not any(abs(p-o)<=.000002 for p in presses[c,r,t]):
             raise ValueError("recorded V2 hit offset differs")
-    diag=inspect_timeline(timeline,4)
+    diag=inspect_timeline(timeline,key_count)
     if diag["outside_columns"] or diag["outside_marker_columns"]:
         raise ValueError("recorded V2 unsupported columns")
     evidence={"policy":"source_independent_v2_inventory_v1",
@@ -61,6 +66,7 @@ def audit_inventory(timeline, v2_text):
         "recorded_misses":len(expected),"recorded_hold_heads":sum(t==2 for o,t in heads.values()),
         "recorded_hold_drops":sum(drops.values()),"other_typed_records":dict(others),
         "input_diagnostic":diag,"complete_chart_verified":False,
+        **({"inventory_key_count":key_count} if key_count!=4 else {}),
         "physical_input_simulated":False,"credit_eligible":False}
     return evidence,heads
 
@@ -79,6 +85,22 @@ def attach_inventory(root,play,result):
     if not path.is_relative_to(Path(root).resolve()/"Save"):
         raise ValueError("input outside Save")
     timeline=load_input_timeline(path,SimpleNamespace(**play),compressed=compressed)
-    evidence,_=audit_inventory(timeline,read_score_v2(root,timeline))
+    v2=read_score_v2(root,timeline)
+    columns=sorted({e.column for e in timeline.events}|{m.column for m in timeline.markers})
+    v2_columns=sorted({int(a[2]) for line in v2.splitlines() if len(a:=line.split()) in (3,4)})
+    modes=play.get("non_4k_stepstypes",[])
+    known={"dance-solo":6,"dance-double":8,"dance-couple":8,"dance-threepanel":3,
+           "pump-single":5,"pump-double":10,"pump-halfdouble":6,"kb7-single":7}
+    count=known.get(modes[0]) if len(modes)==1 and play.get("chart_status")=="non_4k" else None
+    if modes or any(c<0 or c>=4 for c in columns+v2_columns):
+        result["key_count_evidence"]={"chart_status":play.get("chart_status"),
+            "cache_stepstypes":modes,"cache_key_count":count,
+            "input_columns":columns,"v2_columns":v2_columns,
+            "observed_minimum_keys":max(columns+v2_columns,default=-1)+1,
+            "outside_4k_scope":play.get("chart_status")=="non_4k"}
+    order=inspect_same_lane_order(timeline)
+    if order["count"]:
+        result["same_lane_order_audit"]=order
+    evidence,_=audit_inventory(timeline,v2,key_count=count or 4)
     result["recorded_inventory"]=evidence
     result["credit_eligible"]=False
