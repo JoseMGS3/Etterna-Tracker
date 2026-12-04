@@ -5,6 +5,7 @@
 import {execFileSync} from "node:child_process";
 import {stripTypeScriptTypes} from "node:module";
 import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
 
 const REV="ed96e5341fa5d73d13dbccbb2556c1aedee14a68";
@@ -90,10 +91,12 @@ export function verifyReport(ref,report) {
     const list=input.filter(c=>typeof dates.get(key(c))==="string"&&dates.get(key(c)).slice(0,10)<=point.date);
     const kept=compareRatings(list,point.ratings,point.date);
     assert.equal(kept.length,point.selected_side_clears);
+    assert.equal(createHash("sha256").update(kept.map(key).join("\n")).digest("hex"),point.selection_sha256,point.date+" selected clear identities");
     historyPoints++;
   }
   return {policy:"pinned_upstream_numeric_parity_v1",upstream_revision:REV,
     candidate_credits_checked:input.length,selected_clears_checked:selected.length,
+    historical_selection_digests_checked:historyPoints,
     historical_points_checked:historyPoints,current_ratings_checked:6,
     exact_numeric_parity:true,labels_intentionally_different:true,
     scope:"verified_local_clear_inputs_no_osu_catalog_or_course_claim"};
