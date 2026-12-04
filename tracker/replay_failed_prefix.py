@@ -336,7 +336,7 @@ def judge_partial(play,t,chart,geometry,heads,resolution,engine,judge,*,allow_re
 def recover_failed(root,play,t,chart,candidates,heads,engine,judge,prior):
     """Retry deterministic source models without changing successful v2 paths."""
     from .replay_msvc_sort import MSVC_POLICY
-    from .replay_cached_timing import prepare_cached_geometry
+    from .replay_cached_timing import prepare_cached_geometry,prepare_native_float_geometry
     from .replay_partial_timing import ssc_header_candidates,translate_origin
     def cached_header(source,source_rows=False):
         geo,evidence=prepare_cached_geometry(root,source,source_rows=source_rows)
@@ -361,7 +361,9 @@ def recover_failed(root,play,t,chart,candidates,heads,engine,judge,prior):
                 ("cached_geometry",lambda:prepare_cached_geometry(root,source)),
                 ("cached_source_rows",lambda:prepare_cached_geometry(root,source,source_rows=True)),
                 ("cached_header_origin",lambda:cached_header(source)),
-                ("cached_source_rows_header_origin",lambda:cached_header(source,True))])
+                ("cached_source_rows_header_origin",lambda:cached_header(source,True)),
+                ("native_forward_float",lambda:prepare_native_float_geometry(root,source)),
+                ("native_forward_float_source_rows",lambda:prepare_native_float_geometry(root,source,source_rows=True))])
         if source["format"]=="ssc":
             try:
                 for geo,evidence in ssc_header_candidates(source,t):
