@@ -74,6 +74,14 @@ def diagnose_incompatible(play,timeline,geometry,chart,v2_text,proof,verdict,row
     _,heads=audit_inventory(timeline,v2_text)
     partial=judge_partial(play,timeline,chart,geometry,heads,
         {"policy":"incompatible_input_verified_source_v1"},engine,judge,allow_recovery=True)
-    return {"policy":"incompatible_input_observed_prefix_v1","prior_failure":prior,
+    result={"policy":"incompatible_input_observed_prefix_v1","prior_failure":prior,
             "partial":partial,"full_attempt":False,"historical_performance_confirmed":False,
             "credit_eligible":False,"player_dan_credit":None}
+    if proof["policy"]=="recorded_full_judgment_inventory_v1":
+        from .replay_suffix import diagnose_suffix
+        try:
+            result["post_conflict_suffix"]=diagnose_suffix(
+                play,timeline,geometry,proof,verdict,row,partial,judge)
+        except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:
+            result["post_conflict_suffix_unavailable"]=str(exc)
+    return result
