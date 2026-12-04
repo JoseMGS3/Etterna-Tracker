@@ -61,7 +61,7 @@ def read_score_v2(root, timeline):
     return read_text(path)
 
 
-def verify_v2_inventory(timeline, geometry, v2_text):
+def verify_v2_inventory(timeline, geometry, v2_text, *, allow_early_hold_overlap=False):
     """Complete typed inventory, exact misses/H multiset and hit offsets.
 
     V2 has no identity header. Caller binds the file to the score key; its
@@ -124,8 +124,15 @@ def verify_v2_inventory(timeline, geometry, v2_text):
     if input_h != v2_h:
         raise ValueError("V2 H inventory differs")
     overlap = set(presses) & set(misses)
-    if any(source[k]!=1 for k in overlap):
+    hold_overlap = {k for k in overlap if source[k] == 2}
+    if hold_overlap and not allow_early_hold_overlap:
         raise ValueError("historical hold press/miss overlap unsupported")
+    # Require every associated press to be earlier than the native 180 ms
+    # window, with a 1 ms guard. The complete V2 miss inventory corroborates
+    # this for ordinary holds; never infer a judgment from proximity alone.
+    if any(not all(math.isfinite(p) and p < -.181 for p in presses[k])
+           for k in hold_overlap):
+        raise ValueError("hold press/miss overlap is not exclusively early")
     return {"policy":"native_v2_miss_corroboration_v1",
             "source_heads":len(source), "v2_heads":len(v2),
             "misses":len(misses), "hold_markers":sum(input_h.values()),
