@@ -31,6 +31,35 @@ def remove_invalid_token(value, mod):
     return ",".join(t for t in value.split(",") if t.strip().casefold()!=mod.casefold())
 
 
+def original_coordinates(timeline, mod):
+    if mod not in ORIGINAL_LANE:
+        raise ValueError("unsupported invalid modifier")
+    lane=ORIGINAL_LANE[mod]
+    diag=inspect_timeline(timeline,4)
+    if diag["outside_columns"] or diag["outside_marker_columns"]:
+        raise ValueError("invalid input columns")
+    return replace(timeline,
+        header=replace(timeline.header,modifiers=remove_invalid_token(timeline.header.modifiers,mod)),
+        events=tuple(replace(e,column=lane[e.column]) for e in timeline.events),
+        markers=tuple(replace(m,column=lane[m.column]) for m in timeline.markers))
+
+
+def original_v2_coordinates(v2_text, mod):
+    """Derive lane-projected V2 text only for corroboration; never write it."""
+    lane=ORIGINAL_LANE[mod]
+    out=[]
+    for line in v2_text.splitlines():
+        fields=line.split()
+        if len(fields) not in (3,4):
+            raise ValueError("unsupported projected V2 record")
+        c=int(fields[2])
+        if not 0<=c<4:
+            raise ValueError("invalid projected V2 lane")
+        fields[2]=str(lane[c])
+        out.append(" ".join(fields))
+    return "\n".join(out)+"\n"
+
+
 def project_original(timeline, geometry, mod, heads):
     """Validate played references in original lane coordinates; preserve time.
 
@@ -43,10 +72,7 @@ def project_original(timeline, geometry, mod, heads):
     if inspect_timeline(timeline,4)["outside_columns"] or inspect_timeline(timeline,4)["outside_marker_columns"]:
         raise ValueError("invalid input columns")
     played=replace(geometry,holds={}) if mod=="NoHolds" else geometry
-    projected=replace(timeline,
-        header=replace(timeline.header,modifiers=remove_invalid_token(timeline.header.modifiers,mod)),
-        events=tuple(replace(e,column=lane[e.column]) for e in timeline.events),
-        markers=tuple(replace(m,column=lane[m.column]) for m in timeline.markers))
+    projected=original_coordinates(timeline,mod)
     typed={(c,r):2 if (c,r) in played.holds or (c,r) in played.rolls else 1 for c,r in played.anchors}
     if any(not 0<=c<4 for c,r in heads):
         raise ValueError("invalid recorded head column")
@@ -91,6 +117,58 @@ def project_original(timeline, geometry, mod, heads):
     return projected,played,proof
 
 
+def recover_projected_source(root,timeline,chart,geometry,mod,v2_text,prior):
+    """Retry existing historical source proofs in original lane coordinates.
+
+    Full typed V2 and the original all-event clock remain required. Do not
+    silently use source difficulty if historical endpoints change shape.
+    """
+    if mod not in ("Left","Right"):
+        raise ValueError(prior)
+    from .replay_historical_timing import recover_historical_sm, recover_osu_exact_tap_hold_collision
+    from .replay_quick_recovery import recover_osu_typed_source, recover_constant_osu
+    from .replay_cache_inventory import recover_cache_inventory
+    from .replay_msvc_sort import MSVC_POLICY
+    mapped=original_coordinates(timeline,mod)
+    mapped_v2=original_v2_coordinates(v2_text,mod)
+    _,mapped_heads=audit_inventory(mapped,mapped_v2)
+    methods=[]
+    if chart["format"]=="sm" and geometry is not None:
+        methods.append(("historical_sm",lambda:recover_historical_sm(mapped,geometry,chart,mapped_v2)))
+    if chart["format"]=="osu":
+        methods.extend([
+            ("typed_osu_stable",lambda:recover_osu_typed_source(mapped,chart,mapped_v2,sort_policy="stable")),
+            ("typed_osu_msvc",lambda:recover_osu_typed_source(mapped,chart,mapped_v2,sort_policy=MSVC_POLICY)),
+            ("constant_osu",lambda:recover_constant_osu(root,mapped,chart,mapped_v2)),
+            ("exact_osu_collision",lambda:recover_osu_exact_tap_hold_collision(mapped,chart,mapped_v2)),
+            ("cache_inventory",lambda:recover_cache_inventory(root,mapped,chart,mapped_v2))])
+    failures=[]
+    for name,run in methods:
+        try:
+            candidate,_,history=run()
+            projected,played,proof=project_original(mapped,candidate,None,mapped_heads)
+        except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:
+            failures.append({"method":name,"reason":str(exc)})
+            continue
+        original=sorted(tuple(n) for n in chart["notes"])
+        recovered=sorted(tuple(n) for n in candidate.notes)
+        comparable=len(original)==len(recovered) and bool(original)
+        if comparable:
+            delta=min(n[1] for n in recovered)-min(n[1] for n in original)
+            comparable=all(c==cc and (t is None)==(tt is None) and
+                           abs(h+delta-hh)<=1.000001 and
+                           (t is None or abs(t+delta-tt)<=1.000001)
+                           for (c,h,t),(cc,hh,tt) in zip(original,recovered))
+        proof.update(played_to_original_lanes=list(ORIGINAL_LANE[mod]),
+                     historical_source_recovery=history,
+                     historical_recovery_method=name,
+                     prior_failure=prior,historical_trials_failed=failures,
+                     source_difficulty_geometry_comparable=comparable)
+        return projected,played,candidate,proof
+    raise ValueError(prior+"; historical recovery: "+("; ".join(
+        f["method"]+": "+f["reason"] for f in failures) or "no applicable method"))
+
+
 def evaluate_invalid(root,play,chart,engine,judge):
     """Fail closed; the caller always retains native status invalid."""
     from .replay_rice_pilot import geometry_modifiers
@@ -120,9 +198,17 @@ def evaluate_invalid(root,play,chart,engine,judge):
         raise ValueError("original chart unavailable or ambiguous")
     if chart.get("chart_key")!=timeline.header.chart_key or timeline.header.rate!=play["rate"]:
         raise ValueError("original chart/rate identity differs")
-    inventory,heads=audit_inventory(timeline,read_score_v2(root,timeline))
-    geometry=full_geometry(chart)
-    projected,played,proof=project_original(timeline,geometry,mod,heads)
+    v2_text=read_score_v2(root,timeline)
+    inventory,heads=audit_inventory(timeline,v2_text)
+    geometry=None
+    try:
+        geometry=full_geometry(chart)
+        projected,played,proof=project_original(timeline,geometry,mod,heads)
+    except ValueError as prior:
+        if str(prior)=="same-lane input timestamps go backwards":
+            raise
+        projected,played,geometry,proof=recover_projected_source(
+            root,timeline,chart,geometry,mod,v2_text,str(prior))
     proof.update(geometry_max_delta_ms=geometry.head_delta_ms,
                  geometry_tail_max_delta_ms=geometry.tail_delta_ms)
     clock=clock_residuals(projected,played.anchors,mine_rows=played.mines,lift_rows=played.lifts)
@@ -155,7 +241,10 @@ def evaluate_invalid(root,play,chart,engine,judge):
         result["theoretical_rate_evidence"]={"classifier_rate":row["classifier_rate"],
             "replay_rate":simulation["rate"],"msd":row["msd"],
             "upstream_revision":row["upstream_revision"]}
-    if category in ("rice","ln"):
+    if proof.get("source_difficulty_geometry_comparable") is False:
+        result.update(theoretical_dan_credit=None,theoretical_dan_credit_range=None,
+                      reason="historical geometry difficulty not independently certified")
+    elif category in ("rice","ln"):
         side="rc" if category=="rice" else "ln"
         credit=theoretical_credit_4k(chart_dan=row["primary"]["raw_dan"],side=side,
             simulation=simulation,primary_tile=row.get("primary_tile"),
