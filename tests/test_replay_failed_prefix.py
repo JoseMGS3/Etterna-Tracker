@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 from tracker.replay_events import InputHeader,InputEvent,InputTimeline
 from tracker.replay_geometry import Geometry
-from tracker.replay_failed_prefix import observed_prefix, safe_neutral_prefix
+from tracker.replay_failed_prefix import observed_prefix, safe_neutral_prefix, reference_clock_spread
 
 
 class FailedPrefixTests(unittest.TestCase):
@@ -96,3 +96,17 @@ class FailedPrefixTests(unittest.TestCase):
         t=replace(t,events=t.events[:2])
         with self.assertRaises(ValueError):
             observed_prefix(t,g,heads,allow_recovery=True)
+
+
+    def test_reference_clock_spread_never_rewrites_events(self):
+        t,_,_=self.fixture()
+        coherent=reference_clock_spread(t)
+        self.assertEqual(coherent["inconsistent_rows"],0)
+        shifted=replace(t,events=(t.events[0],
+            replace(t.events[1],song_seconds=1.056),*t.events[2:]))
+        before=shifted.events
+        audit=reference_clock_spread(shifted)
+        self.assertEqual(audit["inconsistent_rows"],1)
+        self.assertAlmostEqual(audit["max_spread_ms"],6.)
+        self.assertEqual(audit["example_rows"],[0])
+        self.assertEqual(shifted.events,before)
