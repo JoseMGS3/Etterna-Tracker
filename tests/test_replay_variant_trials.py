@@ -1,7 +1,7 @@
 import unittest
 from copy import deepcopy
 from tracker.chart_variant import variant_key
-from tracker.replay_variant_trials import collect_variant_trials
+from tracker.replay_variant_trials import collect_variant_trials, select_best_accuracy
 
 
 def trial(letter,accuracy):
@@ -50,3 +50,22 @@ class ReplayVariantTrialsTests(unittest.TestCase):
         c={"file_sha256":"c"*64,"chart_index":0}
         with self.assertRaises(ValueError):
             collect_variant_trials([a,b,(c,{"status":"pending","reason":"parser failed"})])
+
+
+    def test_select_maximum_accuracy_not_raw_dan_and_stable_ties(self):
+        a,b=trial("a",97.),trial("b",96.9)
+        b[1]["raw_dan"]=99.
+        self.assertEqual(select_best_accuracy(collect_variant_trials([a,b]))["variant_key"],a[1]["variant_key"])
+        for c,r in (a,b):
+            r["chart_category"]="ln"
+            r["simulation"]["accuracy_mode"]="stable-scorev2"
+        b[1]["simulation"]["accuracy_v2_percent"]=98.
+        evidence=collect_variant_trials([a,b])
+        picked=select_best_accuracy(evidence)
+        self.assertEqual(picked["variant_key"],b[1]["variant_key"])
+        self.assertFalse(picked["source_identity_resolved"])
+        a[1]["simulation"]["accuracy_v2_percent"]=98.
+        evidence=collect_variant_trials([b,a])
+        self.assertEqual(select_best_accuracy(evidence)["variant_key"],
+                         min(a[1]["variant_key"],b[1]["variant_key"]))
+        self.assertEqual(select_best_accuracy(evidence)["ties"],2)
