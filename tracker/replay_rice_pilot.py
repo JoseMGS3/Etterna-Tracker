@@ -265,7 +265,13 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                             attach_inventory(root,play,result)
                         except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
                             result["recorded_inventory_failure"]=str(exc)
-                        result["theoretical_dan_unavailable"]="played rate outside native engine interval; exact-rate engine support required"
+                        from .replay_invalid_theory import evaluate_invalid_sources
+                        try:
+                            result["theoretical_dan"]=evaluate_invalid_sources(
+                                root,play,report["charts"].get(ck),
+                                report.get("replay_candidates",{}).get(ck),engine,judge)
+                        except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as exc:
+                            result["theoretical_dan_unavailable"]=str(exc)
                 raise ValueError(native)
             if limit and simulated >= limit:
                 result["status"] = "not_selected"
