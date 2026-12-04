@@ -104,3 +104,38 @@ def attach_inventory(root,play,result):
     evidence,_=audit_inventory(timeline,v2,key_count=count or 4)
     result["recorded_inventory"]=evidence
     result["credit_eligible"]=False
+
+
+def non_4k_scope(root,play):
+    """Known non-4K cache mode, or corroborated higher lanes in both replay files.
+    A known 4K chart with contradictory replay evidence remains an error.
+    Do not calculate or audit inventories for excluded modes.
+    """
+    if play.get("chart_status")=="non_4k":
+        return {"policy":"cache_non_4k","cache_stepstypes":play.get("non_4k_stepstypes",[])}
+    if play.get("chart_status")!="missing_chart":
+        return None
+    from pathlib import Path
+    from types import SimpleNamespace
+    from .replay_events import load_input_timeline
+    path=play.get("replay_paths",{}).get("InputDataCompressed")
+    compressed=bool(path)
+    path=path or play.get("replay_paths",{}).get("InputData")
+    if not path:
+        return None
+    path=Path(path).resolve(strict=True)
+    if not path.is_relative_to(Path(root).resolve()/"Save"):
+        raise ValueError("input outside Save")
+    timeline=load_input_timeline(path,SimpleNamespace(**play),compressed=compressed)
+    input_lanes={e.column for e in timeline.events if e.is_press and e.nearest_row>=0}
+    v2_lanes=set()
+    for line in read_score_v2(root,timeline).splitlines():
+        a=line.split()
+        if len(a) in (3,4) and a[0]!="H" and int(a[0])>=0:
+            v2_lanes.add(int(a[2]))
+    common=input_lanes&v2_lanes
+    if not any(c>=4 for c in common) or min(input_lanes|v2_lanes,default=0)<0:
+        return None
+    return {"policy":"corroborated_non_4k_replay_lanes",
+            "input_columns":sorted(input_lanes),"v2_columns":sorted(v2_lanes),
+            "observed_minimum_keys":max(input_lanes|v2_lanes)+1}
