@@ -1179,7 +1179,12 @@ def main(*, full=False):
         json.dump(result, stream, indent=2, ensure_ascii=True, allow_nan=False)
     print(json.dumps({"summary": result["summary"], "performance": result["performance"]},
                      indent=2))
-    return 0 if result["summary"]["statuses"].get("simulated") else 1
+    summary=result["summary"]
+    successful=summary["statuses"].get("simulated",0)
+    if full:
+        successful+=sum(summary.get(k,0) for k in ("policy_selected_variant_scores",
+            "diagnostic_simulations","counterfactual_simulations","failed_partial_simulations"))
+    return 0 if successful else 1
 
 
 if __name__ == "__main__":
