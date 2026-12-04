@@ -543,6 +543,14 @@ class NativeForwardRowClock(FloatRowClock):
     def __init__(self,bpms,offset=0.):
         super().__init__(bpms)
         self.offset=offset
+        # This clock is constructed only for independently verified BPM-only
+        # sources. Expose the same discontinuity interface as SSCWarpTiming
+        # for hold-marker ownership; never assume these are empty for a
+        # source with stops, delays, warps or fakes (rejected by its factory).
+        self.stops = {}
+        self.delays = {}
+        self.warps = {}
+        self.fakes = {}
 
     def relative_seconds(self,row):
         if row<0:
