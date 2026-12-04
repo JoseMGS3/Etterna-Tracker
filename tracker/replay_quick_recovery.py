@@ -11,7 +11,7 @@ import hashlib
 import math
 
 from .dan import chart_source
-from .replay_cached_timing import read_cache_row, cache_bpms, validate_blob
+from .replay_cached_timing import read_cache_row, cache_bpms, validate_blob, coalesce
 from .replay_geometry import Geometry, full_geometry, osu_objects, simfile_objects, compare_geometry
 from .replay_historical_timing import (
     _chart_key, _all_event_clock, verify_v2_inventory, read_score_v2)
@@ -20,7 +20,7 @@ from .replay_geometry import validate_full_markers
 from .replay_clock import clock_residuals, sm_timing_clock
 from .replay_origin import clock_passes
 from .replay_msvc_sort import MSVC_POLICY
-from .replay_osu_clock import osu_bpms, sections, f32
+from .replay_osu_clock import osu_bpms, sections, f32, native_stoi
 from .vendor import chart_loader as loader
 from .vendor.stepmania_timing import SSCWarpTiming, note_row
 
@@ -254,4 +254,68 @@ def recover_orphan_sm_tails(timeline,chart,v2_text):
                  "sm_native_orphan_tail_v1",{},clock)
     audit,proof=_finish(timeline,geo,bpms,v2_text)
     proof.update(policy="sm_native_orphan_tail_v1",ignored_orphan_tails=removed)
+    return geo,audit,proof
+
+
+def recover_zero_duration_osu(root,timeline,chart,v2_text):
+    """Exact zero-duration OSU holds become taps in NotesLoaderOSU.
+    Require independent original-precision import and rounded playback
+    clocks. Every native cache mask/time is proven by the former; every
+    typed replay row and clock by the latter. Do not fit endpoints.
+    """
+    count=chart.get("zero_duration_holds",0)
+    if chart["format"]!="osu" or not count or not chart.get("warnings"):
+        raise ValueError("zero-hold recovery requires normalized OSU source")
+    raw=_check_source(chart)
+    text=raw.decode("utf-8-sig")
+    data=sections(text)
+    cache=read_cache_row(root,chart)
+    if cache["TIMINGDATAID"] is not None or any(cache[k] not in ("",None)
+               for k in ("STOPS","DELAYS","WARPS","FAKES")):
+        raise ValueError("zero-hold native cache not BPM-only")
+    rounded=cache_bpms(cache["BPMS"])
+    red_lines=[line for line in data["TimingPoints"] if float(line.split(",")[1])>0]
+    original=coalesce(osu_bpms(red_lines))
+    if original.keys()!=rounded.keys() or any(
+            abs(f32(f32(b/60)*60)-rounded[r])>.000500001 for r,b in original.items()):
+        raise ValueError("zero-hold BPM sequence not corroborated")
+    removed=[]
+    kept=[]
+    for line in data["HitObjects"]:
+        fields=line.split(",")
+        if native_stoi(fields[3])==128:
+            head,tail=native_stoi(fields[2]),native_stoi(fields[5])
+            if tail<head:
+                raise ValueError("negative OSU hold duration")
+            if tail==head:
+                removed.append((native_stoi(fields[0])//128,head))
+                fields[3]="1"
+                line=",".join(fields)
+        kept.append(line)
+    if len(removed)!=count or len(set(removed))!=count:
+        raise ValueError("zero-hold warning inventory differs")
+    clean=text.split("[HitObjects]",1)[0]+"[HitObjects]\n"+"\n".join(kept)
+    clocks=[]
+    oa,oh,raw_notes,original_objects=osu_objects(clean,bpms_override=original,clock_out=clocks)
+    qc={}
+    ca,ch,notes,objects=osu_objects(clean,bpms_override=rounded,clock_out=clocks,quantization=qc)
+    if Counter(tuple(n) for n in chart["notes"])!=Counter(notes) or Counter(raw_notes)!=Counter(notes):
+        raise ValueError("zero-hold normalized endpoint inventory differs")
+    if abs(float(cache["OFFSET"])+clocks[0].seconds(0))>.00000051 or abs(
+            timeline.header.song_offset+clocks[1].seconds(0))>.00000051:
+        raise ValueError("zero-hold origin mismatch")
+    # Prove cache import rows using the original-precision mapper and
+    # serialized (rounded) clock, as in the existing cache proof.
+    blob=validate_blob(cache["SERIALIZEDNOTEDATA"],oa,clocks[1])
+    og=Geometry(oa,raw_notes,set(),{},oh,0,0,set(),row_clock=clocks[0])
+    if _chart_key(og,original)!=timeline.header.chart_key:
+        raise ValueError("zero-hold import ChartKey differs")
+    hd,td=compare_geometry(notes,objects,osu_quantization=qc)
+    geo=Geometry(ca,sorted(notes,key=lambda n:(n[1],n[0])),set(),{},ch,hd,td,set(),
+                 "osu_zero_hold_dual_clock_v1",qc,clocks[1])
+    audit,proof=_finish(timeline,geo,rounded,v2_text)
+    proof.update(policy="osu_zero_hold_dual_clock_v1",converted_zero_holds=removed,
+                 cache_blob=blob,original_bpm_segments=sorted(original.items()),
+                 playback_bpm_segments=sorted(rounded.items()),
+                 source_playback_head_row_difference=len(set(oa)-set(ca)))
     return geo,audit,proof
