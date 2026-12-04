@@ -1,0 +1,136 @@
+"""Non-accrediting, original-chart counterfactual for explicitly invalid mods.
+
+Native Etterna 2d706147cc4bcf95a8ceb24dc4f4129be207f803
+NoteDataUtil.cpp GetTrackMapping (dance_single) and RemoveHoldNotes.
+Turns are inverted in the logical key coordinates, not in time.
+NoHolds restores the original hold tails for judging; no releases invented.
+"""
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+import math
+from .replay_clock import invalid_score_modifiers, clock_residuals
+from .replay_events import load_input_timeline, inspect_timeline, canonicalize_cross_lane_order
+from .replay_geometry import full_geometry, validate_full_markers
+from .replay_native_row_offset import _all_references_match
+from .replay_historical_timing import read_score_v2
+from .replay_inventory import audit_inventory
+from .replay_judge import prepare_request
+from .dan import classify_one, supported_rate
+from .vibro import interpret_vibro
+from .theoretical_credit import theoretical_credit_4k
+
+ORIGINAL_LANE={"Left":(2,0,3,1),"Right":(1,3,0,2),
+               "NoHolds":(0,1,2,3),"FailImmediateContinue":(0,1,2,3)}
+
+
+def remove_invalid_token(value, mod):
+    if not isinstance(value,str):
+        return value
+    return ",".join(t for t in value.split(",") if t.strip().casefold()!=mod.casefold())
+
+
+def project_original(timeline, geometry, mod, heads):
+    """Validate played references in original lane coordinates; preserve time.
+
+    A NoHolds play must match the source with only ordinary holds flattened.
+    The final judge still receives the ORIGINAL geometry and all its tails.
+    """
+    if mod not in ORIGINAL_LANE:
+        raise ValueError("unsupported invalid modifier")
+    lane=ORIGINAL_LANE[mod]
+    if inspect_timeline(timeline,4)["outside_columns"] or inspect_timeline(timeline,4)["outside_marker_columns"]:
+        raise ValueError("invalid input columns")
+    played=replace(geometry,holds={}) if mod=="NoHolds" else geometry
+    projected=replace(timeline,
+        header=replace(timeline.header,modifiers=remove_invalid_token(timeline.header.modifiers,mod)),
+        events=tuple(replace(e,column=lane[e.column]) for e in timeline.events),
+        markers=tuple(replace(m,column=lane[m.column]) for m in timeline.markers))
+    typed={(c,r):2 if (c,r) in played.holds or (c,r) in played.rolls else 1 for c,r in played.anchors}
+    if {(lane[c],r):t for (c,r),(o,t) in heads.items()}!=typed:
+        raise ValueError("invalid-mod full played inventory differs from source")
+    if not _all_references_match(projected,played,0):
+        raise ValueError("invalid-mod typed played references differ")
+    validate_full_markers(projected,played)
+    errors=[]
+    for e in projected.events:
+        if e.nearest_row<0:
+            continue
+        k=e.column,e.nearest_row
+        expected=played.anchors.get(k)
+        if expected is None:
+            expected=played.row_clock.seconds(e.nearest_row/48)
+        residual=(e.song_seconds-e.nearest_offset_seconds*projected.header.rate+
+                  projected.header.global_offset*projected.header.rate-expected)*1000
+        if not math.isfinite(residual) or abs(residual)>1:
+            raise ValueError("invalid-mod all-event clock exceeds 1ms")
+        errors.append(abs(residual))
+    if not errors:
+        raise ValueError("invalid-mod empty reference clock")
+    diag=inspect_timeline(projected,4)
+    if diag["backwards_events"]:
+        projected=canonicalize_cross_lane_order(projected)
+    return projected,played,{"all_event_references":len(errors),"max_abs_ms":max(errors),
+                            "played_to_original_lanes":list(lane),
+                            "original_hold_tails_restored":mod=="NoHolds"}
+
+
+def evaluate_invalid(root,play,chart,engine,judge):
+    """Fail closed; the caller always retains native status invalid."""
+    from .replay_rice_pilot import geometry_modifiers
+    path=play["replay_paths"].get("InputDataCompressed")
+    compressed=bool(path)
+    path=path or play["replay_paths"].get("InputData")
+    if not path:
+        raise ValueError("InputData unavailable")
+    path=Path(path).resolve(strict=True)
+    if not path.is_relative_to(Path(root).resolve()/"Save"):
+        raise ValueError("input outside Save")
+    timeline=load_input_timeline(path,SimpleNamespace(**play),compressed=compressed)
+    blocked=invalid_score_modifiers(play.get("modifiers"),timeline.header.modifiers)
+    if len(blocked)!=1 or blocked[0] not in ORIGINAL_LANE:
+        raise ValueError("single supported invalidating modifier required")
+    mod=blocked[0]
+    if invalid_score_modifiers(play.get("modifiers"))!=blocked or invalid_score_modifiers(timeline.header.modifiers)!=blocked:
+        raise ValueError("profile and replay modifier evidence differs")
+    mods=remove_invalid_token(play.get("modifiers"),mod)
+    if geometry_modifiers(mods,remove_invalid_token(timeline.header.modifiers,mod)):
+        raise ValueError("additional geometry modifier unsupported")
+    if not chart or chart.get("source_ambiguous") or chart.get("od_ambiguous"):
+        raise ValueError("original chart unavailable or ambiguous")
+    if chart.get("chart_key")!=timeline.header.chart_key or timeline.header.rate!=play["rate"]:
+        raise ValueError("original chart/rate identity differs")
+    if not supported_rate(play["rate"]):
+        raise ValueError("unsupported played rate")
+    inventory,heads=audit_inventory(timeline,read_score_v2(root,timeline))
+    geometry=full_geometry(chart)
+    projected,played,proof=project_original(timeline,geometry,mod,heads)
+    clock=clock_residuals(projected,played.anchors,mine_rows=played.mines,lift_rows=played.lifts)
+    verdict=classify_one(chart,{play["rate"]},engine)
+    row=verdict["rate_verdicts"].get(format(play["rate"],".15g"))
+    if (verdict["od_source"].startswith("fallback") or not row or
+            not row.get("chart_dan_candidate_sides") or
+            interpret_vibro(row)["vibro_display_status"]!="clean"):
+        raise ValueError("original chart reference Dan/OD unresolved")
+    od=verdict["reference_od"]
+    category=row["category"]
+    request=prepare_request(projected,geometry.notes,od,clock,chart_category=category,
+                            profile_modifiers=mods)
+    simulation=judge.judge(request)
+    result={"policy":"invalid_modifier_original_chart_v1","invalidating_modifier":mod,
+            "file_sha256":chart["file_sha256"],"original_chart_key":chart["chart_key"],
+            "chart_category":category,"od":od,"od_source":verdict["od_source"],
+            "raw_chart_dan":row["primary"]["raw_dan"],"recorded_inventory":inventory,
+            "geometry_evidence":proof,"simulation":simulation,
+            "credit_eligible":False,"player_dan_credit":None}
+    if category in ("rice","ln"):
+        side="rc" if category=="rice" else "ln"
+        credit=theoretical_credit_4k(chart_dan=row["primary"]["raw_dan"],side=side,
+            simulation=simulation,primary_tile=row.get("primary_tile"),
+            od_assigned=True,full_attempt=True,exclusion_reason=mod)
+        result.update(theoretical_dan_credit=credit["theoretical_dan_credit"],
+                      theoretical_dan_credit_range=credit["theoretical_dan_credit_range"],
+                      credit_formula=credit)
+    else:
+        result.update(theoretical_dan_credit=None,reason="hybrid credit assignment pending")
+    return result
