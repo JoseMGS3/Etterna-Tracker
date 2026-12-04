@@ -128,14 +128,26 @@ def non_4k_scope(root,play):
         raise ValueError("input outside Save")
     timeline=load_input_timeline(path,SimpleNamespace(**play),compressed=compressed)
     input_lanes={e.column for e in timeline.events if e.is_press and e.nearest_row>=0}
+    if not any(c>=4 for c in input_lanes) or min(input_lanes,default=0)<0:
+        return None
+    presses=defaultdict(list)
+    for e in timeline.events:
+        if e.is_press and e.nearest_row>=0 and e.note_type in (1,2) and e.column>=4:
+            presses[e.column,e.nearest_row,e.note_type].append(e.nearest_offset_seconds)
     v2_lanes=set()
+    confirmed=set()
     for line in read_score_v2(root,timeline).splitlines():
         a=line.split()
         if len(a) in (3,4) and a[0]!="H" and int(a[0])>=0:
-            v2_lanes.add(int(a[2]))
-    common=input_lanes&v2_lanes
-    if not any(c>=4 for c in common) or min(input_lanes|v2_lanes,default=0)<0:
+            row,offset,lane=int(a[0]),float(a[1]),int(a[2])
+            typ=int(a[3]) if len(a)==4 else 1
+            v2_lanes.add(lane)
+            if (offset!=1.0 and math.isfinite(offset) and any(
+                    abs(offset-p)<=.000002 for p in presses.get((lane,row,typ),()))):
+                confirmed.add(lane)
+    if not confirmed or min(v2_lanes,default=0)<0:
         return None
     return {"policy":"corroborated_non_4k_replay_lanes",
             "input_columns":sorted(input_lanes),"v2_columns":sorted(v2_lanes),
+            "corroborated_extra_columns":sorted(confirmed),
             "observed_minimum_keys":max(input_lanes|v2_lanes)+1}
