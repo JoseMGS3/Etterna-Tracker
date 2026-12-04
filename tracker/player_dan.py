@@ -102,6 +102,9 @@ def validate_trial(t):
         not isinstance(t.get("variant_key"),str) or not t["variant_key"].startswith("V1:") or
         not isinstance(t.get("chart_key"),str) or not t["chart_key"]):
         raise ValueError("unverified full 4K source or OD")
+    if (not re.fullmatch(r"V1:[0-9a-f]{64}:(?:single|[0-9]+)",t["variant_key"]) or
+            t["variant_key"].split(":")[1]!=t.get("file_sha256")):
+        raise ValueError("source variant hash differs")
     c=t.get("clock") or {}
     if not c.get("anchors") or c.get("unmatched_press_references")!=0 or not finite(c.get("global_corrected_max_abs_ms")) or not 0<=c["global_corrected_max_abs_ms"]<=1:
         raise ValueError("unverified clock")
