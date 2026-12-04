@@ -22,6 +22,7 @@ jobs:
           path: reference-mania-hub
           persist-credentials: false
       - run: node scripts/replay-judge.mjs reference-mania-hub --self-test
+      - run: node scripts/player-dan-reference.mjs reference-mania-hub --self-test
       - run: python -m unittest discover -s tests -v
         env:
           ETTERNA_REPLAY_REFERENCE: reference-mania-hub
