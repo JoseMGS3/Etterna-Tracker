@@ -69,3 +69,28 @@ class ReplayVariantTrialsTests(unittest.TestCase):
         self.assertEqual(select_best_accuracy(evidence)["variant_key"],
                          min(a[1]["variant_key"],b[1]["variant_key"]))
         self.assertEqual(select_best_accuracy(evidence)["ties"],2)
+
+    def test_tie_prefers_concordance_then_recent_independent_score(self):
+        a,b=trial("a",97.),trial("b",97.)
+        for t,error in ((a[1],.2),(b[1],.1)):
+            t.update(clock={"global_corrected_max_abs_ms":error},
+                     geometry_max_delta_ms=.8,geometry_tail_max_delta_ms=.2)
+        evidence=collect_variant_trials([a,b])
+        recent=dict(a[1],source_resolution="unique_clock_candidate",
+                    date_time="2026-11-01 12:00:00")
+        picked=select_best_accuracy(evidence,[("recent",recent)])
+        self.assertEqual(picked["variant_key"],b[1]["variant_key"])
+        self.assertEqual(picked["tie_breaker"],"replay_concordance")
+        b[1]["clock"]=a[1]["clock"].copy()
+        evidence=collect_variant_trials([a,b])
+        recent=dict(b[1],source_resolution="unique_clock_candidate",
+                    date_time="2026-11-02 12:00:00")
+        for order in ([a,b],[b,a]):
+            picked=select_best_accuracy(collect_variant_trials(order),[("recent",recent)])
+            self.assertEqual(picked["variant_key"],b[1]["variant_key"])
+            self.assertEqual(picked["tie_breaker"],"recent_independent_score")
+            self.assertEqual(picked["recent_reference_score_key"],"recent")
+        recent["status"]="simulated_ambiguous_variant"
+        picked=select_best_accuracy(evidence,[("recent",recent)])
+        self.assertEqual(picked["variant_key"],a[1]["variant_key"])
+        self.assertEqual(picked["tie_breaker"],"stable_variant_key")
