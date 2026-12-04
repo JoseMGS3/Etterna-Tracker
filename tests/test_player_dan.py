@@ -1,8 +1,9 @@
 import copy
+import hashlib
 import unittest
 from tracker.player_dan import (
     REV, aggregate, aggregate_side, credited_dan, label, select_clears,
-    score_clears, verdict, window,
+    score_clears, verdict, window, exact_chart_families,
 )
 
 
@@ -11,8 +12,9 @@ def trial(chart="X1",rate=1.,od=8.5,tile="tech",counts=None,raw=10.):
     n=sum(counts)
     a=sum(c*w for c,w in zip(counts,(0,300,300,200,100,50,0)))/(300*n)*100
     v2=sum(c*w for c,w in zip(counts,(0,305,300,200,100,50,0)))/(305*n)*100
+    sha=hashlib.sha256(chart.encode()).hexdigest()
     return {"status":"simulated","player_dan_credit":None,"chart_key":chart,
-        "variant_key":"V1:fixture:single","rate":rate,"od":od,"od_source":"original_osu",
+        "file_sha256":sha,"variant_key":f"V1:{sha}:single","rate":rate,"od":od,"od_source":"original_osu",
         "chart_category":"rice","raw_dan":raw,"note_count":n,"source_holds":0,
         "clock":{"anchors":n,"unmatched_press_references":0,"global_corrected_max_abs_ms":0.},
         "simulation":{"status":"simulated","version":"replay-judge-v2","upstream_revision":REV,
@@ -58,8 +60,8 @@ class PlayerDanTests(unittest.TestCase):
         self.assertFalse(score_clears("S",t)[0])
 
     def test_variant_once_and_maximum_accuracy(self):
-        a=trial();a["variant_key"]="V1:a:single"
-        b=trial(counts=[0,99,0,0,0,0,1]);b["variant_key"]="V1:b:single"
+        a=trial();a["file_sha256"]="a"*64;a["variant_key"]="V1:"+a["file_sha256"]+":single"
+        b=trial(counts=[0,99,0,0,0,0,1]);b["file_sha256"]="b"*64;b["variant_key"]="V1:"+b["file_sha256"]+":single"
         r={"status":"simulated_ambiguous_variant","chart_key":"X1","rate":1.,
            "policy_selected_for_future_credit":True,"credit_eligible":False,
            "variant_evidence":{"source_identity_resolved":False,"variant_simulations":[a,b]},
@@ -80,6 +82,40 @@ class PlayerDanTests(unittest.TestCase):
         self.assertEqual([c["score_key"] for c in kept],["S2","S4"])
         self.assertEqual({c["repeat_reason"] for c in rejected},{"rating_slot","chart_family"})
         self.assertEqual(select_clears(a[::-1]),(kept,rejected))
+
+    def test_exact_source_aliases_not_names_or_other_difficulties(self):
+        a=[clear(1,10,chart="XA"),clear(2,11,chart="XB"),clear(3,9,chart="XC")]
+        for c in a: c["song"]="same name"
+        for c in a[:2]: c["variant_key"]="V1:"+"a"*64+":0"
+        a[2]["variant_key"]="V1:"+"a"*64+":1"
+        families=exact_chart_families(a)
+        self.assertEqual(families,{"XA":"XA","XB":"XA","XC":"XC"})
+        self.assertEqual(exact_chart_families(a[::-1]),families)
+        for c in a: c["family_key"]=families[c["chart_key"]]
+        kept,rejected=select_clears(a)
+        self.assertEqual([c["score_key"] for c in kept],["S2","S3"])
+        self.assertEqual(rejected[0]["repeat_reason"],"chart_family")
+        t=trial();t["file_sha256"]="b"*64
+        with self.assertRaisesRegex(ValueError,"variant hash"):
+            score_clears("S",t)
+
+    def test_hybrid_independent_currencies_and_od_floors(self):
+        t=trial(od=6.5,tile="jack")
+        rice=t["simulation"]
+        ln=dict(rice,chart_category="hybrid",accuracy_mode="stable-scorev2")
+        t.update(chart_category="hybrid",simulation=ln,hybrid_side_evidence={
+            "policy":"hybrid_4k_side_evidence_v1","upstream_revision":REV,
+            "reference_od":6.5,"rate":1.,"primary_side":"ln",
+            "sides":{"ln":{"side":"ln","role":"primary","raw_dan":10.,"simulation":ln},
+                     "rc":{"side":"rc","role":"secondary","raw_dan":8.,"simulation":rice,
+                           "rice_tile_evidence":t["rice_tile_evidence"]}}})
+        c,rejected=score_clears("S",t)
+        self.assertEqual(rejected,{"ln":"low_od"})
+        self.assertEqual(len(c),1)
+        self.assertEqual(c[0]["side"],"rc")
+        self.assertAlmostEqual(c[0]["credited_dan"],8.75)
+        t["hybrid_side_evidence"]["sides"]["rc"]["simulation"]=ln
+        self.assertFalse(score_clears("S",t)[0])
 
     def test_window_quorum_stray_and_skillset_primary(self):
         self.assertIsNone(verdict([clear(i,10) for i in range(3)],"rc"))
