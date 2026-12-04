@@ -532,28 +532,48 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     marker_counts = validate_full_markers(
                         timeline, geometry, diagnostics=marker_diagnostics)
                 except ValueError as marker_error:
-                    from .replay_native_row_offset import recover_native_row_offset
-                    try:
-                        recovery = recover_native_row_offset(timeline, geometry)
-                    except ValueError as recovery_error:
-                        result["native_row_offset_failure"] = str(recovery_error)
-                        result.update(marker_diagnostics)
-                        raise marker_error
-                    if recovery is None:
-                        result.update(marker_diagnostics)
-                        raise
-                    timeline = recovery.timeline
-                    result["native_row_offset_recovery"] = recovery.evidence
-                    # A previously computed clock belongs to the old row map.
-                    historical_clock = None
-                    retry_diagnostics = {}
-                    try:
-                        marker_counts = validate_full_markers(
-                            timeline, geometry, diagnostics=retry_diagnostics)
-                    except ValueError:
-                        result.update(retry_diagnostics)
-                        raise
-                    marker_diagnostics = retry_diagnostics
+                    # Try full V2 corroboration only for an H ownership failure.
+                    # Ordinary successes, timestamps and the normal gate are unchanged.
+                    hold_proof = False
+                    if (str(marker_error) == "hold drop marker ownership unresolved"
+                            and "historical_sm_timing" not in result
+                            and "historical_origin" not in result
+                            and "native_v2_miss_corroboration" not in result):
+                        from .replay_historical_timing import read_score_v2, verify_early_hold_misses
+                        try:
+                            marker_counts, retry_diagnostics, evidence = verify_early_hold_misses(
+                                timeline, geometry, chart, read_score_v2(root,timeline))
+                        except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                            result["early_hold_miss_failure"] = str(exc)
+                        else:
+                            marker_diagnostics = retry_diagnostics
+                            result["early_hold_miss_corroboration"] = evidence
+                            result["credit_eligible"] = False
+                            diagnostic_only = True
+                            hold_proof = True
+                    if not hold_proof:
+                        from .replay_native_row_offset import recover_native_row_offset
+                        try:
+                            recovery = recover_native_row_offset(timeline, geometry)
+                        except ValueError as recovery_error:
+                            result["native_row_offset_failure"] = str(recovery_error)
+                            result.update(marker_diagnostics)
+                            raise marker_error
+                        if recovery is None:
+                            result.update(marker_diagnostics)
+                            raise
+                        timeline = recovery.timeline
+                        result["native_row_offset_recovery"] = recovery.evidence
+                        # A previously computed clock belongs to the old row map.
+                        historical_clock = None
+                        retry_diagnostics = {}
+                        try:
+                            marker_counts = validate_full_markers(
+                                timeline, geometry, diagnostics=retry_diagnostics)
+                        except ValueError:
+                            result.update(retry_diagnostics)
+                            raise
+                        marker_diagnostics = retry_diagnostics
                 result.update(marker_diagnostics)
                 result.update(marker_counts)
                 result["source_lift_rows"] = len(geometry.lifts)
@@ -711,6 +731,9 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r.get("hold_markers_outside_associated_span", 0) for r in good),
                        hold_markers_overriding_other_span=sum(
                            r.get("hold_markers_overriding_other_span", 0) for r in good),
+                       early_hold_miss_diagnostic_simulations=sum(
+                           r["status"] == "diagnostic_simulated" and "early_hold_miss_corroboration" in r
+                           for r in results.values()),
                        historical_sm_candidates=dict(Counter(
                            r["historical_sm_timing"]["policy"] for r in results.values()
                            if "historical_sm_timing" in r)),
