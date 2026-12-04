@@ -102,11 +102,14 @@ function judge(r) {
   const simulated = simulateManiaReplayJudgements(notes, segments, 4, windows,
     ruleset.accuracyMode, {speedMultiplier:rate, legacyReplayFrameRounding:false});
   const counts = [0,0,0,0,0,0,0];
+  const signature = r.diagnostic_judgment_signature === true ? [] : null;
+  if (signature && !selected) throw Error("diagnostic signature requires partial indices");
   for (const e of simulated.events) {
     if (selected && !selected.has(e.noteIndex)) continue;
     if (e.judgment != null && e.judgment > 0) {
       if (!Number.isInteger(e.judgment) || e.judgment > 6) throw Error("invalid judgment");
       counts[e.judgment]++;
+      if (signature) signature.push([e.noteIndex,e.part,e.judgment]);
     }
   }
   const total = counts.reduce((a,b)=>a+b,0);
@@ -120,6 +123,7 @@ function judge(r) {
     accuracy_v1_percent:finite(calculateReplayAccuracy(counts,"stable")),
     accuracy_v2_percent:finite(calculateReplayAccuracy(counts,"stable-scorev2")),
     ...(selected ? {partial_note_indices:partial,full_attempt:false} : {}),
+    ...(signature ? {diagnostic_judgment_signature:signature.sort((a,b)=>a[0]-b[0] || a[1].localeCompare(b[1]) || a[2]-b[2])} : {}),
     ...(theoreticalRate ? {theoretical_rate:true} : {}),
     status:"simulated", player_dan_credit:null};
 }
@@ -190,6 +194,7 @@ if (process.argv.includes("--self-test")) {
   assert.equal(judge(partial).total_judgments,1);
   assert.equal(judge(partial).accuracy_percent,100);
   assert.equal(judge(partial).full_attempt,false);
+  assert.deepEqual(judge({...partial,diagnostic_judgment_signature:true}).diagnostic_judgment_signature,[[0,"note",1]]);
   assert.throws(()=>judge({...partial,partial_note_indices:[0,1]}),/not fully observable/);
   for (const rate of [0.39,0.4,2.5,3.0]) {
     const theoretical=judge({...base,rate,theoretical_rate:true});
