@@ -185,6 +185,20 @@ def validate_response(request, result):
             or "player_dan_credit" not in result
             or result["player_dan_credit"] is not None):
         raise ValueError("invalid replay judge response")
+    signature=result.get("diagnostic_judgment_signature")
+    if request.get("diagnostic_judgment_signature") is True:
+        from collections import Counter
+        if (indices is None or not isinstance(signature,list) or len(signature)!=expected
+                or any(not isinstance(e,list) or len(e)!=3 or type(e[0]) is not int
+                    or e[1] not in ("note","hold-head","hold-tail","hold-combined")
+                    or type(e[2]) is not int or not 1<=e[2]<=6 for e in signature)):
+            raise ValueError("invalid diagnostic judgment signature")
+        seen=Counter(e[0] for e in signature)
+        required={i:2 if request["notes"][i][2] is not None and mode=="stable-scorev2" else 1 for i in indices}
+        if seen!=required or [sum(e[2]==j for e in signature) for j in range(7)]!=counts:
+            raise ValueError("diagnostic judgment signature coverage differs")
+    elif signature is not None:
+        raise ValueError("unexpected diagnostic judgment signature")
     return result
 
 
