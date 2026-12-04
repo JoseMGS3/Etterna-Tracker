@@ -20,12 +20,12 @@ from .dan import classify_one, supported_rate
 from .vibro import interpret_vibro
 from .theoretical_credit import theoretical_credit_4k
 
-ORIGINAL_LANE={"Left":(2,0,3,1),"Right":(1,3,0,2),
+ORIGINAL_LANE={None:(0,1,2,3),"Left":(2,0,3,1),"Right":(1,3,0,2),
                "NoHolds":(0,1,2,3),"FailImmediateContinue":(0,1,2,3)}
 
 
 def remove_invalid_token(value, mod):
-    if not isinstance(value,str):
+    if mod is None or not isinstance(value,str):
         return value
     return ",".join(t for t in value.split(",") if t.strip().casefold()!=mod.casefold())
 
@@ -103,9 +103,13 @@ def evaluate_invalid(root,play,chart,engine,judge):
         raise ValueError("input outside Save")
     timeline=load_input_timeline(path,SimpleNamespace(**play),compressed=compressed)
     blocked=invalid_score_modifiers(play.get("modifiers"),timeline.header.modifiers)
-    if len(blocked)!=1 or blocked[0] not in ORIGINAL_LANE:
-        raise ValueError("single supported invalidating modifier required")
-    mod=blocked[0]
+    outside=not supported_rate(play["rate"])
+    if (outside and (not math.isfinite(play["rate"]) or play["rate"]<=0)):
+        raise ValueError("invalid played rate")
+    if len(blocked)>1 or (blocked and blocked[0] not in ORIGINAL_LANE) or (not blocked and not outside):
+        raise ValueError("supported invalidating modifier or out-of-range rate required")
+    mod=blocked[0] if blocked else None
+    reason=" + ".join(([mod] if mod else [])+(["rate_outside_interval"] if outside else []))
     if invalid_score_modifiers(play.get("modifiers"))!=blocked or invalid_score_modifiers(timeline.header.modifiers)!=blocked:
         raise ValueError("profile and replay modifier evidence differs")
     mods=remove_invalid_token(play.get("modifiers"),mod)
@@ -115,16 +119,19 @@ def evaluate_invalid(root,play,chart,engine,judge):
         raise ValueError("original chart unavailable or ambiguous")
     if chart.get("chart_key")!=timeline.header.chart_key or timeline.header.rate!=play["rate"]:
         raise ValueError("original chart/rate identity differs")
-    if not supported_rate(play["rate"]):
-        raise ValueError("unsupported played rate")
     inventory,heads=audit_inventory(timeline,read_score_v2(root,timeline))
     geometry=full_geometry(chart)
     projected,played,proof=project_original(timeline,geometry,mod,heads)
     proof.update(geometry_max_delta_ms=geometry.head_delta_ms,
                  geometry_tail_max_delta_ms=geometry.tail_delta_ms)
     clock=clock_residuals(projected,played.anchors,mine_rows=played.mines,lift_rows=played.lifts)
-    verdict=classify_one(chart,{play["rate"]},engine)
-    row=verdict["rate_verdicts"].get(format(play["rate"],".15g"))
+    verdict=classify_one(chart,{play["rate"]},engine,theoretical_rates=outside)
+    rate_label=format(play["rate"],".15g")
+    row=verdict["rate_verdicts"].get(rate_label)
+    if outside and not row:
+        raise ValueError(verdict["rate_errors"].get(rate_label,"exact theoretical rate unavailable"))
+    if outside and (row.get("theoretical_rate") is not True or row.get("classifier_rate")!=play["rate"]):
+        raise ValueError("exact played rate not corroborated")
     if (verdict["od_source"].startswith("fallback") or not row or
             not row.get("chart_dan_candidate_sides") or
             interpret_vibro(row)["vibro_display_status"]!="clean"):
@@ -132,20 +139,26 @@ def evaluate_invalid(root,play,chart,engine,judge):
     od=verdict["reference_od"]
     category=row["category"]
     request=prepare_request(projected,geometry.notes,od,clock,chart_category=category,
-                            profile_modifiers=mods)
+                            profile_modifiers=mods,theoretical_rate=outside)
     simulation=judge.judge(request)
-    result={"policy":"invalid_modifier_original_chart_v1","invalidating_modifier":mod,
+    result={"policy":"invalid_rate_original_chart_v1" if outside else "invalid_modifier_original_chart_v1",
+            "invalidating_modifier":mod,"exclusion_reason":reason,"played_rate":play["rate"],
+            "outside_credit_interval":outside,
             "file_sha256":chart["file_sha256"],"original_chart_key":chart["chart_key"],
             "chart_index":chart["chart_index"],
             "chart_category":category,"od":od,"od_source":verdict["od_source"],
             "raw_chart_dan":row["primary"]["raw_dan"],"recorded_inventory":inventory,
             "geometry_evidence":proof,"simulation":simulation,
             "credit_eligible":False,"player_dan_credit":None}
+    if outside:
+        result["theoretical_rate_evidence"]={"classifier_rate":row["classifier_rate"],
+            "replay_rate":simulation["rate"],"msd":row["msd"],
+            "upstream_revision":row["upstream_revision"]}
     if category in ("rice","ln"):
         side="rc" if category=="rice" else "ln"
         credit=theoretical_credit_4k(chart_dan=row["primary"]["raw_dan"],side=side,
             simulation=simulation,primary_tile=row.get("primary_tile"),
-            od_assigned=True,full_attempt=True,exclusion_reason=mod)
+            od_assigned=True,full_attempt=True,exclusion_reason=reason)
         result.update(theoretical_dan_credit=credit["theoretical_dan_credit"],
                       theoretical_dan_credit_range=credit["theoretical_dan_credit_range"],
                       credit_formula=credit)
