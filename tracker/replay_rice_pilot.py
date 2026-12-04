@@ -542,6 +542,23 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     result["orphan_sm_tail_recovery"] = evidence
                     diagnostic_only = True
                     result["credit_eligible"] = False
+            if (full and chart["format"] == "osu" and chosen_geometry is None
+                    and not base_ok and not any(k in result for k in (
+                        "alternate_osu_timing","cached_osu_timing",
+                        "native_v2_miss_corroboration","osu_exact_collision_recovery",
+                        "constant_osu_recovery","zero_duration_osu_recovery"))):
+                from .replay_cache_inventory import recover_cache_inventory
+                from .replay_historical_timing import read_score_v2
+                try:
+                    recovered,audit,evidence = recover_cache_inventory(
+                        root,timeline,chart,read_score_v2(root,timeline))
+                except (OSError, ValueError, TypeError, KeyError, ArithmeticError, IndexError) as exc:
+                    result["cache_inventory_recovery_failure"] = str(exc)
+                else:
+                    geometry,historical_clock = recovered,audit
+                    result["cache_inventory_recovery"] = evidence
+                    result["credit_eligible"] = False
+                    diagnostic_only = True
             if full and isinstance(geometry, GeometryMismatch):
                 result["geometry_diagnostic"] = geometry.diagnostics
                 if geometry.anchors is not None:
@@ -589,6 +606,18 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                         geometry,historical_clock = recovered,audit
                         result["historical_sm_timing"] = evidence
                         result["historical_sm_base_clock"] = current_clock
+                        result["credit_eligible"] = False
+                        diagnostic_only = True
+                if not current_ok and "historical_sm_timing" not in result:
+                    from .replay_cache_inventory import recover_cache_inventory
+                    try:
+                        recovered,audit,evidence = recover_cache_inventory(
+                            root,timeline,chart,read_score_v2(root,timeline))
+                    except (OSError, ValueError, TypeError, KeyError, ArithmeticError, IndexError) as exc:
+                        result["cache_inventory_recovery_failure"] = str(exc)
+                    else:
+                        geometry,historical_clock = recovered,audit
+                        result["cache_inventory_recovery"] = evidence
                         result["credit_eligible"] = False
                         diagnostic_only = True
             if full:
@@ -806,6 +835,12 @@ def summarize_results(results, *, full, lifts_disabled=False):
                            r.get("hold_markers_outside_associated_span", 0) for r in good),
                        hold_markers_overriding_other_span=sum(
                            r.get("hold_markers_overriding_other_span", 0) for r in good),
+                       cache_inventory_diagnostic_simulations=sum(
+                           r["status"] == "diagnostic_simulated" and
+                           ("cache_inventory_recovery" in r or
+                            r.get("diagnostic_source_recovery",{}).get("policy") ==
+                            "osu_cache_v2_local_rows_v1")
+                           for r in results.values()),
                        quick_recovery_diagnostic_simulations=dict(Counter(
                            r[k]["policy"] for r in results.values()
                            for k in ("diagnostic_source_recovery","constant_osu_recovery",
