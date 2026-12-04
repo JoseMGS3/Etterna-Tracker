@@ -168,7 +168,11 @@ class IsolatedEdgesTests(unittest.TestCase):
     def test_failed_preroll_keeps_open_ending_and_original_times(self):
         t=InputTimeline(H,(event(3,False,-5000),)+PREFIX+BODY[:-1],MARKS)
         fixed,proof=recover_failed_preroll(t,NOTES)
-        self.assertEqual(fixed.events,BODY[:-1])
+        # The first safe neutral boundary removes the orphan initial release
+        # and the six inverted-prefix events, not the four clean preroll events.
+        self.assertEqual(proof["prefix_events"],7)
+        self.assertEqual(fixed.events,PREFIX[6:]+BODY[:-1])
+        self.assertEqual(fixed.events,t.events[proof["prefix_events"]:])
         self.assertEqual(fixed.markers,MARKS)
         self.assertEqual(proof["excluded_referenced_events"],0)
         self.assertEqual(proof["held_at_end"],[1])
