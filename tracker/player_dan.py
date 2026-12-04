@@ -1,7 +1,8 @@
 """Phase 4A-E: offline 4K player Dan from verified Phase 3 replay evidence.
 
 Port of Mania Hub ed96e534: dan-clears.ts, dan-credit.ts, labels.ts.
-Local adaptation: ChartKey is chart family, exact played rate, frozen OD,
+Local adaptation: ChartKey and exact selected source identity define chart family,
+exact played rate, frozen OD,
 already validated physical replay currency and tile assignment. No osu
 ranked OD exception, SSR assumptions, or official course credentials.
 The input report is trusted output of Phase 3, not an arbitrary score API.
@@ -12,6 +13,7 @@ from collections import Counter
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 import zipfile
 
@@ -190,16 +192,42 @@ def score_clears(key,r):
     return clears,rejected
 
 
+def exact_chart_families(clears):
+    """Union native keys only through identical verified source variants.
+
+    Never merge by title, pack, rate alone, or an unselected alternative.
+    A source variant identifies the exact file bytes and chart difficulty.
+    """
+    parents={c["chart_key"]:c["chart_key"] for c in clears}
+    def root(k):
+        while parents[k]!=k:
+            parents[k]=parents[parents[k]]
+            k=parents[k]
+        return k
+    seen={}
+    for c in clears:
+        v=c.get("variant_key")
+        if not isinstance(v,str) or not re.fullmatch(r"V1:[0-9a-f]{64}:(?:single|[0-9]+)",v):
+            continue
+        k=c["chart_key"]
+        if v in seen:
+            a,b=sorted((root(k),root(seen[v])))
+            parents[b]=a
+        else:
+            seen[v]=k
+    return {k:root(k) for k in sorted(parents)}
+
+
 def rank_key(c):
     return (-c["credited_dan"],c["chart_key"],-c["rate"],c["score_key"])
 
 
 def select_clears(clears):
-    """Original sorted slot then family cap, local family = native ChartKey."""
+    """Original sorted slot then family cap, with corroborated local family."""
     slots=set();families=set();kept=[];rejected=[]
     for c in sorted(clears,key=rank_key):
         slot=(c["side"],c["chart_key"],c["rate"])
-        family=(c["side"],c["chart_key"])
+        family=(c["side"],c.get("family_key",c["chart_key"]))
         if slot in slots:
             rejected.append(dict(c,repeat_reason="rating_slot"));continue
         slots.add(slot)
@@ -239,7 +267,10 @@ def aggregate_side(clears,side):
     skillsets={t:verdict(pools[t],side) if len(primary[t])>=4 else None for t in TILES}
     rated=[v for v in skillsets.values() if v is not None]
     raw=jsround(sum(v["raw_dan"] for v in rated)/len(rated)*100)/100 if len(rated)>=2 else overall["raw_dan"]
-    return dict(overall,raw_dan=raw,label=label(raw,side),
+    headline=dict(overall)
+    if len(rated)>=2:
+        for key in ("window_score_keys","ignored_strays"): headline.pop(key,None)
+    return dict(headline,raw_dan=raw,label=label(raw,side),
         clears=sum(c["credited_dan"]>=raw-.005 for c in clears),
         headline_method="skillset_mean" if len(rated)>=2 else "clear_window",
         global_clear_window_verdict=overall,skillsets=skillsets,
@@ -265,13 +296,16 @@ def aggregate(report):
         reasons.update(rejects.values())
         audit[key]={"source_status":r.get("status"),"candidate_sides":[c["side"] for c in clears],"rejections":rejects,
                     "kept_sides":[],"repeat_rejections":{}}
+    families=exact_chart_families(candidates)
+    for c in candidates: c["family_key"]=families[c["chart_key"]]
     kept,duplicates=select_clears(candidates)
     for c in kept: audit[c["score_key"]]["kept_sides"].append(c["side"])
     for c in duplicates: audit[c["score_key"]]["repeat_rejections"][c["side"]]=c["repeat_reason"]
     by_side={s:[c for c in kept if c["side"]==s] for s in ("rc","ln")}
     return {"schema":"player-dan-4k-v1","policy":POLICY,"upstream_revision":REV,
             "parity_validation_pending":True,
-            "identity_policy":"native_ChartKey_per_side_no_unverified_near_copy_merge",
+            "identity_policy":"native_ChartKey_and_exact_selected_source_variant_per_side",
+            "family_aliases":{k:v for k,v in families.items() if k!=v},
             "course_policy":"no_verified_official_course_catalog",
             "ln_skillset_policy":"global_only_in_phase_4a_e",
             "summary":{"scores":len(scores),"candidate_scores":sum(bool(x["candidate_sides"]) for x in audit.values()),
