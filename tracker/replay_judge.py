@@ -108,8 +108,20 @@ def validate_response(request, result):
         raise ValueError(result["error"])
     counts = result.get("counts")
     mode = scoring_mode(request["chart_category"])
+    indices=request.get("partial_note_indices")
+    if indices is not None:
+        if (not isinstance(indices,list) or not indices or
+                any(type(i) is not int or not 0<=i<len(request["notes"]) for i in indices) or
+                sorted(set(indices))!=indices or result.get("partial_note_indices")!=indices or
+                result.get("full_attempt") is not False):
+            raise ValueError("invalid partial replay response")
+        notes=[request["notes"][i] for i in indices]
+    else:
+        if result.get("full_attempt") is False or "partial_note_indices" in result:
+            raise ValueError("unexpected partial replay response")
+        notes=request["notes"]
     expected = sum(2 if n[2] is not None and mode == "stable-scorev2" else 1
-                   for n in request["notes"])
+                   for n in notes)
     accuracy = result.get("accuracy_percent")
     v1 = result.get("accuracy_v1_percent")
     v2 = result.get("accuracy_v2_percent")
