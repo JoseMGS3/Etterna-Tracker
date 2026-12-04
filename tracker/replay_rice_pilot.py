@@ -969,6 +969,12 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                           variant_identity_scope="simulation_source")
             from .replay_judge import attach_rice_tiles
             attach_rice_tiles(result,verdict,row,judge)
+            if full and row["category"]=="hybrid" and not diagnostic_only:
+                from .hybrid_credit import evaluate_hybrid_sides
+                try:
+                    result["hybrid_side_evidence"]=evaluate_hybrid_sides(verdict,row,request,response,judge)
+                except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError) as exc:
+                    result["hybrid_side_unavailable"]=str(exc)
             if diagnostic_only:
                 continue
             simulated += 1
@@ -992,6 +998,8 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                      selected_chart_category=selected["chart_category"],selected_od=selected["od"])
             if "rice_tile_evidence" in selected:
                 r["selected_rice_tile_evidence"]=selected["rice_tile_evidence"]
+            if "hybrid_side_evidence" in selected:
+                r["selected_hybrid_side_evidence"]=selected["hybrid_side_evidence"]
     return summarize_results(results, full=full,
                              lifts_disabled=lifts_disabled if full else False)
 
@@ -1015,6 +1023,18 @@ def summarize_results(results, *, full, lifts_disabled=False):
             len(r["variant_evidence"]["variant_simulations"]) for r in ambiguous)
         good = [r for r in results.values() if r["status"] == "simulated"]
         theory=[r["theoretical_dan"] for r in results.values() if "theoretical_dan" in r]
+        tile_records=[r.get("rice_tile_evidence") or r.get("selected_rice_tile_evidence")
+                      for r in results.values()]
+        tile_records.extend(t.get("rice_tile_evidence") for t in theory)
+        hybrid_records=[r.get("hybrid_side_evidence") or r.get("selected_hybrid_side_evidence")
+                        for r in results.values()]
+        hybrid_records.extend(t.get("hybrid_side_evidence") for t in theory)
+        hybrid_records=[h for h in hybrid_records if h]
+        summary["rice_primary_tiles"]=dict(Counter(t["primary_tile"] for t in tile_records if t))
+        summary["hybrid_side_evidence_scores"]=len(hybrid_records)
+        summary["hybrid_secondary_simulations"]=sum(
+            item.get("role")=="secondary" and "simulation" in item
+            for h in hybrid_records for item in h["sides"].values())
         summary.update(ordinary_simulations=len(good),
                        diagnostic_simulations=sum(r["status"]=="diagnostic_simulated" for r in results.values()),
                        counterfactual_simulations=sum(t.get("simulation",{}).get("status")=="simulated" for t in theory),
