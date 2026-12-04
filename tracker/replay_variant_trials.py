@@ -62,3 +62,28 @@ def collect_variant_trials(trials):
             "accuracy_v1_percent_range":interval(a["simulation"]["accuracy_v1_percent"] for a in accepted),
             "accuracy_v2_percent_range":interval(a["simulation"]["accuracy_v2_percent"] for a in accepted),
             "raw_dan_range":interval(a["raw_dan"] for a in accepted)}
+
+
+def select_best_accuracy(evidence):
+    """Project policy: highest category-specific accuracy, not source identity.
+
+    Keep the complete audit and choose only among fully validated trials.
+    Exact ties use the stable variant key, never input order or Raw Dan.
+    This does not issue player credit (the aggregation phase is separate).
+    """
+    trials=evidence["variant_simulations"]
+    if len(trials)<2 or evidence.get("source_identity_resolved") is not False:
+        raise ValueError("multiple unresolved validated variants required")
+    category=trials[0]["chart_category"]
+    if category not in ("rice","ln","hybrid") or any(
+            t["chart_category"]!=category or t["status"]!="simulated" for t in trials):
+        raise ValueError("incompatible variant categories")
+    metric="accuracy_v1_percent" if category=="rice" else "accuracy_v2_percent"
+    if any(not math.isfinite(t["simulation"][metric]) for t in trials):
+        raise ValueError("nonfinite variant accuracy")
+    chosen=min(trials,key=lambda t:(-t["simulation"][metric],t["variant_key"]))
+    return {"policy":"maximum_category_accuracy_v1","metric":metric,
+            "variant_key":chosen["variant_key"],"source_identity_resolved":False,
+            "selected_accuracy_percent":chosen["simulation"][metric],
+            "ties":sum(t["simulation"][metric]==chosen["simulation"][metric] for t in trials),
+            "selected_trial":chosen}
