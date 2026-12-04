@@ -3,7 +3,7 @@ import hashlib
 import unittest
 from tracker.player_dan import (
     REV, aggregate, aggregate_side, credited_dan, label, select_clears,
-    score_clears, verdict, window, exact_chart_families,
+    score_clears, verdict, window, exact_chart_families, progression, js_sum, jsround,
 )
 
 
@@ -42,9 +42,15 @@ class PlayerDanTests(unittest.TestCase):
             self.assertIsNone(credited_dan(10,.90999,side,tile))
         self.assertEqual(credited_dan(17.4,1,"ln"),17.5)
         self.assertEqual(credited_dan(.5,.91,"rc","tech"),.5)
-        self.assertEqual(label(10.73,"rc"),"alpha-")
-        self.assertEqual(label(10.49,"rc"),"10++")
-        self.assertEqual(label(5.4,"ln"),"5++")
+        self.assertEqual(label(10.73,"rc"),"10th +")
+        self.assertEqual(label(10.49,"rc"),"10th")
+        self.assertEqual(label(5.4,"ln"),"5th")
+        for value,name in [(10.,"10th --"),(10.2,"10th -"),(10.4,"10th"),
+                           (10.5,"10th"),(10.6,"10th +"),(10.8,"10th ++"),
+                           (11.,"Alpha --"),(11.23,"Alpha -")]:
+            self.assertEqual(label(value,"rc"),name)
+        self.assertEqual(js_sum([1e16,1.,-1e16]),0.)
+        self.assertEqual(jsround(0.49999999999999994),0)
 
     def test_no_diagnostic_or_partial_credit(self):
         for status in ("invalid","failed","pending","diagnostic_simulated","ignored_non_4k","unavailable_chart"):
@@ -130,6 +136,33 @@ class PlayerDanTests(unittest.TestCase):
         self.assertEqual(v["skillsets"]["speed"]["raw_dan"],11)
         self.assertEqual(v["raw_dan"],10.5)
         self.assertEqual(v["headline_method"],"skillset_mean")
+
+    def test_history_all_dated_candidates_not_final_winners(self):
+        scores={}
+        for i in range(4):
+            s=trial(chart=f"X{i}",raw=8.)
+            s["date_time"]="2025-01-01 10:00:00"
+            scores[f"S{i}"]=s
+        better=trial(chart="X0",rate=1.1,raw=10.)
+        better.update(date_time="2025-02-01 10:00:00",od_source="estimated_at_1x")
+        scores["S4"]=better
+        report={"schema":"replay-profile-pilot-v12","upstream_revision":REV,"provisional":True,
+                "summary":{"considered":len(scores)},"scores":scores}
+        result=aggregate(report)
+        history=progression(result)
+        self.assertEqual(len(history["points"]),2)
+        self.assertTrue(history["terminal_matches_current"])
+        self.assertEqual(history["points"][0]["ratings"]["rc"]["raw_dan"],9.5)
+        self.assertEqual(history["points"][1]["ratings"]["rc"]["raw_dan"],10.)
+        self.assertEqual(history["points"][1]["changes"][0]["replaces_score_key"],"S0")
+        kept=next(c for c in result["selected_clears"] if c["score_key"]=="S4")
+        self.assertEqual((kept["played_rate"],kept["od_reference_rate"],kept["od"]),(1.1,1.,8.5))
+        self.assertEqual(kept["od_source"],"estimated_at_1x")
+        self.assertNotEqual(history["points"][0]["selection_sha256"],history["points"][1]["selection_sha256"])
+        scores["S4"]["date_time"]=None
+        history=progression(aggregate(report))
+        self.assertFalse(history["terminal_matches_current"])
+        self.assertEqual(history["undated_candidate_clears"],[{"score_key":"S4","side":"rc"}])
 
     def test_aggregate_preserves_source(self):
         report={"schema":"replay-profile-pilot-v12","upstream_revision":REV,"provisional":True,
