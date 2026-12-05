@@ -10,3 +10,13 @@ import-report*.json
 /tracker-state*.sqlite3-*
 
 /validation-*/
+
+/dan-engine/target/
+/dan-report*.json
+
+/replay-rice-pilot*.json
+
+/replay-profile-pilot*.json
+
+# Local validation inputs, databases and reports (never commit)
+/pruebasgpt/

@@ -32,6 +32,7 @@ class Score:
     max_combo: int | None
     stage_seed: int | None
     ds_flag: bool | None
+    valid_field_present: bool | None = None
 
     def to_dict(self):
         return asdict(self)
@@ -134,7 +135,7 @@ def read_profile(path):
                     values(node, "TNSNormalized", int), values(node, "HoldNoteScores", int),
                     values(node, "SkillsetSSRs", float), number(get("PlayedSeconds")),
                     number(get("MaxCombo"), int), number(get("StageSeed"), int),
-                    flag(get("DSFlag"))))
+                    flag(get("DSFlag")), node.find("EtternaValid") is not None))
     return scores, issues
 
 

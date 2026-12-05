@@ -1,0 +1,338 @@
+{
+  "schema": "verified-clear-catalog-4k-v1",
+  "upstream_revision": "ed96e5341fa5d73d13dbccbb2556c1aedee14a68",
+  "registry_complete": false,
+  "practice_packsets": {
+    "jack": 2316976,
+    "tech": 2316993,
+    "speed": 2320002,
+    "stamina": 2317095
+  },
+  "entries": [
+    {
+      "beatmap_id": 2259503,
+      "side": "rc",
+      "level": "1",
+      "name": "Dan ~ REFORM ~ 1st",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259504,
+      "side": "rc",
+      "level": "2",
+      "name": "Dan ~ REFORM ~ 2nd",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259505,
+      "side": "rc",
+      "level": "3",
+      "name": "Dan ~ REFORM ~ 3rd",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259506,
+      "side": "rc",
+      "level": "4",
+      "name": "Dan ~ REFORM ~ 4th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259507,
+      "side": "rc",
+      "level": "5",
+      "name": "Dan ~ REFORM ~ 5th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2588623,
+      "side": "rc",
+      "level": "6",
+      "name": "Dan ~ REFORM ~ 6th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259540,
+      "side": "rc",
+      "level": "6",
+      "name": "Dan ~ REFORM ~ 6th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259541,
+      "side": "rc",
+      "level": "7",
+      "name": "Dan ~ REFORM ~ 7th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259542,
+      "side": "rc",
+      "level": "8",
+      "name": "Dan ~ REFORM ~ 8th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259543,
+      "side": "rc",
+      "level": "9",
+      "name": "Dan ~ REFORM ~ 9th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259539,
+      "side": "rc",
+      "level": "10",
+      "name": "Dan ~ REFORM ~ 10th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259544,
+      "side": "rc",
+      "level": "alpha",
+      "name": "Dan ~ REFORM ~ EXTRA-ALPHA",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259545,
+      "side": "rc",
+      "level": "beta",
+      "name": "Dan ~ REFORM ~ EXTRA-BETA",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259548,
+      "side": "rc",
+      "level": "gamma",
+      "name": "Dan ~ REFORM ~ EXTRA-GAMMA",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259546,
+      "side": "rc",
+      "level": "delta",
+      "name": "Dan ~ REFORM ~ EXTRA-DELTA",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2259547,
+      "side": "rc",
+      "level": "epsilon",
+      "name": "Dan ~ REFORM ~ EXTRA-EPSILON",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2738788,
+      "side": "rc",
+      "level": "zeta",
+      "name": "Dan ~ REFORM ~ FINAL-ZETA",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 4123991,
+      "side": "rc",
+      "level": "zeta",
+      "name": "Dan ~ REFORM ~ EXTRA-ZETA",
+      "kind": "course",
+      "registration": "upstream_registry",
+      "added": "2026-10-11"
+    },
+    {
+      "beatmap_id": 5236209,
+      "side": "rc",
+      "level": "zeta",
+      "name": "Dan ~ REFORM ~ EXTRA-ZETA",
+      "kind": "course",
+      "registration": "upstream_registry",
+      "added": "2026-10-11"
+    },
+    {
+      "beatmap_id": 4777121,
+      "side": "rc",
+      "level": "zeta",
+      "name": "Dan ~ REFORM ~ EXTRA-ZETA",
+      "kind": "course",
+      "registration": "upstream_registry",
+      "added": "2026-10-11"
+    },
+    {
+      "beatmap_id": 2738787,
+      "side": "rc",
+      "level": "eta",
+      "name": "Dan ~ REFORM ~ FINAL-ETA",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862813,
+      "side": "ln",
+      "level": "1",
+      "name": "4K LN Dan 1st",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862814,
+      "side": "ln",
+      "level": "2",
+      "name": "4K LN Dan 2nd",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862815,
+      "side": "ln",
+      "level": "3",
+      "name": "4K LN Dan 3rd",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862816,
+      "side": "ln",
+      "level": "4",
+      "name": "4K LN Dan 4th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862832,
+      "side": "ln",
+      "level": "5",
+      "name": "4K LN Dan 5th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862833,
+      "side": "ln",
+      "level": "6",
+      "name": "4K LN Dan 6th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862834,
+      "side": "ln",
+      "level": "7",
+      "name": "4K LN Dan 7th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862842,
+      "side": "ln",
+      "level": "8",
+      "name": "4K LN Dan 8th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862843,
+      "side": "ln",
+      "level": "9",
+      "name": "4K LN Dan 9th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862841,
+      "side": "ln",
+      "level": "10",
+      "name": "4K LN Dan 10th",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862874,
+      "side": "ln",
+      "level": "11",
+      "name": "4K LN Dan 11th - Yoake",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862875,
+      "side": "ln",
+      "level": "12",
+      "name": "4K LN Dan 12th - Yuugure",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 1862876,
+      "side": "ln",
+      "level": "13",
+      "name": "4K LN Dan 13th - Yoru",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2332319,
+      "side": "ln",
+      "level": "14",
+      "name": "4K LN Dan 14th - Yami",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 2332320,
+      "side": "ln",
+      "level": "15",
+      "name": "4K LN Dan 15th - Yume",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 4767800,
+      "side": "ln",
+      "level": "16",
+      "name": "4K LN Dan 16th - Yokaze",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 5029140,
+      "side": "ln",
+      "level": "17",
+      "name": "4K LN Dan 17th - Yeehee",
+      "kind": "course",
+      "registration": "upstream_registry"
+    },
+    {
+      "beatmap_id": 4969890,
+      "side": "rc",
+      "level": "delta",
+      "name": "Volcanic ~ Delta ~ (Marathon)",
+      "kind": "practice",
+      "skillset": "speed",
+      "registration": "upstream_documented"
+    },
+    {
+      "beatmap_id": 4969879,
+      "side": "rc",
+      "level": "alpha",
+      "name": "Makiba ~ Alpha ~ (Marathon)",
+      "kind": "practice",
+      "skillset": "speed",
+      "registration": "public_pack_candidate"
+    }
+  ]
+}
