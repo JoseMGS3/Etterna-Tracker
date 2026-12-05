@@ -50,4 +50,42 @@ class RuntimeTests(unittest.TestCase):
             status=json.loads(status_path(db).read_text())
             self.assertEqual(status["state"],"error")
             self.assertIn("Missing trusted reference",status["error"])
+    def test_automatic_retries_after_dependency_restored(self):
+        from unittest.mock import patch
+        from tracker.desktop_runtime import Controller,status_path
+        with tempfile.TemporaryDirectory() as tmp:
+            db=Path(tmp)/"desktop.db";profile=Path(tmp)/"Etterna.xml";profile.write_text("new")
+            c=bootstrap(db,{})
+            c["profile"]=str(profile);atomic_json(config_path(db),c)
+            controller=Controller(db,start_thread=False)
+            with patch("tracker.desktop_runtime.blockers",return_value=["Missing manifest"]) as check, \
+                 patch("tracker.desktop_runtime.needs_update",return_value=True), \
+                 patch.object(controller,"start",return_value={"accepted":True}) as launch:
+                for _ in range(3):controller.tick()
+                self.assertIsNone(controller.attempted)
+                self.assertEqual(controller.monitor["state"],"blocked")
+                self.assertEqual(json.loads(status_path(db).read_text())["error"],"Missing manifest")
+                launch.assert_not_called()
+                check.return_value=[];controller.retry_at=0
+                controller.tick()
+                launch.assert_called_once_with("automatic")
+    def test_automatic_compare_and_startup_disabled(self):
+        from unittest.mock import patch
+        from tracker.desktop_runtime import Controller
+        with tempfile.TemporaryDirectory() as tmp:
+            db=Path(tmp)/"desktop.db";profile=Path(tmp)/"Etterna.xml";profile.write_text("initial")
+            c=bootstrap(db,{})
+            c.update(profile=str(profile),update_on_startup=False,auto_update=True)
+            atomic_json(config_path(db),c)
+            controller=Controller(db,start_thread=False)
+            with patch("tracker.desktop_runtime.blockers",return_value=[]), \
+                 patch("tracker.desktop_runtime.needs_update",return_value=False) as compare, \
+                 patch.object(controller,"start") as launch:
+                for _ in range(4):controller.tick()
+                compare.assert_not_called()
+                profile.write_text("different length")
+                for _ in range(3):controller.tick()
+                compare.assert_called_once()
+                self.assertEqual(controller.monitor["state"],"current")
+                launch.assert_not_called()
 if __name__=="__main__":unittest.main()

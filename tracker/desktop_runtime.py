@@ -156,7 +156,7 @@ def bootstrap(db,seed,report_path=None):
         c["verified_practice"]=b.get("verified_practice",False)
         # Search only the known validation and repository reference folders.
         folders=[Path(c["index"]).parent,Path(c["index"]).parent.parent,
-                 REPO/"pruebasgpt",REPO/"pruebasgpt/referencias",Path.home()/"Desktop"]
+                 REPO,REPO/"pruebasgpt",REPO/"pruebasgpt/referencias",Path.home()/"Desktop"]
         candidates=[]
         for d in folders:
             if d.is_dir():
@@ -349,10 +349,14 @@ def perform(db,trigger):
     return 0
 
 class Controller:
-    def __init__(self,db):
+    def __init__(self,db,*,start_thread=True):
         self.db=Path(db);self.stop=threading.Event();self.guard=threading.RLock()
         self.child=None;self.last_token=None;self.stable=0;self.attempted=None;self.initial=True
-        self.thread=threading.Thread(target=self.watch,daemon=True);self.thread.start()
+        self.retry_at=0.;self.monitor={"state":"starting","detail":"Waiting for stable profile"}
+        self.thread=threading.Thread(target=self.watch,daemon=True)
+        if start_thread:self.thread.start()
+    def note(self,state,detail,**extra):
+        self.monitor={"state":state,"detail":detail,"checked_at":now(),**extra}
     def busy(self):return bool(self.child and self.child.poll() is None) or is_busy(self.db)
     def start(self,trigger):
         with self.guard:
@@ -361,26 +365,72 @@ class Controller:
             if problems:
                 atomic_json(status_path(self.db),{"state":"blocked","stage":"Configuration required","error":"; ".join(problems),"finished":now()})
                 return {"accepted":False,"reason":"; ".join(problems)}
-            self.attempted=profile_token(c)
+            token=profile_token(c)
             # Independent update child owns the OS lock for the entire
             # pipeline. If the UI exits, it may finish its atomic publication.
             self.child=subprocess.Popen([sys.executable,"-u","-m","tracker.desktop_runtime","update","--db",str(self.db),"--trigger",trigger],
                 cwd=REPO,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**hidden_flags())
+            self.attempted=token
+            self.note("updating","Update started",trigger=trigger)
             return {"accepted":True}
+    def tick(self):
+        with self.guard:
+            c=settings(self.db);token=profile_token(c)
+            # Observe exit, including failures before the update child could
+            # write a status file. Don't treat a failed job as up to date.
+            if self.child is not None and self.child.poll() is not None:
+                exit_code=self.child.returncode;self.child=None
+                s=read_json(status_path(self.db),{}) or {}
+                if exit_code and s.get("state") not in ("error","blocked"):
+                    atomic_json(status_path(self.db),{"state":"error","stage":"Update process exited","error":"Update child exit code "+str(exit_code),"finished":now()})
+                if exit_code:self.note("failed","Update failed; see update status. Reload retries the same profile.")
+            if token!=self.last_token:
+                self.last_token=token;self.stable=0;self.retry_at=0.
+            else:self.stable+=1
+            if not token:
+                self.note("missing_profile","Selected profile is not accessible");return
+            if self.busy():
+                self.note("updating","Update in progress");return
+            if self.stable<2:
+                self.note("settling","Waiting for profile file to stabilize");return
+            if self.attempted==token:return
+            if time.monotonic()<self.retry_at:return
+            enabled=c["update_on_startup"] if self.initial else c["auto_update"]
+            if not enabled:
+                self.initial=False;self.attempted=token
+                self.note("disabled","Automatic check disabled for this profile state");return
+            # Only consume the token after successful comparison or launch.
+            # A missing dependency can appear without another profile write.
+            problems=blockers(c,self.db)
+            if problems:
+                self.retry_at=time.monotonic()+15
+                self.note("blocked","; ".join(problems))
+                s=read_json(status_path(self.db),{}) or {}
+                if s.get("state")!="blocked" or s.get("error")!="; ".join(problems):
+                    atomic_json(status_path(self.db),{"state":"blocked","stage":"Configuration required","error":"; ".join(problems),"finished":now()})
+                return
+            dirty=needs_update(c,self.db)
+            if not dirty:
+                self.initial=False;self.attempted=token
+                self.note("current","Saved profile matches published data")
+                s=read_json(status_path(self.db),{}) or {}
+                if s.get("state")=="blocked":
+                    atomic_json(status_path(self.db),{"state":"idle","stage":"Ready","finished":now()})
+                return
+            self.note("pending","Saved profile differs from published data")
+            result=self.start("automatic")
+            if result.get("accepted"):
+                self.initial=False
+            else:
+                self.retry_at=time.monotonic()+15
+                self.note("blocked",result.get("reason","Update unavailable"))
     def watch(self):
         while not self.stop.is_set():
-            try:
+            try:self.tick()
+            except (OSError,ValueError,RuntimeError,sqlite3.Error,KeyError,TypeError) as e:
                 with self.guard:
-                    c=settings(self.db);token=profile_token(c)
-                    if token!=self.last_token:self.last_token=token;self.stable=0
-                    else:self.stable+=1
-                    if token and self.stable>=2 and not self.busy() and self.attempted!=token:
-                        enabled=c["update_on_startup"] if self.initial else c["auto_update"]
-                        self.initial=False
-                        self.attempted=token
-                        if enabled:
-                            if not blockers(c,self.db) and needs_update(c,self.db):self.start("automatic")
-            except (OSError,ValueError,RuntimeError,sqlite3.Error):pass
+                    self.retry_at=time.monotonic()+15
+                    self.note("check_error",str(e)[:1000])
             self.stop.wait(5)
     def dispatch(self,action,args):
         with self.guard:
@@ -388,7 +438,7 @@ class Controller:
                 c=settings(self.db);busy=self.busy();s=read_json(status_path(self.db),{"state":"idle","stage":"Ready"})
                 if busy:s=dict(s,state="running",stage=s.get("stage") if s.get("state")=="running" else "Starting update")
                 elif s.get("state")=="running":s=dict(s,state="error",stage="Interrupted update; retry",error="Previous update did not finish")
-                return {"update":s,"published":published(self.db),"busy":busy,"blockers":blockers(c,self.db),
+                return {"update":s,"published":published(self.db),"busy":busy,"blockers":blockers(c,self.db),"monitor":self.monitor,
                         "preferences":{k:c[k] for k in BOOL_FIELDS+("cache_mib",)}}
             if action=="settings":return {k:v for k,v in settings(self.db).items() if k!="baseline"}
             if action=="discover":
@@ -414,7 +464,8 @@ class Controller:
                     if previous.get("cache_mib")!=c["cache_mib"]:
                         from .desktop_charts import prune
                         prune(self.db.parent/"chart-art-v1",None,c["cache_mib"]*1024*1024)
-                self.attempted=None;self.initial=False
+                self.attempted=None;self.initial=False;self.retry_at=0.;self.stable=0
+                self.note("settling","Settings saved; rechecking profile" if c["auto_update"] else "Settings saved; automatic updates disabled")
                 return {"saved":True,"blockers":blockers(c,self.db)}
             if action=="update":return self.start("manual")
             raise ValueError("Unknown runtime action")

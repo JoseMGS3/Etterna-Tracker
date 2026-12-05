@@ -414,3 +414,10 @@ The incremental CLI emits explicit stage labels for Dan aggregation,
 credential audit and backend publication (logging only). Development
 launcher uses legacy paths only as migration hints and --refresh uses
 the configured last report by default.
+
+Automatic monitor status is separate from the last update result. A blocked
+or failed pre-launch check does not consume the profile token; checks retry
+with a 15-second cooldown, and saving settings resets the cooldown. A failed
+full update is not relaunched repeatedly for the same saved profile; use Reload
+or save settings to retry. Bootstrap also searches the repository root for
+exact-hash external manifests.
