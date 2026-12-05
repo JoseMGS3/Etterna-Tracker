@@ -126,7 +126,7 @@ def make_rows(scores,report,aggregation,root,native):
     candidates=defaultdict(dict)
     for c in aggregation["candidate_clears"]:candidates[c["score_key"]][c["side"]]=c
     selected={(c["score_key"],c["side"]) for c in aggregation["selected_clears"]}
-    hashes={}
+    hashes={};art_ids={}
     for score in scores:
         p=score.to_dict();key=p["score_key"];r=report["scores"][key]
         if p["chart_key"]!=r.get("chart_key") or p["rate"]!=r.get("rate"):raise ValueError("Profile/report identity differs")
@@ -183,7 +183,14 @@ def make_rows(scores,report,aggregation,root,native):
               "variant_key":trial.get("variant_key"),"status":r["status"],"reason":r.get("reason"),
               "dan_audit":audit,"unrated_reasons":reasons,"grade":p["grade"],"modifiers":p["modifiers"],
               "accuracy_v1":sim.get("accuracy_v1_percent"),"accuracy_v2":sim.get("accuracy_v2_percent")}
-        data.update(library_id=(meta or {}).get("library_id") if r["status"]!="simulated_ambiguous_variant" else None,
+        ck=p["chart_key"]
+        if ck not in art_ids:
+            group=native.get(ck,[])
+            identities=[library_identity(root,entry) for entry in group]
+            unique={x[0] for x in identities if x is not None}
+            art_ids[ck]=next(iter(unique)) if len(unique)==1 and all(x is not None for x in identities) else None
+        library_id=(meta or {}).get("library_id") if r["status"]!="simulated_ambiguous_variant" else None
+        data.update(library_id=library_id,art_id=library_id or art_ids[ck],
                     max_combo=p.get("max_combo"),played_seconds=p.get("played_seconds"),
                     judgments=primary_counts,side_judgments=side_counts,dan_detail=side_details,
                     category=trial.get("chart_category") if sides else None,

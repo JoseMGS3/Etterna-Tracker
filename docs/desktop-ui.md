@@ -272,8 +272,9 @@ The common modal has Score / Map info / Scores and context-specific SSR
 or Dan panels; selected Rated SSR is preserved. Native max combo and
 validated judgment counts are available when present. BPM, exact chart
 duration, per-chart Dan for unplayed maps and additional filters still
-require reliable source metadata and are not synthesized. Unlinked plays
-show fallback artwork/history unavailable. Large and small WebP derivatives
+require reliable source metadata and are not synthesized. Unlinked plays show history unavailable; if the current native ChartKey
+has exactly one resolvable cache identity, its current art may be used as
+presentation-only fallback (not proof of historical source). Large and small WebP derivatives
 are generated independently on request (Pillow optional, install locally
 with python -m pip install Pillow). Artwork resolves explicit SM/SSC
 background/banner/jacket or osu event background inside its own song

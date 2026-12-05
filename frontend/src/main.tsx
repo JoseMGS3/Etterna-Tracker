@@ -40,7 +40,7 @@ function ScoreRow({play,tab,skill,side,sort,onOpen}:{play:Play;tab:Tab;skill:Ski
   const metrics={wife,msd:<span style={{color:msdColor(play.msd)}}>MSD {fmt(play.msd)}</span>,ssr:<span style={{color:msdColor(ssr)}}>SSR {fmt(ssr)}</span>,dan:<span className="dan-value">{label&&<DanBadge label={label} side={danSide}/>} Dan {fmt(dan)}</span>};
   const tiles=side==="ln"?["ln"]:(play.dan_tiles??[]);
   return <button className="score-row" onClick={onOpen}>
-    <ChartArt id={play.library_id} size="small"/><div className="chart-icon" aria-hidden="true">♪</div>
+    <ChartArt id={play.art_id??play.library_id} size="small"/><div className="chart-icon" aria-hidden="true">♪</div>
     <div className="song-info"><b title={play.title}>{play.title}</b>
       <span>{[play.artist,play.charter&&"by "+play.charter,play.difficulty].filter(Boolean).join(" · ")||play.pack||play.chart_key}</span>
       <small>{play.date_time??"Unknown date"} · {fmt(play.rate)}x · {play.status.replaceAll("_"," ")}</small>

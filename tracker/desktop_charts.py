@@ -33,6 +33,7 @@ def local_simfile(root, value):
         return None
 
 def library_identity(root, row):
+    root = Path(root).resolve()
     p = local_simfile(root, row.get("path"))
     if p is None or not row.get("key"):
         return None
@@ -184,3 +185,7 @@ def artwork(root, cache, source, size):
         return "data:image/webp;base64,"+base64.b64encode(dest.read_bytes()).decode("ascii")
     except (ImportError,OSError,ValueError,RuntimeError,Warning):
         return None
+    except Exception as exc:
+        # Pillow's DecompressionBombError is not an OSError.
+        if type(exc).__name__ == "DecompressionBombError":return None
+        raise

@@ -171,5 +171,17 @@ class DesktopReadModelTests(unittest.TestCase):
             row={"key":"a","path":str(sim),"title":"Map","name":"Hard"}
             self.assertEqual(len(library_rows(root,{"a":[row,row]},msd_at_rate)),1)
             self.assertIsNone(artwork(root,root/"cache",str(sim),"small"))
+            db=sqlite3.connect(":memory:")
+            from tracker.desktop_charts import LIBRARY_SCHEMA,library_query,history_query
+            db.executescript(SCHEMA)
+            for sql in LIBRARY_SCHEMA:db.execute(sql)
+            records=library_rows(root,{"a":[row]},msd_at_rate)
+            db.executemany("INSERT INTO library VALUES(?,?,?,?,?,?,?,?,?)",records)
+            cid=records[0][0]
+            self.assertEqual(library_query(db,{"query":"Pack","sort":"title"})["total"],1)
+            self.assertEqual(library_query(db,{"played":"played"})["total"],0)
+            self.assertEqual(library_query(db,{"played":"unplayed","sort":"plays"})["items"][0]["chart_id"],cid)
+            self.assertEqual(history_query(db,{"chart_id":cid})["total"],0)
+            db.close()
 
 if __name__=="__main__":unittest.main()
