@@ -426,3 +426,11 @@ Update strip shows seven reported pipeline stages. The stage count is not
 a time-weighted completion estimate. Only measured score counts produce a
 percentage; all other active stages use indeterminate activity. Frontend-only
 presentation change, no scoring or checkpoint namespace changes.
+
+Concurrent profile saves: known pipeline publication conflicts with a confirmed
+changed profile hash are deferred, not reported as hard failures. The previous
+desktop snapshot remains visible. The watcher rearms the profile token, waits
+for stable metadata and a 15-second cooldown, then retries the latest saved
+profile if automatic updates are enabled. Other errors remain explicit failures.
+No change to credential or scoring rules; automatic convergence requires a
+sufficient interval without further input changes.

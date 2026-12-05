@@ -286,6 +286,26 @@ def command_for(c,output):
 
 def hidden_flags():return {"creationflags":0x08000000} if os.name=="nt" else {}
 
+PROFILE_RETRY_EXIT=75
+# Only recognize publication/input conflicts from the validated pipeline.
+# Other errors (including invalid dependencies) require explicit recovery.
+PROFILE_CONFLICTS=(
+    "Profile publication changed during preparation",
+    "Profile publication changed before desktop commit",
+    "Profile changed since publication; update phase 5 first",
+    "Profile/report score identities differ",
+    "profile or execution dependencies changed during run",
+    "profile or execution dependencies changed before publication",
+    "profile or dependencies changed during credential evaluation",
+)
+
+def profile_conflict(error,profile,initial_sha):
+    if not initial_sha or not any(message in str(error) for message in PROFILE_CONFLICTS):
+        return False
+    from .incremental_store import file_hash
+    try:return file_hash(Path(profile))!=initial_sha
+    except OSError:return True
+
 def perform(db,trigger):
     db=Path(db)
     with exclusive(update_lock(db)):
@@ -294,7 +314,7 @@ def perform(db,trigger):
         def emit(**kw):
             status.update(kw);atomic_json(status_path(db),status)
         emit()
-        locks=ExitStack()
+        locks=ExitStack();initial_sha=None
         try:
             problems=blockers(c,db,strict=True)
             if problems:raise ValueError("; ".join(problems))
@@ -310,6 +330,8 @@ def perform(db,trigger):
             env=dict(os.environ,PYTHONIOENCODING="utf-8")
             env.pop("MANIAHUB_THEORETICAL_RATE_ENGINE",None)
             if c.get("theory"):env["MANIAHUB_THEORETICAL_RATE_ENGINE"]=c["theory"]
+            from .incremental_store import file_hash
+            initial_sha=file_hash(Path(c["profile"]))
             emit(stage="Importing and validating scores",log=str(log))
             tail=[]
             with log.open("w",encoding="utf-8") as stream:
@@ -324,6 +346,7 @@ def perform(db,trigger):
                     if process.wait()!=0:raise RuntimeError("Incremental update failed: "+" ".join(tail)[-2000:])
             from .desktop_api import load,prepare
             report=load(output);b=c.get("baseline") or {}
+            initial_sha=report.get("incremental",{}).get("profile_sha256") or initial_sha
             if b.get("reform_required") and report.get("reform_audit") is None:raise ValueError("Required Reform audit absent")
             if b.get("registry_required"):
                 audit=report.get("mania_hub_audit") or {}
@@ -343,6 +366,9 @@ def perform(db,trigger):
             except OSError as e:warning="Desktop data published, but settings metadata could not be saved: "+str(e)
             emit(state="success",stage="Updated",finished=now(),delta=report.get("incremental",{}).get("delta"),plays=result["plays"],publication=result["profile_sha256"],warning=warning)
         except Exception as e:
+            if profile_conflict(e,c["profile"],initial_sha):
+                emit(state="pending",stage="Profile changed; waiting to retry",reason=str(e)[:4000],done=None,total=None,finished=now())
+                return PROFILE_RETRY_EXIT
             emit(state="error",stage="Update failed; previous desktop publication retained",error=str(e)[:4000],finished=now())
             return 1
         finally:locks.close()
@@ -381,9 +407,14 @@ class Controller:
             if self.child is not None and self.child.poll() is not None:
                 exit_code=self.child.returncode;self.child=None
                 s=read_json(status_path(self.db),{}) or {}
-                if exit_code and s.get("state") not in ("error","blocked"):
-                    atomic_json(status_path(self.db),{"state":"error","stage":"Update process exited","error":"Update child exit code "+str(exit_code),"finished":now()})
-                if exit_code:self.note("failed","Update failed; see update status. Reload retries the same profile.")
+                if exit_code==PROFILE_RETRY_EXIT and s.get("state")=="pending":
+                    self.attempted=None;self.stable=0
+                    self.retry_at=time.monotonic()+15
+                    self.note("pending","Profile changed during update; waiting for a stable save")
+                elif exit_code:
+                    if s.get("state") not in ("error","blocked"):
+                        atomic_json(status_path(self.db),{"state":"error","stage":"Update process exited","error":"Update child exit code "+str(exit_code),"finished":now()})
+                    self.note("failed","Update failed; see update status. Reload retries the same profile.")
                 else:self.note("current","Update process completed; published data available")
             if token!=self.last_token:
                 self.last_token=token;self.stable=0;self.retry_at=0.
@@ -415,7 +446,7 @@ class Controller:
                 self.initial=False;self.attempted=token
                 self.note("current","Saved profile matches published data")
                 s=read_json(status_path(self.db),{}) or {}
-                if s.get("state")=="blocked":
+                if s.get("state") in ("blocked","pending"):
                     atomic_json(status_path(self.db),{"state":"idle","stage":"Ready","finished":now()})
                 return
             self.note("pending","Saved profile differs from published data")
@@ -439,6 +470,7 @@ class Controller:
                 c=settings(self.db);busy=self.busy();s=read_json(status_path(self.db),{"state":"idle","stage":"Ready"})
                 if busy:s=dict(s,state="running",stage=s.get("stage") if s.get("state")=="running" else "Starting update")
                 elif s.get("state")=="running":s=dict(s,state="error",stage="Interrupted update; retry",error="Previous update did not finish")
+                elif s.get("state")=="pending":s=dict(s,stage="Profile changed; automatic retry pending" if c["auto_update"] else "Profile changed; Reload to retry")
                 return {"update":s,"published":published(self.db),"busy":busy,"blockers":blockers(c,self.db),"monitor":self.monitor,
                         "preferences":{k:c[k] for k in BOOL_FIELDS+("cache_mib",)}}
             if action=="settings":return {k:v for k,v in settings(self.db).items() if k!="baseline"}

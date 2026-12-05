@@ -88,4 +88,55 @@ class RuntimeTests(unittest.TestCase):
                 compare.assert_called_once()
                 self.assertEqual(controller.monitor["state"],"current")
                 launch.assert_not_called()
+    def test_profile_conflict_requires_actual_changed_input(self):
+        from tracker.desktop_runtime import profile_conflict
+        from tracker.incremental_store import file_hash
+        with tempfile.TemporaryDirectory() as tmp:
+            profile=Path(tmp)/"Etterna.xml";profile.write_text("old")
+            sha=file_hash(profile)
+            error=ValueError("Profile publication changed during preparation")
+            self.assertFalse(profile_conflict(error,profile,sha))
+            profile.write_text("new save")
+            self.assertTrue(profile_conflict(error,profile,sha))
+            self.assertFalse(profile_conflict(ValueError("Dan engine differs from validated publication"),profile,sha))
+            self.assertFalse(profile_conflict(error,profile,None))
+    def test_profile_conflict_rearms_same_token_after_child_exit(self):
+        from unittest.mock import patch,Mock
+        from tracker.desktop_runtime import Controller,status_path,PROFILE_RETRY_EXIT
+        with tempfile.TemporaryDirectory() as tmp:
+            db=Path(tmp)/"desktop.db";profile=Path(tmp)/"Etterna.xml";profile.write_text("new save")
+            c=bootstrap(db,{})
+            c.update(profile=str(profile));atomic_json(config_path(db),c)
+            atomic_json(status_path(db),{"state":"pending","stage":"Profile changed; waiting to retry"})
+            controller=Controller(db,start_thread=False);controller.initial=False
+            controller.attempted=controller.last_token=profile_token(c);controller.stable=5
+            controller.child=Mock(returncode=PROFILE_RETRY_EXIT);controller.child.poll.return_value=PROFILE_RETRY_EXIT
+            with patch("tracker.desktop_runtime.blockers",return_value=[]), \
+                 patch("tracker.desktop_runtime.needs_update",return_value=True), \
+                 patch.object(controller,"start",return_value={"accepted":True}) as launch:
+                controller.tick()
+                self.assertIsNone(controller.attempted)
+                launch.assert_not_called()
+                controller.retry_at=0
+                for _ in range(3):
+                    controller.tick()
+                    if launch.called:break
+                launch.assert_called_once_with("automatic")
+                self.assertEqual(json.loads(status_path(db).read_text())["state"],"pending")
+    def test_conflict_with_automatic_updates_disabled_does_not_relaunch(self):
+        from unittest.mock import patch,Mock
+        from tracker.desktop_runtime import Controller,status_path,PROFILE_RETRY_EXIT
+        with tempfile.TemporaryDirectory() as tmp:
+            db=Path(tmp)/"desktop.db";profile=Path(tmp)/"Etterna.xml";profile.write_text("new save")
+            c=bootstrap(db,{})
+            c.update(profile=str(profile),auto_update=False);atomic_json(config_path(db),c)
+            atomic_json(status_path(db),{"state":"pending","stage":"Profile changed; waiting to retry"})
+            controller=Controller(db,start_thread=False);controller.initial=False
+            controller.attempted=controller.last_token=profile_token(c);controller.stable=5
+            controller.child=Mock(returncode=PROFILE_RETRY_EXIT);controller.child.poll.return_value=PROFILE_RETRY_EXIT
+            with patch.object(controller,"start") as launch:
+                controller.tick();controller.retry_at=0
+                for _ in range(3):controller.tick()
+                launch.assert_not_called()
+                self.assertEqual(controller.monitor["state"],"disabled")
 if __name__=="__main__":unittest.main()
