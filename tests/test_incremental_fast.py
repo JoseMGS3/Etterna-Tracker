@@ -9,6 +9,7 @@ from tracker.incremental_fast import FileProof,reusable,score_context
 from tracker.incremental import run
 from tracker.profile_view import compose,read_view
 from tracker.sm_chartkey import candidate_key
+from tracker.incremental_index import scan
 
 KEY="X"+"a"*40
 
@@ -71,6 +72,26 @@ class FastTests(unittest.TestCase):
         self.assertEqual(view["jack"]["final_raw"],10.49)
         self.assertEqual(view["ln"]["final_raw"],5.4)
         self.assertEqual(ratings["rc"]["raw_dan"],10.72)
+
+    def test_unchanged_scope_skips_enumeration_and_new_file_invalidates(self):
+        with TemporaryDirectory() as d:
+            base=canonical_path(Path(d));root=base/"Songs";root.mkdir()
+            p=root/"a.osu";p.write_bytes(b"a")
+            def parse(path,token,isolated):
+                return file_hash(path),{"native_keys":{},"difficulties":[]}
+            with Store(base/"index.db") as store,patch("tracker.incremental_index.parse_file",side_effect=parse):
+                cold=scan(store,root,quick=True,ns="test")
+                self.assertTrue(cold["complete"],cold["errors"])
+                with patch("tracker.incremental_index.walk",side_effect=AssertionError("scope unnecessarily rescanned")):
+                    warm=scan(store,root,quick=True,ns="test")
+                self.assertEqual(warm["counts"]["quick_scope_reused"],1)
+                (root/"b.sm").write_bytes(b"b")
+                changed=scan(store,root,quick=True,ns="test")
+                self.assertTrue(changed["complete"],changed["errors"])
+                self.assertEqual(changed["counts"]["files_seen"],2)
+                p.unlink()
+                removed=scan(store,root,quick=True,ns="test")
+                self.assertEqual(removed["counts"]["files_seen"],1)
 
     def test_native_sm_key_research(self):
         data={"format":"sm","bpms":[(0.,120.),(2.,180.)]}
