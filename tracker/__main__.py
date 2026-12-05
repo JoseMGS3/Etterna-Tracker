@@ -27,7 +27,7 @@ def replay_paths(root, key):
     return result
 
 
-def import_profile(root, profile, cache=None, *, state=None, replay_candidates=False):
+def import_profile(root, profile, cache=None, *, state=None, replay_candidates=False, discovery_provider=None):
     scores, issues = read_profile(profile)
     index = build_index(root, cache, issues=issues)
     normalizer = cached_normalizer(state) if state is not None else normalize
@@ -36,8 +36,8 @@ def import_profile(root, profile, cache=None, *, state=None, replay_candidates=F
     discovery, discovery_audit = {}, None
     if replay_candidates:
         from .replay_discovery import discover_missing_osu
-        discovery, discovery_audit = discover_missing_osu(root, scores, index,
-                                                           normalizer=normalizer)
+        discovery, discovery_audit = (discovery_provider or discover_missing_osu)(
+            root, scores, index, normalizer=normalizer)
     plays, charts = [], {}
     for score in scores:
         if score.chart_key not in resolved:
