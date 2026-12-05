@@ -404,3 +404,8 @@ watcher observes saved profile changes, not independent replay/map
 arrivals (use Reload). Windows startup registration and packaged
 runtime/dependency installation deferred to 6M. Real profile validation
 and failure recovery testing remain required.
+
+Migration guard: a previous desktop publication without matching seed report
+requires explicit selection of that report and its matching inventory before
+updates are enabled. Shared inventory/state caches also have independent
+runtime locks. Do not run the standalone incremental CLI concurrently.

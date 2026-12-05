@@ -179,7 +179,7 @@ def artwork(root, cache, source, size, *, cache_limit=CACHE_LIMIT):
                         if (src.stat().st_size,src.stat().st_mtime_ns)!=(stat.st_size,stat.st_mtime_ns):return None
                         os.replace(tmp,dest)
                     finally:tmp.unlink(missing_ok=True)
-        prune(cache,dest,cache_limit)
+            prune(cache,dest,cache_limit)
         if dest.stat().st_size>2*1024*1024:return None
         os.utime(dest,None)
         return "data:image/webp;base64,"+base64.b64encode(dest.read_bytes()).decode("ascii")

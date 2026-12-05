@@ -5,7 +5,7 @@ with explicit local paths, never download references, and publish the desktop
 read model only after successful scoring. Separate read and update processes.
 """
 import argparse
-from contextlib import contextmanager, closing
+from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 import json
 import os
@@ -21,7 +21,7 @@ import time
 import uuid
 
 REPO=Path(__file__).resolve().parents[1]
-PATH_FIELDS=("root","profile","index","state","engine","upstream","manifest","reform_catalog","verified_references","theory")
+PATH_FIELDS=("root","profile","index","state","engine","upstream","manifest","reform_catalog","verified_references","theory","seed_report")
 BOOL_FIELDS=("auto_update","update_on_startup","thumbnails","backgrounds","minimize_to_tray","verified_practice","fast_metadata")
 DEFAULTS={"auto_update":True,"update_on_startup":True,"thumbnails":True,"backgrounds":True,
           "minimize_to_tray":False,"verified_practice":False,"fast_metadata":True,"cache_mib":250,
@@ -141,9 +141,15 @@ def bootstrap(db,seed,report_path=None):
              state=seed.get("state") or str(db.parent/"state.db"),
              engine=str(default_dan_engine()),upstream=str(REPO/"reference-mania-hub"))
     b={}
+    pub=published(db)
     if report_path and Path(report_path).is_file():
         from .desktop_api import load
-        report=load(report_path);b=baseline(report)
+        report=load(report_path)
+        if pub and report.get("incremental",{}).get("profile_sha256")!=pub.get("profile_sha256"):
+            report_path=None
+    if report_path and Path(report_path).is_file():
+        b=baseline(report)
+        c["seed_report"]=str(Path(report_path).resolve())
         c["last_report"]=str(Path(report_path).resolve())
         if b.get("reform_sha256"):c["reform_sha256"]=b["reform_sha256"]
         if b.get("theoretical"):c["theory"]=b["theoretical"][0]
@@ -164,6 +170,7 @@ def bootstrap(db,seed,report_path=None):
                     (candidate/(i+".osu")).is_file() for i in b["references"]):
                     c["verified_references"]=str(candidate.resolve());break
             if c["verified_references"]:break
+    if pub and not b:b={"needs_seed":True}
     c["baseline"]=b;c["schema"]=1
     if not c["root"]:
         roots=detect_roots();c["root"]=roots[0] if len(roots)==1 else ""
@@ -205,6 +212,7 @@ def normalize_changes(old,args):
 
 def blockers(c,db,*,strict=False):
     problems=[];b=c.get("baseline") or {}
+    if b.get("needs_seed"):problems.append("Select the Phase 5 report matching the existing desktop publication before updating")
     def exists(k,directory=False):
         p=Path(c[k]) if c.get(k) else None
         if p is None or not (p.is_dir() if directory else p.is_file()):
@@ -286,10 +294,16 @@ def perform(db,trigger):
         def emit(**kw):
             status.update(kw);atomic_json(status_path(db),status)
         emit()
+        locks=ExitStack()
         try:
             problems=blockers(c,db,strict=True)
             if problems:raise ValueError("; ".join(problems))
             for k in ("index","state"):Path(c[k]).parent.mkdir(parents=True,exist_ok=True)
+            # Shared cache paths can be configured by different app instances.
+            # Acquire both database-specific update locks before invoking 5J.
+            for lock in sorted({str(Path(c[k]).resolve())+".desktop.lock" for k in ("index","state")}):
+                try:locks.enter_context(exclusive(lock))
+                except BaseException:locks.close();raise
             reports=db.parent/"updates";reports.mkdir(parents=True,exist_ok=True)
             ident=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:8]
             output=reports/(ident+".json");log=reports/(ident+".log")
@@ -323,11 +337,14 @@ def perform(db,trigger):
             for k in ("reform_required","registry_required","verified_practice"):
                 fresh[k]=bool(b.get(k) or fresh.get(k))
             c["baseline"]=fresh
-            atomic_json(config_path(db),c)
-            emit(state="success",stage="Updated",finished=now(),delta=report.get("incremental",{}).get("delta"),plays=result["plays"],publication=result["profile_sha256"])
+            warning=None
+            try:atomic_json(config_path(db),c)
+            except OSError as e:warning="Desktop data published, but settings metadata could not be saved: "+str(e)
+            emit(state="success",stage="Updated",finished=now(),delta=report.get("incremental",{}).get("delta"),plays=result["plays"],publication=result["profile_sha256"],warning=warning)
         except Exception as e:
             emit(state="error",stage="Update failed; previous desktop publication retained",error=str(e)[:4000],finished=now())
             return 1
+        finally:locks.close()
     return 0
 
 class Controller:
@@ -359,8 +376,8 @@ class Controller:
                     if token and self.stable>=2 and not self.busy() and self.attempted!=token:
                         enabled=c["update_on_startup"] if self.initial else c["auto_update"]
                         self.initial=False
+                        self.attempted=token
                         if enabled:
-                            self.attempted=token
                             if not blockers(c,self.db) and needs_update(c,self.db):self.start("automatic")
             except (OSError,ValueError,RuntimeError,sqlite3.Error):pass
             self.stop.wait(5)
@@ -380,7 +397,22 @@ class Controller:
             if action=="save":
                 if self.busy():raise ValueError("Settings cannot change during an update")
                 with exclusive(update_lock(self.db)):
-                    c=normalize_changes(settings(self.db),args);atomic_json(config_path(self.db),c)
+                    previous=settings(self.db);c=normalize_changes(previous,args)
+                    if (c.get("baseline") or {}).get("needs_seed") and c.get("seed_report"):
+                        from .desktop_api import load
+                        report=load(c["seed_report"]);pub=published(self.db)
+                        if not pub or report.get("incremental",{}).get("profile_sha256")!=pub.get("profile_sha256"):
+                            raise ValueError("Seed report does not match existing desktop publication")
+                        from .profile_view import read_view
+                        view=read_view(c["index"],c["profile"]);view.pop("freshness",None)
+                        if view!=report.get("profile_view"):raise ValueError("Seed report does not match inventory publication")
+                        c["baseline"]=baseline(report);c["last_report"]=c["seed_report"]
+                        if c["baseline"].get("reform_sha256"):c["reform_sha256"]=c["baseline"]["reform_sha256"]
+                        if c["baseline"].get("verified_practice"):c["verified_practice"]=True
+                    atomic_json(config_path(self.db),c)
+                    if previous.get("cache_mib")!=c["cache_mib"]:
+                        from .desktop_charts import prune
+                        prune(self.db.parent/"chart-art-v1",None,c["cache_mib"]*1024*1024)
                 self.attempted=None;self.initial=False
                 return {"saved":True,"blockers":blockers(c,self.db)}
             if action=="update":return self.start("manual")

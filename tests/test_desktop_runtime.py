@@ -37,4 +37,17 @@ class RuntimeTests(unittest.TestCase):
             self.assertTrue(c["baseline"]["registry_required"])
             self.assertIn("Missing reform catalog",blockers(c,db))
             self.assertIn("Missing verified references",blockers(c,db))
+    def test_failed_update_retains_published_data(self):
+        from unittest.mock import patch
+        from tracker.desktop_runtime import perform,status_path
+        db=None
+        with tempfile.TemporaryDirectory() as tmp:
+            db=Path(tmp)/"desktop.db";db.write_bytes(b"old publication")
+            bootstrap(db,{})
+            with patch("tracker.desktop_runtime.blockers",return_value=["Missing trusted reference"]):
+                self.assertEqual(perform(db,"manual"),1)
+            self.assertEqual(db.read_bytes(),b"old publication")
+            status=json.loads(status_path(db).read_text())
+            self.assertEqual(status["state"],"error")
+            self.assertIn("Missing trusted reference",status["error"])
 if __name__=="__main__":unittest.main()
