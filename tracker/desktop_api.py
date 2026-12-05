@@ -12,7 +12,7 @@ import zipfile
 from .charts import resolve_path
 from .incremental_store import canonical_path, file_hash
 from .profile import read_profile, _load_xml, number
-from .player_dan import aggregate, select_trial, validate_trial, side_targets
+from .player_dan import aggregate, select_trial, validate_trial, side_targets, accuracy_for
 from .profile_view import read_view, compose
 from .ssr import SKILLSETS
 
@@ -128,7 +128,13 @@ def make_rows(scores,report,aggregation,root,native):
         trial=r;sides=set()
         try:
             t=select_trial(r);validate_trial(t)
-            sides={s for s,_ in side_targets(t)};trial=t
+            targets,_=side_targets(t);trial=t
+            for side,item in targets:
+                try:
+                    if not item.get("unavailable"):
+                        accuracy_for(item.get("simulation"),t,side)
+                        sides.add(side)
+                except (ValueError,TypeError,KeyError,ArithmeticError):pass
         except (ValueError,TypeError,KeyError,ArithmeticError):pass
         credits=candidates[key];sides.update(credits)
         meta=metadata_for(root,native,trial,hashes)
