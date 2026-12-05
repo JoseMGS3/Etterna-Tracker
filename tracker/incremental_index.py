@@ -118,12 +118,14 @@ def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=No
                     if payload.get("parse_error"):stats["parse_errors"]+=1
                 except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:errors.append(str(exc))
     with store.job("inventory"),ThreadPoolExecutor(max_workers=workers) as pool:
+        if stop():raise KeyboardInterrupt()
         batch=[]
         for p in walk(root,errors):
             if stop():raise KeyboardInterrupt()
             batch.append(p)
             if len(batch)>=64:process(batch,pool);batch=[]
         if batch:process(batch,pool)
+        if stop():raise KeyboardInterrupt()
         # Permission and race errors do not prove absence.
         if not errors:
             with store.db:store.finish_root(root,seen)
