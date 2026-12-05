@@ -110,7 +110,8 @@ def run(a):
             state.db.execute("PRAGMA journal_mode=WAL")
             provider=None
             if a.discovery!="legacy":
-                provider=partial(discover,store,deep=a.discovery=="deep",extra_roots=a.source_dir,workers=a.index_workers)
+                provider=partial(discover,store,deep=a.discovery=="deep",extra_roots=a.source_dir,workers=a.index_workers,
+                                 quick=getattr(a,"fast_metadata",False) and not a.force)
             report,metrics["import_seconds"]=timed(import_profile,a.root,a.profile,a.cache,state=state,
                     replay_candidates=True,discovery_provider=provider)
             import_stats=state.summary()
@@ -122,7 +123,9 @@ def run(a):
         fast=getattr(a,"fast_metadata",False) and not a.force
         proof=FileProof(store,fast) if experimental or fast else None
         contexts={}
+        signature_start=time.perf_counter()
         groups,keys,snap=group_signatures(report,a.root,proof=proof,contexts=contexts)
+        metrics["signature_seconds"]=round(time.perf_counter()-signature_start,6)
         old=store.previous(str(a.profile));delta=changes(old,snap)
         results={};dirty=[];cache_hits=0;individual_hits=0;stats=Counter();misses=Counter()
         individual_keys={}
@@ -200,7 +203,8 @@ def run(a):
             "import_cache":import_stats,**metrics,"elapsed_seconds_before_write":round(time.perf_counter()-start,6)}
         result["incremental"]={"policy":"incremental_profile_v1","delta":{k:len(v) for k,v in delta.items()},
             "changed_scores":delta,"profile_sha256":profile_before,"dependencies":global_dep,
-            "ordinary_rating_policy_changed":False,"group_reuse_enabled":a.reuse_groups and not a.force}
+            "ordinary_rating_policy_changed":False,"group_reuse_enabled":a.reuse_groups and not a.force,
+            "individual_reuse_enabled":experimental,"diagnostic_reuse_enabled":diag,"metadata_trust_enabled":fast}
         # Only a completely validated current report can feed credentials.
         from .player_dan import aggregate
         from .profile_view import make_view
