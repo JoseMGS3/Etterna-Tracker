@@ -59,10 +59,50 @@ further visual fidelity, evidence windows, and other insight cards follow.
 
 ## Agreed remaining product scope
 
-Play Diet: dominant skill distribution and most/least played text.
-When You Play: hours and weekdays; Mods: exclude visual modifiers; Sessions:
-duration, number of plays and longest session with documented inactivity rule.
-Judgements: V1/V2 toggle, MAX:300, misses per 1000, aggregate accuracy.
+### Phase 6F — My Stats insights (revised user specification)
+
+- 6F.1 Skill Rating: already implemented; retain the existing native rating
+  bars and Dan displays. No redesign requested.
+- 6F.2 What you play: five most played skillsets, sorted by play count, with
+  horizontal bars, percentage and count. Proposed Etterna adaptation: use
+  the existing dominant native MSD skillset at played rate, count each
+  tracked 4K score once (repeated chart plays count separately), use classified
+  plays as denominator, and disclose coverage. Do not invent classifications
+  or use the Dan rating as a proxy.
+- 6F.3 When you play: match the pinned upstream RhythmChart, 24 vertical hourly
+  bars with count/percentage on hover/focus and peak hour/weekday summary.
+  Respect local recorded timestamps; exclude missing dates. Defer the heatmap
+  to a later activity view.
+- 6F.4 Mods: four most-used non-visual gameplay modifiers, with percentage of
+  scores for each. Deduplicate a modifier within each score; exclude visual
+  and scroll-speed settings. Use a documented native modifier allowlist and
+  disclose unknown coverage; percentages can overlap. No extra No Mod row
+  requested. Rate remains a separate score field.
+- 6F.5 Sessions: average duration, average scores per session and longest
+  session (duration, with score count and date if available), in compact
+  stat columns as upstream. Proposed reconstruction: use native DateTime and
+  PlayedSeconds after validating timestamp semantics, split sessions at a
+  30-minute inactivity gap, distinguish elapsed session span from active
+  playtime, and mark reconstructed durations as estimates. Missing duration
+  must not silently become zero; disclose coverage.
+- 6F.6 Judgements: only MAX:300 ratio, misses per 1,000 notes, and V1 and V2
+  accuracy (both visible). Use verified osu!mania simulation judgement
+  counts and version-specific scoring denominators where supported, not a
+  direct equivalence with native Etterna W1/W2. Aggregate numerator and
+  denominator over eligible available evidence; do not average ratios or
+  fabricate unavailable judgements. Confirm coverage, exact note/hold
+  semantics and whether version-specific counts differ before implementation.
+  Undefined ratios or absent evidence display unavailable, not zero.
+
+Implementation should compute compact aggregates in the desktop presentation
+read model at publication, reuse existing validated evidence without rerunning
+scoring, and avoid rescans on frontend render. Keep UI in the existing sidebar,
+with responsive scrolling for tall cards. The proposed metric details above
+are implementation defaults, not new scoring or eligibility rules.
+
+Map art is deferred to 6I (chart library/details): shared on-demand compressed
+thumbnail cache, lazy loading and bounded disk usage; evaluate performance in
+6L. No art-cache implementation requested in 6F.
 Dan Progression is a separate page. Verified Clears is separate, not a sidebar
 card; Reform V1/V2 unified, Mania Hub independently identified. Charts, replay
 viewer, live incremental update, settings, packaging and end-to-end performance
