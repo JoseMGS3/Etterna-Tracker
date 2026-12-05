@@ -85,6 +85,11 @@ def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=No
     start=time.perf_counter();root=canonical_path(root);ns=ns or index_namespace()
     if not io_path(root).is_dir():raise ValueError("scan root must be directory")
     seen=set();errors=[];stats=Counter()
+    if native is not None:
+        canonical_hints=defaultdict(set)
+        for path,keys in native.items():
+            canonical_hints[str(canonical_path(path,strict=False))].update(keys)
+        native=canonical_hints
     def process(items,pool):
         tasks=[]
         for p in items:
