@@ -285,18 +285,36 @@ def find_sources(roots,wanted):
     return found,{"files_hashed":count,"errors":errors,"matched_source_hashes":len(found)}
 
 
-_VISUAL=re.compile(r"(?:[0-9]+(?:\.[0-9]+)?%\s*)?(?:hidden|sudden|stealth|blink|dark|mini|reverse|split|alternate|cross|centered|dizzy|drunk|tornado|tipsy|bumpy|beat|wave|expand|boomerang|overhead|hallway|distant|incoming|space|no mines|nomines|failimmediate|nomods|none)",re.I)
+_VISUAL=re.compile(r"(?:[0-9]+(?:\.[0-9]+)?%\s*)?(?:hidden|hiddenoffset|sudden|suddenoffset|stealth|blink|dark|mini|reverse|split|alternate|cross|centered|dizzy|drunk|tornado|tipsy|bumpy|beat|wave|expand|boomerang|overhead|hallway|distant|incoming|space|no mines|nomines|failimmediate|staticbg|nomods|none)",re.I)
 _SPEED=re.compile(r"(?:[cmx][0-9]+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?x(?:music)?)",re.I)
 
 
-def mods_allowed(*strings):
-    # Conservative allowlist. Unknown native tokens remain pending rather
-    # than being interpreted as safe. Mirror still pending in Phase 3.
+def mods_allowed(*strings, noteskins=()):
+    # User's two audited NoteSkin names can be recognized only if actually
+    # installed and explicitly enabled. Never accept arbitrary unknown
+    # tokens or let a custom skin name override a native gameplay modifier.
+    allowed_skins={n.casefold() for n in noteskins} & {"bojosedit","skinjosetterna"}
     return all(isinstance(s,str) and all(not t.strip() or _VISUAL.fullmatch(t.strip()) or _SPEED.fullmatch(t.strip())
-               for t in s.split(",")) for s in strings)
+               or t.strip().casefold() in allowed_skins for t in s.split(",")) for s in strings)
 
 
-def validate_native(score,trial,root):
+def installed_audited_noteskins(root):
+    """Read-only verification of the two observed visual skins."""
+    base=root/"NoteSkins"
+    if not base.is_dir(): return ()
+    names=set()
+    for p in base.glob("*/*"):
+        if p.is_dir() and p.name.casefold() in {"bojosedit","skinjosetterna"} and p.resolve().is_relative_to(base.resolve()):
+            names.add(p.name.casefold())
+    return tuple(sorted(names))
+
+
+def rejected_modifier_tokens(*strings,noteskins=()):
+    return sorted({t.strip() for s in strings if isinstance(s,str)
+                   for t in s.split(",") if not mods_allowed(t,noteskins=noteskins)})
+
+
+def validate_native(score,trial,root,*,noteskins=()):
     from .__main__ import replay_paths
     from .replay_events import load_input_timeline
     if (score.chart_key!=trial["chart_key"] or score.rate!=trial["rate"] or
@@ -310,8 +328,10 @@ def validate_native(score,trial,root):
     before=sha(path.read_bytes())
     timeline=load_input_timeline(path,score,compressed=compressed)
     if sha(path.read_bytes())!=before: raise ValueError("input changed during read")
-    if timeline.header.rate!=score.rate or not mods_allowed(score.modifiers,timeline.header.modifiers):
-        raise ValueError("unverified or disallowed native modifiers")
+    if timeline.header.rate!=score.rate: raise ValueError("native replay rate differs")
+    if not mods_allowed(score.modifiers,timeline.header.modifiers,noteskins=noteskins):
+        raise ValueError("unverified or disallowed native modifiers: "+
+                         repr(rejected_modifier_tokens(score.modifiers,timeline.header.modifiers,noteskins=noteskins)))
     return timeline,before
 
 
@@ -357,6 +377,7 @@ def evaluate(report,root,profile,roots,refs,judge):
     native,issues=read_profile(profile)
     by_key={s.score_key:s for s in native}
     scores=report["scores"]
+    noteskins=installed_audited_noteskins(root)
     # Verified registry independently checks passed full scores; do not
     # require ordinary credit >=91%, but require verified Phase 3 source.
     # Ambiguous identities are not a certified reference match.
@@ -379,7 +400,7 @@ def evaluate(report,root,profile,roots,refs,judge):
             path,index,shape,mapped=shapes[variant]
             if not mapped: counts["no_reference_geometry_match"]+=1;continue
             score=by_key[key]
-            timeline,replay_sha=validate_native(score,t,root)
+            timeline,replay_sha=validate_native(score,t,root,noteskins=noteskins)
             if len(shape.notes)!=t["note_count"]: raise ValueError("source inventory differs from phase3")
             if t.get("source_mines") or t.get("source_rolls"): raise ValueError("special chart notes")
             compatible=[(e,ref) for e,ref in mapped if matches(shape,ref,e) is not None]
@@ -424,7 +445,7 @@ def evaluate(report,root,profile,roots,refs,judge):
             "profile_scores":len(scores),"native_profile_sha256":profile_hash,
             "eligible_full_rate_candidates":len(eligible),
             "excluded_ambiguous_variants":sum(t.get("status")=="simulated_ambiguous_variant" for t in scores.values()),
-            "scan":scan,"profile_issues":issues,"audit_counts":dict(counts),"pending":pending,
+            "scan":scan,"profile_issues":issues,"recognized_installed_noteskins":list(noteskins),"audit_counts":dict(counts),"pending":pending,
             "all_qualifying_attempts":results,"best_per_reference":list(best.values())}
 
 
