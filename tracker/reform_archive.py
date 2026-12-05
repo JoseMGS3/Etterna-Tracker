@@ -97,18 +97,32 @@ def source_shape(path,index):
     return shape,len(mines)
 
 
-def evaluate(a):
+def evaluate(a,*,live_report=None):
     root=a.root.resolve(strict=True);profile=a.profile.resolve(strict=True)
-    cache=root/"Cache/cache.db"
+    cache=Path(getattr(a,"cache",None) or root/"Cache/cache.db")
     before=(digest(profile),digest(cache))
-    # Read metadata from validated closure itself; no machine-specific hashes.
-    if not zipfile.is_zipfile(a.report):raise ValueError("validated closure ZIP required")
-    report,report_sha=load_report(a.report)
-    with zipfile.ZipFile(a.report) as z:meta=json.loads(z.read("run-metadata.json"))
-    if before!=(meta["profile_before"],meta["cache_before"]):
-        raise ValueError("profile/cache differs from closure snapshot")
+    if live_report is None:
+        # Standalone CLI retains its strict validated closure requirement.
+        if not zipfile.is_zipfile(a.report):raise ValueError("validated closure ZIP required")
+        report,report_sha=load_report(a.report)
+        with zipfile.ZipFile(a.report) as z:meta=json.loads(z.read("run-metadata.json"))
+        if before!=(meta["profile_before"],meta["cache_before"]):
+            raise ValueError("profile/cache differs from closure snapshot")
+    else:
+        # Internal path only: caller has just validated the complete current
+        # replay report. No new standalone raw-report bypass is exposed.
+        report=live_report
+        info=report.get("incremental",{})
+        if (report.get("schema")!="replay-profile-pilot-v12" or
+            report.get("summary",{}).get("considered")!=len(report.get("scores",{})) or
+            info.get("ordinary_rating_policy_changed") is not False or
+            before!=(info.get("profile_sha256"),info.get("dependencies",{}).get("cache"))):
+            raise ValueError("current incremental report differs from native profile/cache")
+        report_sha=sha(json.dumps(report["scores"],sort_keys=True,separators=(",",":"),allow_nan=False).encode())
     by_fp,by_pattern,cat_sha,archive_sha=read_catalog(a.catalog,a.catalog_sha256)
     native,issues=read_profile(profile);scores={s.score_key:s for s in native}
+    if live_report is not None and set(scores)!=set(report['scores']):
+        raise ValueError('current report score inventory differs')
     noteskins=installed_audited_noteskins(root)
     eligible={k:t for k,t in report["scores"].items() if t.get("status")=="simulated" and
               t.get("credit_eligible") is not False and .4<t.get("rate",0)<2.5}
