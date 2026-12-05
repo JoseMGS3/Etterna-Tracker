@@ -127,4 +127,56 @@ class IncrementalTests(unittest.TestCase):
             self.assertFalse(stable_group({"a":good,"b":dict(good,status=bad)}))
         self.assertFalse(stable_group({"a":dict(good,credit_eligible=False)}))
 
+    def test_snapshot_pipeline_uses_native_identity_across_consecutive_saves(self):
+        from types import SimpleNamespace
+        from tracker.incremental import run
+        from tracker.profile import read_profile
+        from tracker.profile_view import read_view
+        from tracker.desktop_snapshot import capture
+        def xml(keys):
+            return ("<Stats><PlayerScores><Chart Key='Xtest'><ScoresAt Rate='1'>"+
+                "".join("<Score Key='"+key+"'/>" for key in keys)+
+                "</ScoresAt></Chart></PlayerScores></Stats>")
+        with TemporaryDirectory() as d:
+            work=Path(d);root=work/"native";root.mkdir()
+            profile=root/"Etterna.xml";profile.write_text(xml(["S1"]))
+            copy1=work/"copy1.xml";sha1,_=capture(profile,copy1)
+            def imported(root_arg,profile_arg,*args,**kwargs):
+                scores,_=read_profile(profile_arg)
+                return {"scores":[s.to_dict() for s in scores],"charts":{}}
+            def executed(report,*args,**kwargs):
+                # Simulate Etterna saving another score while the job runs.
+                profile.write_text(xml(["S1","S2"]))
+                rows={p["score_key"]:{"chart_key":p["chart_key"],"rate":p["rate"],
+                       "status":"ignored_non_4k","player_dan_credit":None}
+                      for p in report["scores"] if p["score_key"] in kwargs["selected_keys"]}
+                return {"scores":rows,"performance":{"cache_hits":{},"cache_misses":{}}}
+            args=SimpleNamespace(root=root,profile=profile,profile_snapshot=copy1,
+                cache=root/"cache.db",index=work/"inventory.db",state=work/"state.db",
+                output=work/"first.json",engine=work/"engine",upstream=work/"upstream",
+                node="node",workers=1,index_workers=1,batch_groups=256,
+                discovery="legacy",source_dir=[],manifest=None,force=True,
+                reuse_groups=False,reuse_scores=False,reuse_diagnostics=False,
+                fast_metadata=False,no_replay_cache=False,reform_catalog=None,
+                verified_references=None)
+            with patch("tracker.incremental.dependencies",return_value={}), \
+                 patch("tracker.incremental.import_profile",side_effect=imported), \
+                 patch("tracker.incremental.execute_profile",side_effect=executed), \
+                 patch("tracker.incremental.osu_lifts_disabled",return_value=False):
+                first=run(args)
+                self.assertEqual(first["incremental"]["profile_sha256"],sha1)
+                self.assertEqual(first["incremental"]["changed_scores"]["added"],["S1"])
+                self.assertEqual(set(first["scores"]),{"S1"})
+                self.assertEqual(read_view(args.index,profile)["profile_sha256"],sha1)
+                copy2=work/"copy2.xml";sha2,_=capture(profile,copy2)
+                args.profile_snapshot=copy2;args.output=work/"second.json"
+                second=run(args)
+                self.assertEqual(second["incremental"]["changed_scores"]["added"],["S2"])
+                self.assertEqual(second["incremental"]["changed_scores"]["unchanged"],["S1"])
+                self.assertEqual(set(second["scores"]),{"S1","S2"})
+                self.assertEqual(read_view(args.index,profile)["profile_sha256"],sha2)
+                with Store(args.index) as store:
+                    self.assertEqual(set(store.previous(str(canonical_path(profile)))),{"S1","S2"})
+                    self.assertEqual(store.previous(str(copy1)),{})
+                    self.assertEqual(store.previous(str(copy2)),{})
 if __name__=="__main__":unittest.main()

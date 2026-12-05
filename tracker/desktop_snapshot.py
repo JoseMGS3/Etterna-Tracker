@@ -16,16 +16,13 @@ def capture(profile,destination):
     if source==destination.resolve():raise ValueError("Snapshot must be separate from native profile")
     before=stat_token(source)
     digest=hashlib.sha256()
-    try:
-        with io_path(source).open("rb") as src,destination.open("xb") as dst:
-            for chunk in iter(lambda:src.read(1024*1024),b""):
-                digest.update(chunk);dst.write(chunk)
-            dst.flush();os.fsync(dst.fileno())
-        sha=digest.hexdigest()
-        if stat_token(source)!=before or file_hash(source)!=sha or stat_token(source)!=before:
-            raise SnapshotChanged("Native profile changed during snapshot capture")
-        if file_hash(destination)!=sha:raise ValueError("Snapshot copy verification failed")
-    except BaseException:
-        # The caller owns the temporary directory and removes it on exit.
-        raise
+    # The caller owns the temporary directory and removes it on exit.
+    with io_path(source).open("rb") as src,destination.open("xb") as dst:
+        for chunk in iter(lambda:src.read(1024*1024),b""):
+            digest.update(chunk);dst.write(chunk)
+        dst.flush();os.fsync(dst.fileno())
+    sha=digest.hexdigest()
+    if stat_token(source)!=before or file_hash(source)!=sha or stat_token(source)!=before:
+        raise SnapshotChanged("Native profile changed during snapshot capture")
+    if file_hash(destination)!=sha:raise ValueError("Snapshot copy verification failed")
     return sha,(str(source),before[0],before[1],before[2])

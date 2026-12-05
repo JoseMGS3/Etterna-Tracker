@@ -334,7 +334,7 @@ def perform(db,trigger):
             if c.get("theory"):env["MANIAHUB_THEORETICAL_RATE_ENGINE"]=c["theory"]
             from .incremental_store import file_hash
             # One private snapshot per update; held until desktop commit.
-            snapshot_dir=Path(locks.enter_context(tempfile.TemporaryDirectory(prefix="profile-snapshot-",dir=reports)))
+            snapshot_dir=Path(locks.enter_context(tempfile.TemporaryDirectory(prefix="profile-snapshot-",dir=reports,ignore_cleanup_errors=True)))
             snapshot=snapshot_dir/Path(c["profile"]).name
             emit(stage="Capturing profile snapshot",log=str(log))
             capturing=True;t0=time.perf_counter()
@@ -408,7 +408,7 @@ class Controller:
             # pipeline. If the UI exits, it may finish its atomic publication.
             self.child=subprocess.Popen([sys.executable,"-u","-m","tracker.desktop_runtime","update","--db",str(self.db),"--trigger",trigger],
                 cwd=REPO,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**hidden_flags())
-            self.attempted=token
+            self.attempted=token;self.initial=False
             self.note("updating","Update started",trigger=trigger)
             return {"accepted":True}
     def tick(self):

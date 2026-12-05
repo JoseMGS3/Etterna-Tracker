@@ -262,7 +262,8 @@ def main():
         profiles=discover_profiles(a.root)
         if len(profiles)!=1:p.error("specify --profile")
         a.profile=profiles[0]
-    a.profile=a.profile.resolve(strict=True);a.cache=(a.cache or a.root/"Cache/cache.db").resolve(strict=True)
+    # The native profile may be between atomic renames after capture.
+    a.profile=a.profile.resolve(strict=a.profile_snapshot is None);a.cache=(a.cache or a.root/"Cache/cache.db").resolve(strict=True)
     a.upstream=a.upstream.resolve(strict=True);a.engine=a.engine.resolve(strict=True)
     a.workers=worker_count(a.workers)
     a.index=a.index.resolve();a.state=a.state.resolve();a.output=a.output.resolve()
