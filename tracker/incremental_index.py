@@ -91,7 +91,8 @@ def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=No
                     # Keep native cache hints separate from independently calculated OSU keys.
                     hints=sorted(native.get(str(p),()))
                     payload=dict(payload,native_cache_hints=hints)
-                    store.put_file(p,tok,sha,scope,payload,set(hints)|set(payload["native_keys"]))
+                    if task is not None or cached[1]!=payload:
+                        store.put_file(p,tok,sha,scope,payload,set(hints)|set(payload["native_keys"]))
                     store.mark(root,p);seen.add(str(p));stats["files_seen"]+=1
                     if payload.get("parse_error"):stats["parse_errors"]+=1
                 except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:errors.append(str(exc))
@@ -157,3 +158,25 @@ def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=
     if audit["errors"] or any(not s["complete"] for s in audit["scans"]):
         audit["withheld_keys"]=sorted(found);return {},audit
     return dict(found),audit
+
+
+def indexed_sources(store,roots,wanted,*,workers=2,strict=False):
+    """Reform source lookup: rehash selected content before returning it."""
+    found={};audits=[]
+    ns=namespace()
+    for root in roots:
+        root=Path(root).resolve(strict=True)
+        audit=scan(store,root,workers=workers,strict=strict,ns=ns)
+        audits.append(audit)
+        if not audit["complete"]:raise ValueError("incomplete Reform inventory")
+        # Restrict by inventory membership and deterministic root/path order.
+        rows=store.db.execute("SELECT f.path,f.sha FROM files f JOIN roots r ON r.path=f.path WHERE r.root=? ORDER BY f.path",(str(root),))
+        for p,sha in rows:
+            if sha not in wanted or sha in found:continue
+            path=Path(p)
+            if not path.resolve().is_relative_to(root) or file_hash(path)!=sha:
+                raise ValueError("indexed Reform source changed")
+            found[sha]=path
+    return found,{"files_hashed":sum(a["counts"].get("files_read",0) for a in audits),
+                  "metadata_hits":sum(a["counts"].get("metadata_hits",0) for a in audits),
+                  "errors":[],"matched_source_hashes":len(found),"inventory_scans":audits}
