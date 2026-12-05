@@ -2,9 +2,9 @@ name: Phase 6 desktop UI
 on:
   push:
     branches: [feat/desktop-ui]
-    paths: ['frontend/**', 'tracker/desktop_api.py', 'tests/test_desktop_api.py', '.github/workflows/desktop-ui.yml']
+    paths: ['frontend/**', 'tracker/desktop_api.py', 'tracker/desktop_presentation.py', 'scripts/desktop_dev.py', 'tests/test_desktop_api.py', '.github/workflows/desktop-ui.yml']
   pull_request:
-    paths: ['frontend/**', 'tracker/desktop_api.py', 'tests/test_desktop_api.py', '.github/workflows/desktop-ui.yml']
+    paths: ['frontend/**', 'tracker/desktop_api.py', 'tracker/desktop_presentation.py', 'scripts/desktop_dev.py', 'tests/test_desktop_api.py', '.github/workflows/desktop-ui.yml']
 jobs:
   backend:
     runs-on: windows-latest
