@@ -7,7 +7,6 @@ match is sufficient. Reference files must be obtained separately.
 """
 import argparse
 from collections import defaultdict, Counter
-from contextlib import nullcontext
 from dataclasses import dataclass
 import hashlib
 import json
@@ -15,6 +14,7 @@ import math
 from pathlib import Path
 import re
 import urllib.request
+import zlib
 
 from .player_dan import REV, LABELS, jsround, interpolate, load_report
 
@@ -251,10 +251,12 @@ def validate_native(score,trial,root):
     compressed="InputDataCompressed" in paths
     path=Path(paths["InputDataCompressed" if compressed else "InputData"]).resolve(strict=True)
     if not path.is_relative_to(root.resolve()/"Save"): raise ValueError("input outside Save")
+    before=sha(path.read_bytes())
     timeline=load_input_timeline(path,score,compressed=compressed)
+    if sha(path.read_bytes())!=before: raise ValueError("input changed during read")
     if timeline.header.rate!=score.rate or not mods_allowed(score.modifiers,timeline.header.modifiers):
         raise ValueError("unverified or disallowed native modifiers")
-    return timeline,sha(path.read_bytes())
+    return timeline,before
 
 
 def rejudge(path,index,shape,entry,trial,score,timeline,judge):
@@ -286,6 +288,7 @@ def rejudge(path,index,shape,entry,trial,score,timeline,judge):
 def evaluate(report,root,profile,roots,refs,judge):
     from .profile import read_profile
     from .player_dan import validate_trial
+    profile_hash=sha(profile.read_bytes())
     native,issues=read_profile(profile)
     by_key={s.score_key:s for s in native}
     scores=report["scores"]
@@ -304,7 +307,9 @@ def evaluate(report,root,profile,roots,refs,judge):
                 path=found.get(t["file_sha256"])
                 if path is None: raise ValueError("source hash not found in scan scope")
                 index=variant.split(":")[-1]
+                if sha(path.read_bytes())!=t["file_sha256"]: raise ValueError("source hash changed")
                 shape=source_shape(path,index)
+                if sha(path.read_bytes())!=t["file_sha256"]: raise ValueError("source changed during parse")
                 shapes[variant]=(path,index,shape,refs.get(fingerprint(shape,with_od=False),[]))
             path,index,shape,mapped=shapes[variant]
             if not mapped: counts["no_reference_geometry_match"]+=1;continue
@@ -312,6 +317,12 @@ def evaluate(report,root,profile,roots,refs,judge):
             timeline,replay_sha=validate_native(score,t,root)
             if len(shape.notes)!=t["note_count"]: raise ValueError("source inventory differs from phase3")
             if t.get("source_mines") or t.get("source_rolls"): raise ValueError("special chart notes")
+            compatible=[(e,ref) for e,ref in mapped if matches(shape,ref,e) is not None]
+            identities={(e["side"],e["kind"],e.get("skillset"),e["level"],e["reference_od"]) for e,ref in compatible}
+            if len(identities)>1:
+                pending.append({"score_key":key,"reason":"conflicting registry identities",
+                                "beatmap_ids":[e["beatmap_id"] for e,ref in compatible]})
+                continue
             for e,ref in mapped:
                 relation=matches(shape,ref,e)
                 if relation is None:
@@ -324,7 +335,9 @@ def evaluate(report,root,profile,roots,refs,judge):
                     if c is None: counts["below_course_window"]+=1;continue
                     scope=("unconfirmed_catalog_candidate" if e["registration"] not in REGISTERED else
                            "local_etterna_equivalent" if relation=="local_simfile_geometry" else "registered_osu_geometry")
-                    results.append(dict(c,score_key=key,chart_key=t["chart_key"],variant_key=variant,
+                    if scope=="unconfirmed_catalog_candidate":
+                        c["status"]="candidate_clear" if c["status"]=="verified_clear" else "candidate_near_clear"
+                    results.append(dict(c,verified_registry_credential=scope!="unconfirmed_catalog_candidate",score_key=key,chart_key=t["chart_key"],variant_key=variant,
                         played_rate=t["rate"],ordinary_od=t["od"],reference_od=e["reference_od"],
                         reference_hp=e["reference_hp"],native_hp=shape.hp,source_sha256=t["file_sha256"],
                         input_sha256=replay_sha,beatmap_id=e["beatmap_id"],course_name=e["name"],
@@ -332,16 +345,18 @@ def evaluate(report,root,profile,roots,refs,judge):
                         identity_relation=relation,credential_scope=scope,
                         reference_sha256=e["reference_sha256"],note_fingerprint=e["note_fingerprint"],
                         clock=clock,simulation=sim,player_dan_credit=None))
-                except (OSError,ValueError,TypeError,KeyError,ArithmeticError,StopIteration) as exc:
+                except (OSError,ValueError,TypeError,KeyError,ArithmeticError,StopIteration,EOFError,zlib.error) as exc:
                     pending.append({"score_key":key,"beatmap_id":e["beatmap_id"],"reason":str(exc)})
-        except (OSError,ValueError,TypeError,KeyError,ArithmeticError,StopIteration) as exc:
+        except (OSError,ValueError,TypeError,KeyError,ArithmeticError,StopIteration,EOFError,zlib.error) as exc:
             counts[str(exc)]+=1
+    if sha(profile.read_bytes())!=profile_hash: raise ValueError("profile changed during audit")
     best={}
     for c in sorted(results,key=lambda c:(-c["course_raw_dan"],-c["accuracy"],c["score_key"])):
         best.setdefault(c["beatmap_id"],c)
     return {"policy":"independent_verified_clears_v1","upstream_revision":REV,
             "ordinary_ratings_modified":False,"player_dan_credit":None,
-            "profile_scores":len(scores),"eligible_full_rate_candidates":len(eligible),
+            "profile_scores":len(scores),"native_profile_sha256":profile_hash,
+            "eligible_full_rate_candidates":len(eligible),
             "excluded_ambiguous_variants":sum(t.get("status")=="simulated_ambiguous_variant" for t in scores.values()),
             "scan":scan,"profile_issues":issues,"audit_counts":dict(counts),"pending":pending,
             "all_qualifying_attempts":results,"best_per_reference":list(best.values())}
