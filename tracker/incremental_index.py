@@ -23,12 +23,33 @@ def namespace():
     base=Path(__file__).resolve().parent
     return digest([(str(p.relative_to(base)),file_hash(p)) for p in sorted(base.rglob("*.py"))])
 
+def index_namespace():
+    base=Path(__file__).resolve().parent
+    files=[base/p for p in ("incremental_index.py","incremental_store.py","charts.py",
+          "replay_discovery.py","replay_osu_clock.py","replay_geometry.py","replay_clock.py")]
+    files.extend(sorted((base/"vendor").rglob("*.py")))
+    return digest([(str(p.relative_to(base)),file_hash(p)) for p in files])
+
 def walk(root,errors):
     # No reparse points/symlink traversal; os.walk reports inaccessible dirs.
     def error(e):errors.append(str(e))
+    visited=set()
     for base,dirs,files in os.walk(root,followlinks=False,onerror=error):
-        dirs[:]=sorted(d for d in dirs if not (Path(base)/d).is_symlink()
-                       and not getattr(Path(base)/d,"is_junction",lambda:False)())
+        try:
+            real=Path(base).resolve(strict=True)
+            if real in visited or not real.is_relative_to(root):
+                dirs[:]=[];continue
+            visited.add(real)
+        except OSError as exc:
+            errors.append(str(exc));dirs[:]=[];continue
+        safe=[]
+        for d in dirs:
+            p=Path(base)/d
+            try:
+                if not p.is_symlink() and not getattr(p,"is_junction",lambda:False)() and p.resolve(strict=True)==p:
+                    safe.append(d)
+            except OSError as exc:errors.append(str(exc))
+        dirs[:]=sorted(safe)
         for name in sorted(files):
             p=Path(base)/name
             if p.suffix.casefold() in EXT and not p.is_symlink():yield p
@@ -61,9 +82,9 @@ def parse_file(p,token,isolated):
 
 def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=None):
     if not 1<=workers<=4:raise ValueError("index workers must be 1..4")
-    start=time.perf_counter();root=Path(root).resolve(strict=True);ns=ns or namespace()
+    start=time.perf_counter();root=Path(root).resolve(strict=True);ns=ns or index_namespace()
     if not root.is_dir():raise ValueError("scan root must be directory")
-    native=native or {};seen=set();errors=[];stats=Counter()
+    seen=set();errors=[];stats=Counter()
     def process(items,pool):
         tasks=[]
         for p in items:
@@ -89,7 +110,7 @@ def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=No
                     sha,payload=cached if task is None else task.result()
                     if stat_token(p)!=tok:raise ValueError("source changed before index publication")
                     # Keep native cache hints separate from independently calculated OSU keys.
-                    hints=sorted(native.get(str(p),()))
+                    hints=sorted(native.get(str(p),())) if native is not None else payload.get("native_cache_hints",[])
                     payload=dict(payload,native_cache_hints=hints)
                     if task is not None or cached[1]!=payload:
                         store.put_file(p,tok,sha,scope,payload,set(hints)|set(payload["native_keys"]))
@@ -129,7 +150,7 @@ def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=
            and s.pack not in (".","..") and "/" not in s.pack and chr(92) not in s.pack}
     scopes=[p.resolve() for p in sorted(packs) if p.is_dir() and p.resolve().is_relative_to(songs)]
     if deep:scopes.extend([songs,*map(Path,extra_roots)])
-    ns=namespace();hints=native_hints(index)
+    ns=index_namespace();hints=native_hints(index)
     for base in dict.fromkeys(scopes):
         audit["scans"].append(scan(store,base,native=hints,workers=workers,stop=stop,ns=ns))
     found=defaultdict(list)
@@ -163,7 +184,7 @@ def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=
 def indexed_sources(store,roots,wanted,*,workers=2,strict=False):
     """Reform source lookup: rehash selected content before returning it."""
     found={};audits=[]
-    ns=namespace()
+    ns=index_namespace()
     for root in roots:
         root=Path(root).resolve(strict=True)
         audit=scan(store,root,workers=workers,strict=strict,ns=ns)
