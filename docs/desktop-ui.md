@@ -443,3 +443,10 @@ Section Wife3 is reconstructed using the pinned native curve and V2 H/mine
 penalties; coverage is compared to saved J4 totals. Missing or discrepant
 replays are explicitly marked. Older desktop snapshots can read matching
 score metadata from the saved XML. No change to scoring policies.
+
+Dan Simulation mode: on-demand trace of the exact published variant using
+physical InputData and the pinned Mania Hub rules. Requires ordinary strict
+geometry and clock validation and exact per-side count/component parity.
+Historical recovery/ambiguous sources may remain unavailable rather than
+inventing a trace. Plot uses 1x song seconds, sectional V1/V2 accuracy, and
+hold timeout/break details. The native plot remains independent.

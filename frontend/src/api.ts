@@ -53,3 +53,7 @@ export interface NativeJudgments {counts:(number|null)[];normalized:(number|null
 export type JudgmentEvent=[row:number,offset:number|null,lane:number,kind:number,points:number];
 export interface JudgmentDetail {native:NativeJudgments|null;events:JudgmentEvent[];complete:boolean;reason:string|null}
 export const getJudgments=(score_key:string)=>invoke<JudgmentDetail>("desktop_query",{command:"judgments",args:{score_key}});
+
+export interface DanEvent {index:number;lane:number;kind:string;judgment:number;offset:number;time:number;note_time:number;start_ms:number;end_ms:number|null;head_offset:number|null;tail_offset:number|null;release_time:number|null;tail_time:number|null;timeout:boolean;held_at_timeout:boolean;body_break:number|null}
+export interface DanJudgmentDetail {complete:boolean;reason?:string;events?:DanEvent[];mode?:string;counts?:number[];od?:number;rate?:number;accuracy_v1?:number;accuracy_v2?:number}
+export const getDanJudgments=(score_key:string,side:Side)=>invoke<DanJudgmentDetail>("desktop_query",{command:"dan_judgments",args:{score_key,side}});

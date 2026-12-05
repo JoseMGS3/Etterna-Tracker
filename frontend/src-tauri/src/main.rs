@@ -67,7 +67,7 @@ impl Backend {
     }
 
     fn query(&mut self, command: String, args: Value, runtime: bool) -> Result<Value, String> {
-        let allowed=if runtime { matches!(command.as_str(), "status" | "settings" | "discover" | "save" | "update") } else { matches!(command.as_str(), "profile" | "plays" | "score" | "judgments" | "charts" | "history" | "artwork" | "progression" | "clears" | "contributions") };
+        let allowed=if runtime { matches!(command.as_str(), "status" | "settings" | "discover" | "save" | "update") } else { matches!(command.as_str(), "profile" | "plays" | "score" | "judgments" | "dan_judgments" | "charts" | "history" | "artwork" | "progression" | "clears" | "contributions") };
         if !allowed || !args.is_object() {
             return Err("Unsupported desktop query".into());
         }

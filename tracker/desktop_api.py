@@ -341,12 +341,21 @@ def dispatch(path,command,args):
             size=args.get("size")
             if size=="small" and not prefs.get("thumbnails",True) or size=="large" and not prefs.get("backgrounds",True):return None
             return artwork(root or os.environ.get("ETTERNA_TRACKER_NATIVE_ROOT"),Path(path).resolve().parent/"chart-art-v1",row[0],size,cache_limit=prefs.get("cache_mib",250)*1024*1024) if row else None
-        if command in ("score","judgments"):
+        if command in ("score","judgments","dan_judgments"):
             key=args.get("score_key")
             if not isinstance(key,str) or len(key)>200:raise ValueError("Invalid ScoreKey")
             row=db.execute("SELECT payload FROM plays WHERE score_key=?",(key,)).fetchone()
             if row is None:raise ValueError("Unknown score")
             play=json.loads(row[0])
+            if command=="dan_judgments":
+                from .desktop_runtime import settings
+                from .desktop_dan_plot import detail
+                import subprocess
+                meta=db.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
+                profile=json.loads(meta[0]) if meta else {}
+                try:return detail(profile.get("native_root"),play,args.get("side"),settings(path).get("upstream"))
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,subprocess.SubprocessError) as e:
+                    return {"complete":False,"reason":str(e)[:1000]}
             if command=="judgments":
                 meta=db.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
                 profile=json.loads(meta[0]) if meta else {}
