@@ -21,6 +21,7 @@ from .desktop_progression import dan_history, native_history
 from .desktop_clears import clears_view
 from .desktop_contributions import contribution_inputs, contributions
 from .desktop_charts import LIBRARY_SCHEMA, library_identity, library_rows, library_query, history_query, chart_id, artwork
+from .desktop_judgments import native_summary as native_judgment_summary, detail as judgment_detail
 
 APP=0x45545549
 VERSION=1
@@ -196,6 +197,7 @@ def make_rows(scores,report,aggregation,root,native):
         data.update(library_id=library_id,art_id=library_id or art_ids[ck],
                     max_combo=p.get("max_combo"),played_seconds=p.get("played_seconds"),
                     judgments=primary_counts,side_judgments=side_counts,dan_detail=side_details,
+                    native_judgments=native_judgment_summary(score),
                     category=trial.get("chart_category") if sides else None,
                     note_count=trial.get("note_count") if sides else None,holds=trial.get("source_holds") if sides else None)
         search=" ".join(x for x in (title,artist,charter) if x).casefold()
@@ -339,12 +341,17 @@ def dispatch(path,command,args):
             size=args.get("size")
             if size=="small" and not prefs.get("thumbnails",True) or size=="large" and not prefs.get("backgrounds",True):return None
             return artwork(root or os.environ.get("ETTERNA_TRACKER_NATIVE_ROOT"),Path(path).resolve().parent/"chart-art-v1",row[0],size,cache_limit=prefs.get("cache_mib",250)*1024*1024) if row else None
-        if command=="score":
+        if command in ("score","judgments"):
             key=args.get("score_key")
             if not isinstance(key,str) or len(key)>200:raise ValueError("Invalid ScoreKey")
             row=db.execute("SELECT payload FROM plays WHERE score_key=?",(key,)).fetchone()
             if row is None:raise ValueError("Unknown score")
-            return json.loads(row[0])
+            play=json.loads(row[0])
+            if command=="judgments":
+                meta=db.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
+                profile=json.loads(meta[0]) if meta else {}
+                return judgment_detail(profile.get("native_root"),profile.get("native_profile"),play)
+            return play
         raise ValueError("Unknown command")
 
 def serve(path):

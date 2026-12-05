@@ -48,3 +48,8 @@ export const runtimeSettings=()=>invoke<DesktopSettings>("desktop_runtime",{comm
 export const discoverEtterna=(root:string)=>invoke<{roots:string[];profiles:string[]}>("desktop_runtime",{command:"discover",args:{root}});
 export const saveSettings=(args:Partial<DesktopSettings>)=>invoke<{saved:boolean;blockers:string[]}>("desktop_runtime",{command:"save",args});
 export const updateProfile=()=>invoke<{accepted:boolean;reason?:string}>("desktop_runtime",{command:"update",args:{}});
+
+export interface NativeJudgments {counts:(number|null)[];normalized:(number|null)[];held:number|null;let_go:number|null;hold_missed:number|null;mines:number|null;wife:number|null;wife_version:number|null;judge_scale:number|null}
+export type JudgmentEvent=[row:number,offset:number|null,lane:number,kind:number,points:number];
+export interface JudgmentDetail {native:NativeJudgments|null;events:JudgmentEvent[];complete:boolean;reason:string|null}
+export const getJudgments=(score_key:string)=>invoke<JudgmentDetail>("desktop_query",{command:"judgments",args:{score_key}});

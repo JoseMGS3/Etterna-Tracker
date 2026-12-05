@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from "react";
-import {getHistory,skills} from "./api";
-import type {Chart,Page,Play,Skill,Side,Tab} from "./api";
+import {getHistory,getJudgments,skills} from "./api";
+import {NativeJudgmentPlot} from "./judgment-plot";
+import type {Chart,Page,Play,Skill,Side,Tab,JudgmentDetail} from "./api";
 import {msdColor} from "./presentation";
 import {DanCreditRail} from "./dan-credit-rail";
 import {ChartArt} from "./chart-art";
@@ -23,23 +24,31 @@ function History({id,onSelect}:{id?:string|null;onSelect:(p:Play)=>void}){
 }
 export function ChartDetail({play,chart,context,player,onClose,onSelect,error}:{play?:Play|null;chart?:Chart|null;context:DetailContext;player?:string;onClose:()=>void;onSelect:(p:Play)=>void;error?:string}){
  const [tab,setTab]=useState<"score"|"map"|"scores">(play?"score":"map");
+ const [judgmentData,setJudgmentData]=useState<JudgmentDetail|null>(null),[judgmentError,setJudgmentError]=useState("");
+ useEffect(()=>{let active=true;setJudgmentData(null);setJudgmentError("");if(play&&tab==="score")getJudgments(play.score_key).then(d=>{if(active)setJudgmentData(d)},e=>{if(active)setJudgmentError(String(e))});return()=>{active=false}},[play?.score_key,tab]);
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape")onClose()};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[onClose]);
  const source=play??chart;if(!source)return null;
  const id=play?.library_id??chart?.chart_id;
- const judged=play&&(context.tab==="dan"?play.side_judgments?.[context.side]:play.judgments);
+ const simulated=play&&(context.tab==="dan"?play.side_judgments?.[context.side]:play.judgments);
+ const native=judgmentData?.native;
+ const judged=native?.counts;
  const ssr=positive(play?.ssrs[context.skill]);
  const header=context.tab==="rated"&&play?ssr:context.tab==="dan"&&play?play[context.side]:source.msd;
  const metric=context.tab==="rated"&&play?context.skill+" SSR":context.tab==="dan"&&play?"Dan credit":"MSD";
- const labels=["MAX","300","200","100","50","Miss"],colors=["#a3e0e9","#f3d064","#9bdd67","#659ce3","#9ea5b0","#e65f76"];
+ const labels=["Marvelous","Perfect","Great","Good","Boo","Miss"],colors=["#a3e0e9","#f3d064","#9bdd67","#659ce3","#9ea5b0","#e65f76"];
  return <div className="modal-shade" onClick={onClose}><section className="score-detail" role="dialog" aria-modal="true" aria-label="Chart and score details" onClick={e=>e.stopPropagation()}>
   <div className="detail-hero"><ChartArt id={play?.art_id??id} size="large"/><div className="hero-shade"/><div className="detail-hero-content"><div className="detail-tags"><span>4K</span>{play?.category&&<span>{play.category.toUpperCase()}</span>}<button aria-label="Close details" onClick={onClose}>×</button></div><div className="hero-title"><div><h2>{source.title}</h2><small>{source.artist??"Unknown artist"}{source.charter?" · mapped by "+source.charter:""}</small><div className="hero-meta"><span>MSD {fmt(source.msd)}</span><span>{source.dominant??"—"}</span>{play&&<span>{fmt(play.rate)}x</span>}</div></div><div className="hero-rating"><strong style={{color:msdColor(header)}}>{fmt(header)}</strong><small>{metric}</small></div></div></div></div>
   <div className="detail-tabs" role="tablist">{(["score","map","scores"] as const).filter(t=>t!=="score"||play).map(t=><button role="tab" aria-selected={tab===t} className={tab===t?"active":""} key={t} onClick={()=>setTab(t)}>{t==="map"?"Map info":t}</button>)}</div>
   <div className="detail-content">
    {error&&<p className="error">{error}</p>}
    {tab==="score"&&play&&<div className={"score-detail-grid "+((context.tab==="rated"||context.tab==="dan")?"has-side":"")}><div className="score-summary">
-    <div className="detail-score-head"><span className="detail-grade">{play.wife_grade??"—"}</span><div className="detail-accuracy"><strong>{acc(play.wife)}</strong><small>{player??"Local player"} · Wife J4 · {play.date_time??"Unknown date"}</small></div><div className="detail-ratio"><strong>{judged&&judged[2]?fmt(judged[1]/judged[2])+":1":"—"}</strong><small>MAX:300</small></div></div>
-    <div className="detail-judgments">{labels.map((l,i)=><div key={l}><strong style={{color:colors[i]}}>{count(judged?.[i+1])}</strong><small>{l}</small></div>)}</div><small className="muted">{judged?"Validated simulation judgements":"Validated judgements unavailable"}</small>
-    <div className="detail-bottom"><Stat label="Max combo" value={play.max_combo==null?"—":count(play.max_combo)+"x"}/><Stat label="Rate" value={fmt(play.rate)+"x"}/><Stat label="Accuracy V1" value={play.accuracy_v1==null?"—":fmt(play.accuracy_v1)+"%"}/><Stat label="Accuracy V2" value={play.accuracy_v2==null?"—":fmt(play.accuracy_v2)+"%"}/></div>
+    <div className="detail-score-head"><span className="detail-grade">{play.wife_grade??"—"}</span><div className="detail-accuracy"><strong>{acc(play.wife)}</strong><small>{player??"Local player"} · Wife J4 · {play.date_time??"Unknown date"}</small></div><div className="detail-ratio"><strong>{judged?.[0]!=null&&judged[1]?fmt(judged[0]/judged[1])+":1":"—"}</strong><small>Marvelous:Perfect</small></div></div>
+    <div className="detail-judgments">{labels.map((l,i)=><div key={l}><strong style={{color:colors[i]}}>{count(judged?.[i])}</strong><small>{l}</small></div>)}</div><small className="muted">{judged?"Original Etterna judgments · saved judge":"Original judgments "+(judgmentError||judgmentData?"unavailable":"loading…")}</small>
+    {native&&<div className="detail-bottom"><Stat label="Original Wife" value={acc(native.wife)}/><Stat label="Judge scale" value={fmt(native.judge_scale)}/><Stat label="Held" value={count(native.held)}/><Stat label="Hold drops" value={count(native.let_go)}/><Stat label="Missed holds" value={count(native.hold_missed)}/><Stat label="Mine hits" value={count(native.mines)}/></div>}
+    {simulated&&<details className="dan-judgment-details"><summary>Dan simulation judgments (not native)</summary><div className="detail-judgments">{["MAX","300","200","100","50","Miss"].map((l,i)=><div key={l}><strong style={{color:colors[i]}}>{count(simulated[i+1])}</strong><small>{l}</small></div>)}</div><small>These judgments use the Dan simulation rules and may differ from Etterna.</small></details>}
+    {judgmentError&&<p className="error foot">{judgmentError}</p>}
+    {judgmentData&&<NativeJudgmentPlot key={play.score_key} data={judgmentData}/>}
+    <div className="detail-bottom"><Stat label="Max combo" value={play.max_combo==null?"—":count(play.max_combo)+"x"}/><Stat label="Rate" value={fmt(play.rate)+"x"}/><Stat label="Dan accuracy V1" value={play.accuracy_v1==null?"—":fmt(play.accuracy_v1)+"%"}/><Stat label="Dan accuracy V2" value={play.accuracy_v2==null?"—":fmt(play.accuracy_v2)+"%"}/></div>
     <p className="muted foot">{play.modifiers||"No recorded modifiers"} · {play.status.replaceAll("_"," ")}</p>{play.unrated_reasons?.length?<p className="error foot">{play.unrated_reasons.join(" · ")}</p>:null}
    </div>{context.tab==="rated"&&<div className="detail-side"><div className="skill-detail-head"><div><small>SKILL RATING</small><div>{context.skill}</div></div><strong style={{color:msdColor(ssr)}}>{fmt(ssr)}</strong></div><Bars values={play.ssrs} selected={context.skill}/></div>}{context.tab==="dan"&&<div className="detail-side"><DanCreditRail key={play.score_key+":"+context.side} play={play} side={context.side}/></div>}</div>}
    {tab==="map"&&<><div className="detail-bottom"><Stat label="Pack" value={source.pack??"—"}/><Stat label="Difficulty" value={source.difficulty??"—"}/><Stat label={play?"MSD at played rate":"MSD at 1.00x"} value={fmt(source.msd)}/><Stat label="Notes" value={count(play?.note_count)}/><Stat label="Holds" value={count(play?.holds)}/><Stat label="OD (simulation)" value={fmt(play?.od)}/><Stat label="Played duration" value={play?.played_seconds==null?"—":fmt(play.played_seconds,1)+" s"}/><Stat label="Chart Dan (Regular)" value={fmt(play?.dan_detail?.rc?.raw)}/><Stat label="Chart Dan (LN)" value={fmt(play?.dan_detail?.ln?.raw)}/></div><h3>Chart skillsets · MSD</h3><Bars values={source.msds}/><p className="muted foot">ChartKey: {source.chart_key}</p></>}

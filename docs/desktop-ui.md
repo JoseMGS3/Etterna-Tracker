@@ -434,3 +434,12 @@ for stable metadata and a 15-second cooldown, then retries the latest saved
 profile if automatic updates are enabled. Other errors remain explicit failures.
 No change to credential or scoring rules; automatic convergence requires a
 sufficient interval without further input changes.
+
+Native judgments in score details: original TapNoteScores and HoldNoteScores
+are separate from Dan simulation counts (available in an expandable section).
+ReplaysV2 is loaded on demand, never rejudged for Dan. The plot uses native
+beat rows, J4 offset windows, selected ranges and optional lane filtering.
+Section Wife3 is reconstructed using the pinned native curve and V2 H/mine
+penalties; coverage is compared to saved J4 totals. Missing or discrepant
+replays are explicitly marked. Older desktop snapshots can read matching
+score metadata from the saved XML. No change to scoring policies.
