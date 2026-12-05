@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from tracker.incremental_store import Store,digest,changes,file_hash,stat_token
+from tracker.incremental_store import Store,digest,changes,file_hash,stat_token,io_path,canonical_path
 from tracker.incremental_index import scan,indexed_sources
 from tracker.incremental import group_signatures,stable_group
 
@@ -52,6 +52,31 @@ class IncrementalTests(unittest.TestCase):
                 self.assertEqual(s.lookup(KEY),[])
                 f=scan(s,root,native={},ns="parser_changed",strict=True)
                 self.assertEqual(f["counts"]["files_read"],1)
+
+    def test_long_paths_are_indexed_and_reused(self):
+        with TemporaryDirectory() as d:
+            root=Path(d)/"Songs";root.mkdir()
+            parent=root/("pack_"+"a"*90)/("song_"+"b"*90)
+            p=parent/("difficulty_"+"c"*90+".osu")
+            self.assertGreater(len(str(p)),260)
+            io_path(parent).mkdir(parents=True)
+            io_path(p).write_bytes(b"long chart")
+            expected=canonical_path(p)
+            try:
+                with Store(Path(d)/"index.db") as s,patch("tracker.incremental_index.parse_file",side_effect=fake_parser):
+                    cold=scan(s,root,ns="test")
+                    self.assertTrue(cold["complete"],cold["errors"])
+                    self.assertEqual(s.lookup(KEY),[expected])
+                    warm=scan(s,root,ns="test")
+                    self.assertTrue(warm["complete"],warm["errors"])
+                    self.assertEqual(warm["counts"]["metadata_hits"],1)
+                    found,audit=indexed_sources(s,[root],{file_hash(p)})
+                    self.assertEqual(canonical_path(next(iter(found.values()))),expected)
+            finally:
+                # Explicit cleanup also works on a Win32 MAX_PATH process.
+                io_path(p).unlink()
+                io_path(parent).rmdir()
+                io_path(parent.parent).rmdir()
 
     def test_cancel_does_not_remove_unseen(self):
         with TemporaryDirectory() as d:
