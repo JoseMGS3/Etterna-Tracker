@@ -1,0 +1,745 @@
+{
+  "revision": "ed96e5341fa5d73d13dbccbb2556c1aedee14a68",
+  "files": {
+    "ln/1-high.svg": {
+      "sha": "d4d6d51825dc31c3cc7e3c994ce3c56a59c43565",
+      "size": 4464
+    },
+    "ln/1-low.svg": {
+      "sha": "dbe6c2c36d135259761c91f77c1d37f1b62d2d76",
+      "size": 3864
+    },
+    "ln/1-mid-high.svg": {
+      "sha": "7a3dce9f644bbe6bb12895251e11989888a00133",
+      "size": 3726
+    },
+    "ln/1-mid-low.svg": {
+      "sha": "33bf1c712e91bb27b1d7e37eecf7fe03557371d8",
+      "size": 3438
+    },
+    "ln/1.svg": {
+      "sha": "699699309d110ef604a7a04d15766bc5fb15f690",
+      "size": 3018
+    },
+    "ln/10-high.svg": {
+      "sha": "0eda0cd0e46d3d8727eab4e2e4337fb1ca9f0f88",
+      "size": 6355
+    },
+    "ln/10-low.svg": {
+      "sha": "f2a5b44c219998204f37f4e1becb2ddb1cbe19b8",
+      "size": 5755
+    },
+    "ln/10-mid-high.svg": {
+      "sha": "ba7ce4f478e695fbd3518e201326f3eb4ae57596",
+      "size": 5611
+    },
+    "ln/10-mid-low.svg": {
+      "sha": "a9c1521e0519b67438776535c123d3df0299cda2",
+      "size": 5323
+    },
+    "ln/10.svg": {
+      "sha": "aee71b43695940d22ca136537d37d7150a5eaf41",
+      "size": 4897
+    },
+    "ln/11-high.svg": {
+      "sha": "44a244b25d6e0fae465fbf6ce92c858853c577a4",
+      "size": 6598
+    },
+    "ln/11-low.svg": {
+      "sha": "77837e7f56589167676272950eb9c259bd225b15",
+      "size": 5998
+    },
+    "ln/11-mid-high.svg": {
+      "sha": "63d103b9de6d216b50a66a62e0f8e81af710b5b4",
+      "size": 5854
+    },
+    "ln/11-mid-low.svg": {
+      "sha": "35be9a9afda91ecf40cd01fa2a65d8e36de64b4e",
+      "size": 5566
+    },
+    "ln/11.svg": {
+      "sha": "6aeab99f2df0124497e1a325451af85de64e088c",
+      "size": 5146
+    },
+    "ln/12-high.svg": {
+      "sha": "9afe00da931da780c0df663726026365c45a281e",
+      "size": 7000
+    },
+    "ln/12-low.svg": {
+      "sha": "e3eedc583a81d85cefc328e8a9c7f221e2a0bbb6",
+      "size": 6400
+    },
+    "ln/12-mid-high.svg": {
+      "sha": "696a7073c7cfb7c5316604992679d12032f8755e",
+      "size": 6256
+    },
+    "ln/12-mid-low.svg": {
+      "sha": "74f3dab32c29317bf94516387afef90f15170404",
+      "size": 5968
+    },
+    "ln/12.svg": {
+      "sha": "0da343263df8ff78e106cb0ce6d6072725945524",
+      "size": 5542
+    },
+    "ln/13-high.svg": {
+      "sha": "416ed63757eab94d8e71ea0b3b99081c6b3b7993",
+      "size": 8776
+    },
+    "ln/13-low.svg": {
+      "sha": "72abe76148b314ec0a70d70d26dd17f1a565df2a",
+      "size": 8164
+    },
+    "ln/13-mid-high.svg": {
+      "sha": "457fb3d678ef618eb9c1b6637df173ce3bde34bd",
+      "size": 8032
+    },
+    "ln/13-mid-low.svg": {
+      "sha": "99aa8a33ed704449aa0cd1385e92a5def2f2241c",
+      "size": 7732
+    },
+    "ln/13.svg": {
+      "sha": "78a2cbe4d84588fe4efd37342c4d6cab3bf006ba",
+      "size": 7306
+    },
+    "ln/14-high.svg": {
+      "sha": "d6a3a881e9a29063d127219325e02b2eed1a7f91",
+      "size": 5788
+    },
+    "ln/14-low.svg": {
+      "sha": "a052d9ddcd548fb60acd0083c569703eaebf335d",
+      "size": 5176
+    },
+    "ln/14-mid-high.svg": {
+      "sha": "97732781d404ad8598e519868c39d16da701f671",
+      "size": 5044
+    },
+    "ln/14-mid-low.svg": {
+      "sha": "447572665665283a5bcec5f83c7022b28c0bcf32",
+      "size": 4744
+    },
+    "ln/14.svg": {
+      "sha": "3f8a537bc98612863fbb74e11c99a23e9d5b8cc7",
+      "size": 4318
+    },
+    "ln/15-high.svg": {
+      "sha": "076b5597b3538ccd4b5b03bede2a9f2922563bce",
+      "size": 7084
+    },
+    "ln/15-low.svg": {
+      "sha": "8028af470ee54f292e99b531d60f0316f1061e16",
+      "size": 6472
+    },
+    "ln/15-mid-high.svg": {
+      "sha": "c91b091d5b3187729123d242ca6c5307b4876aae",
+      "size": 6340
+    },
+    "ln/15-mid-low.svg": {
+      "sha": "7450bef71b0d62f2fc0ebda7f9f68b08f4de1115",
+      "size": 6040
+    },
+    "ln/15.svg": {
+      "sha": "20b41cfabf44a8c9318070d7759432ac1ed21129",
+      "size": 5614
+    },
+    "ln/16-high.svg": {
+      "sha": "2e8589618a27621358db3b4b2134307746accd91",
+      "size": 7352
+    },
+    "ln/16-low.svg": {
+      "sha": "31c684f330739ae1024f4f3eb32b5badd3e805e9",
+      "size": 6740
+    },
+    "ln/16-mid-high.svg": {
+      "sha": "db5377465dfa8fa2c3e537393ebe7023f9e86f59",
+      "size": 6608
+    },
+    "ln/16-mid-low.svg": {
+      "sha": "cb7f0378892cfe8803b40df1044393e1d31f91ec",
+      "size": 6308
+    },
+    "ln/16.svg": {
+      "sha": "876d98e121730eea5c932d3d9973ace815cbb904",
+      "size": 5882
+    },
+    "ln/17-high.svg": {
+      "sha": "64c09bb21e735eb01713264f680af541d3cc3a81",
+      "size": 8573
+    },
+    "ln/17-low.svg": {
+      "sha": "53f7b5838fdb51c1eeb1eb2f6ad2f72f483adfdb",
+      "size": 7557
+    },
+    "ln/17-mid-high.svg": {
+      "sha": "e072ac6765df791f9bc800465ec3e701a14e252b",
+      "size": 7451
+    },
+    "ln/17-mid-low.svg": {
+      "sha": "b5c7f40775009ebcdb273ffea63c8f4df31dd08c",
+      "size": 6955
+    },
+    "ln/17.svg": {
+      "sha": "38d566d49f56f2ddc14e10fad2b1364135233f60",
+      "size": 6363
+    },
+    "ln/2-high.svg": {
+      "sha": "e1f0e5ac7da8048367b9d33a9ba4934b2d145801",
+      "size": 4866
+    },
+    "ln/2-low.svg": {
+      "sha": "294b73d91f44be8ab2f7b260a6c13d777c7b0dc6",
+      "size": 4266
+    },
+    "ln/2-mid-high.svg": {
+      "sha": "60e6c1f8409d17f7064d2e990a3d306deab339f6",
+      "size": 4122
+    },
+    "ln/2-mid-low.svg": {
+      "sha": "9eb0cd1aa3216f9961ad105574d5aa9c922398e8",
+      "size": 3834
+    },
+    "ln/2.svg": {
+      "sha": "e5df62ea799586e47e1895ea9bb21dffb0333467",
+      "size": 3414
+    },
+    "ln/3-high.svg": {
+      "sha": "1285e2314e8c2eed8d055052894ee41693b96f37",
+      "size": 6636
+    },
+    "ln/3-low.svg": {
+      "sha": "963295fb5b574f0f23ac2a8041ef70d644786ba7",
+      "size": 6036
+    },
+    "ln/3-mid-high.svg": {
+      "sha": "31a22da5fdfaaa5dde49d4e6dad63d0dccd826dc",
+      "size": 5892
+    },
+    "ln/3-mid-low.svg": {
+      "sha": "4b2ac642d0d1737fe17b9920f5f2d2812bbb1c15",
+      "size": 5604
+    },
+    "ln/3.svg": {
+      "sha": "a205f73bb555fa8f01411a3013d22d064952799c",
+      "size": 5178
+    },
+    "ln/4-high.svg": {
+      "sha": "aa1021c671fcc960bfc07f0a486474ba9e457e33",
+      "size": 3660
+    },
+    "ln/4-low.svg": {
+      "sha": "a77028189ae42c7ae1ff5b3e726b08af5f4d3b5e",
+      "size": 3048
+    },
+    "ln/4-mid-high.svg": {
+      "sha": "bff1a41f09671de3fd13a16251baa141a8613ff8",
+      "size": 2916
+    },
+    "ln/4-mid-low.svg": {
+      "sha": "1eedd15145e7a9468daa6b69c26cd3d994f90719",
+      "size": 2616
+    },
+    "ln/4.svg": {
+      "sha": "2b3f7ae7ba9376cff0d97db15e3afc089f409461",
+      "size": 2190
+    },
+    "ln/5-high.svg": {
+      "sha": "6ff466058c893dc13d720f3f984e0c5e58c40221",
+      "size": 4944
+    },
+    "ln/5-low.svg": {
+      "sha": "c7e8442f6e40d9cb87270cfd57f5516795ccc8df",
+      "size": 4344
+    },
+    "ln/5-mid-high.svg": {
+      "sha": "93793819ff5341c2f6ae3b018b6ad833462608a2",
+      "size": 4200
+    },
+    "ln/5-mid-low.svg": {
+      "sha": "0edd3bb09a66c4473e40da0a2cb97d1ab41deebb",
+      "size": 3912
+    },
+    "ln/5.svg": {
+      "sha": "7aff47983b469211ec7a9c49bacce174af22ff6a",
+      "size": 3486
+    },
+    "ln/6-high.svg": {
+      "sha": "04ec53171eb9c34f5ab311be259606dd1ac56c2f",
+      "size": 5163
+    },
+    "ln/6-low.svg": {
+      "sha": "5f9a4d3d19374a01f50ec529952c4b59b998861f",
+      "size": 4563
+    },
+    "ln/6-mid-high.svg": {
+      "sha": "a66d776f0738fec17c3c7064fc45216537de3bef",
+      "size": 4419
+    },
+    "ln/6-mid-low.svg": {
+      "sha": "fcedefee97c4518c9a3dc9c8740e06c28ffdcb75",
+      "size": 4131
+    },
+    "ln/6.svg": {
+      "sha": "0125a3a9bf124d82da516e062958cc72f0c5f3d4",
+      "size": 3705
+    },
+    "ln/7-high.svg": {
+      "sha": "13116958a98799be3b5d4453981707ff1835351c",
+      "size": 3252
+    },
+    "ln/7-low.svg": {
+      "sha": "a228ea6ad93a9ae8ae4b5cc6734d0c3672bcd0f0",
+      "size": 2652
+    },
+    "ln/7-mid-high.svg": {
+      "sha": "c508fe65dccac799d90b9a14c08fa79d555e76f6",
+      "size": 2508
+    },
+    "ln/7-mid-low.svg": {
+      "sha": "fb8592cf5283fd198fbfdb4326792f35b6f8b3a4",
+      "size": 2220
+    },
+    "ln/7.svg": {
+      "sha": "298800906e39152363b5543c92729bce47673d11",
+      "size": 1794
+    },
+    "ln/8-high.svg": {
+      "sha": "16050186e5cc879e0a6e0dbaae45dd0fda163ce8",
+      "size": 6102
+    },
+    "ln/8-low.svg": {
+      "sha": "d164307e2a81971ecb3e5d3fc13c420e56a7d013",
+      "size": 5502
+    },
+    "ln/8-mid-high.svg": {
+      "sha": "edea7283d8f012e3699c949d8a82483a8f5e6fd0",
+      "size": 5358
+    },
+    "ln/8-mid-low.svg": {
+      "sha": "310f05ac7a5743e8bdb3005d94d0d7eaea5e59c2",
+      "size": 5070
+    },
+    "ln/8.svg": {
+      "sha": "2635f28cdf5d3b3462259b4f21037ce31682f6c1",
+      "size": 4644
+    },
+    "ln/9-high.svg": {
+      "sha": "ffbe5e995f306125d9325e189e14ce178268a12e",
+      "size": 5163
+    },
+    "ln/9-low.svg": {
+      "sha": "d297b50efa626023048caea4c547811f82d2ac22",
+      "size": 4563
+    },
+    "ln/9-mid-high.svg": {
+      "sha": "e7d027c52db64f68400c1a8634ebef95ed415fd7",
+      "size": 4419
+    },
+    "ln/9-mid-low.svg": {
+      "sha": "33fd88dc14dbfe8e92732a3ac9eba4532ada1660",
+      "size": 4131
+    },
+    "ln/9.svg": {
+      "sha": "7569f4d9ca1345aa4960d81811ef87d614ee2dd8",
+      "size": 3705
+    },
+    "reform/1-high.svg": {
+      "sha": "79d71721bc2d1ead06edcdb0e9299db61b63e1da",
+      "size": 4484
+    },
+    "reform/1-low.svg": {
+      "sha": "b51e2089296303c1b1111aa8f9ea97e8a5ffa1c3",
+      "size": 3884
+    },
+    "reform/1-mid-high.svg": {
+      "sha": "5b1ea4943059f434814859274bee66e77a667181",
+      "size": 3720
+    },
+    "reform/1-mid-low.svg": {
+      "sha": "b4e7e251352c65623064c11767c87cdb935e17f3",
+      "size": 3432
+    },
+    "reform/1.svg": {
+      "sha": "86cb6cb352c1d11a178e957616db9ac6a3582b32",
+      "size": 2992
+    },
+    "reform/10-high.svg": {
+      "sha": "fbaefe641b0ebc757922d50dbd16198b54990d08",
+      "size": 6366
+    },
+    "reform/10-low.svg": {
+      "sha": "eaacd51350765544ce3967273cae075e6edc57ab",
+      "size": 5766
+    },
+    "reform/10-mid-high.svg": {
+      "sha": "6cba37828e3f2d473b15eeebd5e22812107b5244",
+      "size": 5603
+    },
+    "reform/10-mid-low.svg": {
+      "sha": "829bc21ba5b6c38517066b8ffa68f1cca3a833e8",
+      "size": 5315
+    },
+    "reform/10.svg": {
+      "sha": "f41c109637741485318f0f3d5b541e96b7ec77ea",
+      "size": 4870
+    },
+    "reform/2-high.svg": {
+      "sha": "c7c85d660ba04e213637550918a359c92a3cb674",
+      "size": 4886
+    },
+    "reform/2-low.svg": {
+      "sha": "fb605257cc70c0fac2af36643f08f8d70ddf7bfe",
+      "size": 4286
+    },
+    "reform/2-mid-high.svg": {
+      "sha": "94543da5dbe497c6b79f26c4a912ecff30f49ab7",
+      "size": 4122
+    },
+    "reform/2-mid-low.svg": {
+      "sha": "01af2deafd6c9ff9c4e789dfd21c509a3d6e236e",
+      "size": 3834
+    },
+    "reform/2.svg": {
+      "sha": "353afbf5cabdf29835b7bb1df1d07728ecde45ef",
+      "size": 3388
+    },
+    "reform/3-high.svg": {
+      "sha": "366e735f314705808af243eff4f15ea64f0b52a4",
+      "size": 6662
+    },
+    "reform/3-low.svg": {
+      "sha": "a0d0b69aaa1ce1e3dd79149eb09763511b4f3423",
+      "size": 6050
+    },
+    "reform/3-mid-high.svg": {
+      "sha": "b84670246184791c11df407b5cb63422c989eb32",
+      "size": 5898
+    },
+    "reform/3-mid-low.svg": {
+      "sha": "4f981c510ff56d315cfccdaacf6dfb8a4dfdb9cd",
+      "size": 5598
+    },
+    "reform/3.svg": {
+      "sha": "98736cd5497b61a04bf24d304e2b6c997883001d",
+      "size": 5152
+    },
+    "reform/4-high.svg": {
+      "sha": "be71df5a561da22528a594256f2110b818efd6aa",
+      "size": 3674
+    },
+    "reform/4-low.svg": {
+      "sha": "d55efbf0619897a74880db9df8625ec2ca49e3c5",
+      "size": 3062
+    },
+    "reform/4-mid-high.svg": {
+      "sha": "030e19bdae24a2037eb7fb60494b952b8f46c34f",
+      "size": 2910
+    },
+    "reform/4-mid-low.svg": {
+      "sha": "58c11de61f0e0489297edf646c174c4ff6c754a2",
+      "size": 2610
+    },
+    "reform/4.svg": {
+      "sha": "4d098db06f22bd99418a5ec05d094f8f50c55307",
+      "size": 2164
+    },
+    "reform/5-high.svg": {
+      "sha": "1b479eacc22aa080a78a5b1b2520014961990b79",
+      "size": 4970
+    },
+    "reform/5-low.svg": {
+      "sha": "7ac0ec4e85be4294af9de6c7c9025a67dc5d8ba1",
+      "size": 4358
+    },
+    "reform/5-mid-high.svg": {
+      "sha": "7a6a001fc91caa96853b26cb9a2960ca0800e08d",
+      "size": 4206
+    },
+    "reform/5-mid-low.svg": {
+      "sha": "fa8fb8bfbae4db4304b1ebe98e33d6ecf48c4af3",
+      "size": 3906
+    },
+    "reform/5.svg": {
+      "sha": "681bcb55da42232900db9e0e3fb9cdcd70f56989",
+      "size": 3460
+    },
+    "reform/6-high.svg": {
+      "sha": "7282ea102ea5719d3490658afacd61acf2732b59",
+      "size": 5180
+    },
+    "reform/6-low.svg": {
+      "sha": "da45d33e6d91f5000671d4ac21cdbf08354a1c9c",
+      "size": 4568
+    },
+    "reform/6-mid-high.svg": {
+      "sha": "608acd2ac25677bf3aed6443856ab1e49e976d61",
+      "size": 4416
+    },
+    "reform/6-mid-low.svg": {
+      "sha": "c822668757b920fd432147ddc67be887efac95c4",
+      "size": 4116
+    },
+    "reform/6.svg": {
+      "sha": "3c6b82adcbf3c8ef68a6a2d7603c197906c5817c",
+      "size": 3670
+    },
+    "reform/7-high.svg": {
+      "sha": "a37bda18a816c76d2949096f4c52c05a6d96edfd",
+      "size": 3278
+    },
+    "reform/7-low.svg": {
+      "sha": "1388324b485ceb07034a9c528b53f2480b2a5997",
+      "size": 2666
+    },
+    "reform/7-mid-high.svg": {
+      "sha": "70a240afb8b716b5ab60db0e379f7466d215ba14",
+      "size": 2514
+    },
+    "reform/7-mid-low.svg": {
+      "sha": "b7de7c288da1df33b976a2eecdf38fd668486256",
+      "size": 2214
+    },
+    "reform/7.svg": {
+      "sha": "00eca1f94f8bd8e30ba08eb0e36916dcdebd4f6d",
+      "size": 1768
+    },
+    "reform/8-high.svg": {
+      "sha": "ff418bbb4aa05903ff18d55f41936287a6be2a34",
+      "size": 6128
+    },
+    "reform/8-low.svg": {
+      "sha": "1f073aeaeac3a4687862b833b7d2eab6d4ecc82d",
+      "size": 5516
+    },
+    "reform/8-mid-high.svg": {
+      "sha": "62be8718aac5c4f7f490927b0d1c4ff35d93b600",
+      "size": 5364
+    },
+    "reform/8-mid-low.svg": {
+      "sha": "c461e1b0e33b2e19d02c61f3b66e209846da65a9",
+      "size": 5064
+    },
+    "reform/8.svg": {
+      "sha": "69ef6fa6d6b583277595d7bc1914ee8788a638d9",
+      "size": 4618
+    },
+    "reform/9-high.svg": {
+      "sha": "89735e4931c668a488692949036437b431eb6e8b",
+      "size": 5189
+    },
+    "reform/9-low.svg": {
+      "sha": "d55edb7ce05df8257e3b09e60de60a8ebaf012aa",
+      "size": 4577
+    },
+    "reform/9-mid-high.svg": {
+      "sha": "b0406b1cd89dc5a463ebaa8ce3d0d1cb7e480351",
+      "size": 4425
+    },
+    "reform/9-mid-low.svg": {
+      "sha": "a79b2c935934477ddc1e8f2eae15ae92abffd007",
+      "size": 4125
+    },
+    "reform/9.svg": {
+      "sha": "a8fb868e5b0a08dc5f21d9a0574c44e445720700",
+      "size": 3679
+    },
+    "reform/alpha-high.webp": {
+      "sha": "f01bf8c3725ce69559cb2dc5643d2a807c8543d0",
+      "size": 9648
+    },
+    "reform/alpha-low.webp": {
+      "sha": "bb546ba3ca776ca56144f05444fe14b7b93d1130",
+      "size": 8646
+    },
+    "reform/alpha-mid-high.webp": {
+      "sha": "078aa7706d63746fc0b1d8fbe0d89a0e8b867c82",
+      "size": 8644
+    },
+    "reform/alpha-mid-low.webp": {
+      "sha": "e0a66200201d6cae6a680d0fc597ccd88ec3dd93",
+      "size": 7994
+    },
+    "reform/alpha.webp": {
+      "sha": "be636ff609c33620778b71be060cbe5ebf53f035",
+      "size": 7552
+    },
+    "reform/beta-high.webp": {
+      "sha": "8ef4a52b71b612578824b934213230cd1f0f249b",
+      "size": 13560
+    },
+    "reform/beta-low.webp": {
+      "sha": "2e6621cd3f6baecd24b8f260dc7933290ecfde88",
+      "size": 11990
+    },
+    "reform/beta-mid-high.webp": {
+      "sha": "1ef9d02b5241780e072070e4871847440a02dfc7",
+      "size": 12162
+    },
+    "reform/beta-mid-low.webp": {
+      "sha": "e7576c5591947ac4086fed5d8349ea8ce4ff79f0",
+      "size": 11248
+    },
+    "reform/beta.webp": {
+      "sha": "80917308fb0e36cf8dded9e8f86b6d2368528ef0",
+      "size": 10154
+    },
+    "reform/delta-high.webp": {
+      "sha": "29d7bc37c84c6233d966578fe363bcf60c6db8f1",
+      "size": 12830
+    },
+    "reform/delta-low.webp": {
+      "sha": "c85f0901752f8da9e62a037b38e2f9de5b280088",
+      "size": 11312
+    },
+    "reform/delta-mid-high.webp": {
+      "sha": "e5b9a51c5ef72ba497b7ada30dc16371a5bcd93f",
+      "size": 11230
+    },
+    "reform/delta-mid-low.webp": {
+      "sha": "937e15146619b1cbdf19793834766300b550cb7b",
+      "size": 10472
+    },
+    "reform/delta.webp": {
+      "sha": "41ce34435125f86e078f0b94ebba717002a859f4",
+      "size": 9696
+    },
+    "reform/epsilon-high.webp": {
+      "sha": "61aa77a07c34eaba9d24b39af8fa054b0daace50",
+      "size": 15014
+    },
+    "reform/epsilon-low.webp": {
+      "sha": "0e0af3cce8149be7ba6233536010f7f8eb848cd8",
+      "size": 13284
+    },
+    "reform/epsilon-mid-high.webp": {
+      "sha": "f807047cab5f2f96b8b0c0435c670dd750559681",
+      "size": 13306
+    },
+    "reform/epsilon-mid-low.webp": {
+      "sha": "93eddb552357bb7a3e63b96c2c567731ac2a7687",
+      "size": 12252
+    },
+    "reform/epsilon.webp": {
+      "sha": "00e5ebd5214e5c11f77d2232778166988f4a05ea",
+      "size": 10670
+    },
+    "reform/eta-high.webp": {
+      "sha": "720a58fba6229fd910e4616d0b3992d5e8498061",
+      "size": 16858
+    },
+    "reform/eta-low.webp": {
+      "sha": "57438388efc44db5356e80c1cf6f02568a9a2dfb",
+      "size": 15076
+    },
+    "reform/eta-mid-high.webp": {
+      "sha": "dfa731ddc205b6cf4a730addd2e2008009c53b50",
+      "size": 15310
+    },
+    "reform/eta-mid-low.webp": {
+      "sha": "388291973bd3a4afc52f4d2eead70773309c002c",
+      "size": 14190
+    },
+    "reform/eta.webp": {
+      "sha": "a116c23488a0fd197c428e45140f3fa0cafcefbd",
+      "size": 13014
+    },
+    "reform/gamma-high.webp": {
+      "sha": "35cb906d3a7110297b8e8668e2250f4514e1a225",
+      "size": 10862
+    },
+    "reform/gamma-low.webp": {
+      "sha": "568c3d3e4fc519f4e32fa74c182a7bfc2867d349",
+      "size": 9238
+    },
+    "reform/gamma-mid-high.webp": {
+      "sha": "e0ea86ffde15f8f5be7e566a78e609d5949a8837",
+      "size": 9630
+    },
+    "reform/gamma-mid-low.webp": {
+      "sha": "fd5af7383da8fdcb1ef9e6f998dff9f875e03358",
+      "size": 8430
+    },
+    "reform/gamma.webp": {
+      "sha": "9ce70294d42386b3d52232888239421a76c9b594",
+      "size": 7776
+    },
+    "reform/iota-high.webp": {
+      "sha": "373fe025757d9ec28daf39a3c29b61c25888fea3",
+      "size": 10194
+    },
+    "reform/iota-low.webp": {
+      "sha": "d49f8b243ba691c68c6e8a91fc0d13c29d9327db",
+      "size": 9402
+    },
+    "reform/iota-mid-high.webp": {
+      "sha": "732c0990557e2ef330d2662aeee5eae1e8217181",
+      "size": 9048
+    },
+    "reform/iota-mid-low.webp": {
+      "sha": "e4fae926a451356e2faa7190d4a20c002c4ef75e",
+      "size": 8504
+    },
+    "reform/iota.webp": {
+      "sha": "cd99a8817700a3e3ec18c40118684eb99c3ed309",
+      "size": 7514
+    },
+    "reform/kappa-high.webp": {
+      "sha": "881ba38fc77315ac9218ae9abe469aa14bc8f5d0",
+      "size": 19818
+    },
+    "reform/kappa-low.webp": {
+      "sha": "16b6ff5337aa2970be3aff94bc7f8178092701b6",
+      "size": 17498
+    },
+    "reform/kappa-mid-high.webp": {
+      "sha": "a92659340a7029363bc0c3e57163ccb37fd0daa6",
+      "size": 17578
+    },
+    "reform/kappa-mid-low.webp": {
+      "sha": "353b52dc977bb82aca1edb719ecc5e3c2c25547b",
+      "size": 16154
+    },
+    "reform/kappa.webp": {
+      "sha": "c3b685a03943d676e2341d565ee213c58d6fde6f",
+      "size": 15504
+    },
+    "reform/theta-high.webp": {
+      "sha": "70f9d9891cab9a6edcfda08578bfd3a4c49a0889",
+      "size": 20656
+    },
+    "reform/theta-low.webp": {
+      "sha": "fadfe09dc3a4cfd7e3f755e6c6ae326c4ec30135",
+      "size": 18992
+    },
+    "reform/theta-mid-high.webp": {
+      "sha": "ad4fc9336769c27b590dd45c61109312a9340252",
+      "size": 19046
+    },
+    "reform/theta-mid-low.webp": {
+      "sha": "adfea7ab9b13aad38e5da7e0af440855da0c125e",
+      "size": 18126
+    },
+    "reform/theta.webp": {
+      "sha": "ebe5ced564987ef0e4e93f3e8daf2aab22349b37",
+      "size": 17540
+    },
+    "reform/zeta-high.webp": {
+      "sha": "fa03426e8d03ab9246aea43cf75964915cde15f4",
+      "size": 16408
+    },
+    "reform/zeta-low.webp": {
+      "sha": "72003b06b3f2771a172716066bf4783deb8bbd7e",
+      "size": 13994
+    },
+    "reform/zeta-mid-high.webp": {
+      "sha": "6c5b03b9b89a8581d9b2544837e4828ce991376f",
+      "size": 14376
+    },
+    "reform/zeta-mid-low.webp": {
+      "sha": "ba5017746bc0752f064f2fe284e111e16289c937",
+      "size": 13000
+    },
+    "reform/zeta.webp": {
+      "sha": "f27ff8dc209edf7486cbfb93ab0fd572b77e6c6b",
+      "size": 11812
+    }
+  }
+}
