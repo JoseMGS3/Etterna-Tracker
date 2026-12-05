@@ -77,3 +77,54 @@ ordinary ratings, history and Reform evidence independently. Do not
 activate group checkpoint reuse by default before the actual-profile
 comparison succeeds. No change to player Dan aggregation, labels or
 historical progression is intended by these modules.
+
+
+## 5J advanced incremental path (opt-in pending real-profile parity)
+
+Pass `--reuse-scores --reuse-diagnostics --fast-metadata --reuse-groups --discovery pack`
+to test the faster path. For a cryptographic audit omit `--fast-metadata`
+and use `--force` if all checkpoints should be bypassed.
+
+- Individual score keys include source/candidate evidence, the complete
+  played-rate set, score metadata, all four input/replay paths and global
+  engine/runtime/cache dependencies. Groups with candidate ambiguity are
+  not reused individually. New plays at a new rate invalidate this
+  context conservatively. Complete failed/diagnostic/theoretical results
+  may be cached only as no-credit results. Pending, missing-source and
+  ambiguous outcomes retry. The opt-in checkpoints are published after
+  end-of-run dependency validation; a cancelled run retains the previous
+  published profile and the raw engine/request caches.
+- Fast metadata mode trusts unchanged file metadata as an optimization;
+  it is not protection against deliberate modifications that preserve
+  metadata. New scoring still performs the original replay gates. A
+  completed inventory scope may skip enumeration only while its directory
+  and file tokens, stored rows, parser and native hints agree.
+- SM/SSC research keys use the native row/type/BPM hash definition for
+  a conservative subset of timing and note types. Their matches against
+  native-cache hints are reported during inventory; absent native keys
+  are **unconfirmed candidates only**. No automatic scoring admission
+  from this new key reconstruction until native parity is demonstrated.
+- `python -m tracker.profile_view --index INDEX_DB --profile ETTERNA_XML`
+  reads the last successfully published compact view without running the
+  engines. The view has a publication timestamp and explicitly reports
+  that its freshness has not been revalidated.
+- Optional current-profile credential evaluation:
+  `--reform-catalog CATALOG_ZIP --reform-sha256 TRUSTED_SHA`,
+  and independently `--verified-references REFERENCE_DIR` (optionally
+  `--verified-practice` for previously imported public candidate metadata).
+  No implicit reference downloads. The current live audit runs only
+  after the complete current report passes its input checks. The original
+  standalone Reform CLI still requires its validated closure ZIP.
+  Full clears only can raise the presentation rating; candidates and near
+  clears do not. Each of Rice, LN, Jack, Tech, Speed and Stamina uses
+  max(calculated, best full clear for that category). The original
+  aggregation and history remain independent, and registry membership
+  is never inferred from local Reform provenance.
+- Each profile update emits a compact view; its SQLite publication is
+  atomic with the active score snapshot. If an optional catalog is not
+  supplied the view explicitly says that its audit was not evaluated.
+
+The new unit tests in `tests/test_incremental_fast.py` cover a synthetic
+new-score update, new-rate invalidation, metadata changes, missing input
+arrival, unchanged scope reuse, SM/SSC candidate hashing and the Dan
+presentation floor. Real-profile cold/warm parity is still required.
