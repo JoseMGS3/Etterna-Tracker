@@ -226,8 +226,17 @@ class CachedReplayJudge:
                                  file_digest(node_path), hashlib.sha256(source).hexdigest()])
 
     def rice_tiles(self, base, played, *, hybrid_rice_side=False):
-        # Do not mix classification evidence with the simulation cache.
-        return self.worker.rice_tiles(base,played,hybrid_rice_side=hybrid_rice_side)
+        # Exact independent key for classification evidence, never score eligibility.
+        key=digest([self.namespace,"rice_tiles_v1",base,played,hybrid_rice_side])
+        hit=self.state.get("replay",key)
+        if hit is not None:
+            try:return validate_rice_tiles(played,hit)
+            except (ValueError,TypeError,KeyError):
+                self.state.hits["replay"]-=1
+                self.state.misses["replay"]+=1
+        result=validate_rice_tiles(played,self.worker.rice_tiles(base,played,hybrid_rice_side=hybrid_rice_side))
+        self.state.put("replay",key,result)
+        return result
 
     def judge(self, request):
         key = digest([self.namespace, request])
