@@ -56,3 +56,5 @@ aside{align-self:start;min-width:0}
 .unrated-reason{font-size:10px;color:#f2a8ad;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal}
 @media(max-width:940px){.layout{grid-template-columns:minmax(0,1fr)}aside{position:static;grid-row:1}.profile{gap:12px}.skill-bars{max-width:100%}.score-metrics{flex-basis:185px}.nav-future{display:none}}
 @media(max-width:520px){.score-row{flex-wrap:wrap}.song-info{flex-basis:calc(100% - 60px)}.score-metrics{flex-basis:100%;max-width:100%;text-align:left;padding-left:42px}.secondary-metrics{justify-content:flex-start}.primary-metric{font-size:16px}}
+
+.primary-metric .wife-value{color:#b3d944}.primary-metric .dan-value{color:var(--pink-light)}
