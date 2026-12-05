@@ -1,7 +1,7 @@
 import unittest
 from tracker.verified_clears import (
     Shape,canonical_notes,fingerprint,osu_shape,matches,credit,mods_allowed,
-    index_references,CATALOG,
+    index_references,CATALOG,public_practice_candidates,
 )
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -78,6 +78,20 @@ class VerifiedClearTests(unittest.TestCase):
         self.assertTrue(mods_allowed("C900, Hidden, 1.1xMusic","nomods"))
         for mod in ("Left","Right","NoHolds","FailImmediateContinue","FailOff","Shuffle","Mirror","unknown",None):
             self.assertFalse(mods_allowed(mod,"nomods"))
+
+    def test_public_pack_discovery_is_candidate_only(self):
+        payload={"id":2320002,"beatmaps":[
+            {"id":1,"beatmapset_id":2320002,"mode":"mania","cs":4,
+             "version":"Makiba ~ Alpha ~ (Marathon)"},
+            {"id":2,"beatmapset_id":2320002,"mode":"mania","cs":7,"version":"~ Alpha ~"},
+            {"id":3,"beatmapset_id":2320002,"mode":"mania","cs":4,"version":"delete it plz"},
+            {"id":4,"beatmapset_id":2320002,"mode":"mania","cs":4,"version":"~ 10th ~"},
+        ]}
+        raw=('<script id="json-beatmapset" type="application/json">'+json.dumps(payload)+'</script>').encode()
+        rows=public_practice_candidates(raw,2320002,"speed")
+        self.assertEqual([(x["beatmap_id"],x["level"]) for x in rows],[(1,"alpha"),(4,"10")])
+        self.assertTrue(all(x["registration"]=="public_pack_candidate" for x in rows))
+        with self.assertRaises(ValueError): public_practice_candidates(raw,999,"speed")
 
     def test_untracked_local_reference_never_trusted(self):
         with TemporaryDirectory() as d:
