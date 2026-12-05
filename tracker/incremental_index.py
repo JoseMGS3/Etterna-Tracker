@@ -97,7 +97,7 @@ def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=No
     # every visited directory, not merely the directory containing a match.
     import json
     proof_key=digest(["inventory_scope_v1",str(root),ns,None if native is None else
-        [(p,sorted(keys)) for p,keys in sorted(native.items()) if Path(p).is_relative_to(root)]])
+        [(p,sorted(keys)) for p,keys in sorted(native.items()) if Path(p).is_relative_to(root)]]) if quick else None
     def root_rows():
         return list(store.db.execute("SELECT f.path,f.token,f.sha,f.namespace,f.payload FROM files f JOIN roots r ON r.path=f.path WHERE r.root=? ORDER BY f.path",(str(root),)))
     if quick and not strict:
@@ -172,15 +172,18 @@ def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=No
         if batch:process(batch,pool)
         if stop():raise KeyboardInterrupt()
         # Permission and race errors do not prove absence.
+        if quick and not errors:
+            try:
+                rows=[row for row in root_rows() if row[0] in seen]
+                if not (all(stat_token(Path(p))==tok for p,tok in directory_tokens.items()) and
+                        all(list(stat_token(Path(p)))==json.loads(tok) for p,tok,*_ in rows)):
+                    errors.append("inventory changed during scan")
+            except OSError as exc:errors.append(str(exc))
         if not errors:
             with store.db:store.finish_root(root,seen)
             if quick:
-                try:
-                    rows=root_rows()
-                    if all(stat_token(Path(p))==tok for p,tok in directory_tokens.items()) and all(list(stat_token(Path(p)))==json.loads(tok) for p,tok,*_ in rows):
-                        store.put("inventory_scope",proof_key,{"rows_digest":digest(rows),"directories":sorted(directory_tokens.items()),"counts":dict(stats)})
-                    else:errors.append("inventory changed during scan")
-                except OSError as exc:errors.append(str(exc))
+                store.put("inventory_scope",proof_key,{"rows_digest":digest(root_rows()),
+                    "directories":sorted(directory_tokens.items()),"counts":dict(stats)})
     return {"root":str(root),"counts":dict(stats),"errors":errors,"complete":not errors,
             "seconds":round(time.perf_counter()-start,6)}
 
