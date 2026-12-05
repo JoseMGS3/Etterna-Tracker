@@ -12,9 +12,10 @@ import zipfile
 from .charts import resolve_path
 from .incremental_store import canonical_path, file_hash
 from .profile import read_profile, _load_xml, number
-from .player_dan import aggregate, select_trial, validate_trial, side_targets, accuracy_for
+from .player_dan import aggregate, select_trial, validate_trial, side_targets, accuracy_for, tiles_for, label
 from .profile_view import read_view, compose
 from .ssr import SKILLSETS
+from .desktop_presentation import activity, avatar_data, grade_for, j4_accuracy, rejection_details
 
 APP=0x45545549
 VERSION=1
@@ -125,7 +126,7 @@ def make_rows(scores,report,aggregation,root,native):
         p=score.to_dict();key=p["score_key"];r=report["scores"][key]
         if p["chart_key"]!=r.get("chart_key") or p["rate"]!=r.get("rate"):raise ValueError("Profile/report identity differs")
         if r["status"]=="ignored_non_4k":continue
-        trial=r;sides=set()
+        trial=r;sides=set();dan_tiles=[];side_labels={}
         try:
             t=select_trial(r);validate_trial(t)
             targets,_=side_targets(t);trial=t
@@ -134,9 +135,17 @@ def make_rows(scores,report,aggregation,root,native):
                     if not item.get("unavailable"):
                         accuracy_for(item.get("simulation"),t,side)
                         sides.add(side)
+                        if side=='rc':
+                            try:dan_tiles=tiles_for(item.get('rice_tile_evidence'),t)
+                            except (ValueError,TypeError,KeyError):pass
                 except (ValueError,TypeError,KeyError,ArithmeticError):pass
         except (ValueError,TypeError,KeyError,ArithmeticError):pass
         credits=candidates[key];sides.update(credits)
+        if 'rc' in credits:dan_tiles=credits['rc'].get('tiles',[])
+        for side,c in credits.items():side_labels[side]=c['credited_dan_label']
+        normalized=j4_accuracy(p)
+        audit=aggregation['score_audit'][key]
+        reasons=rejection_details(r,audit) if not sides else []
         meta=metadata_for(root,native,trial,hashes)
         values=msd_at_rate(meta["msd"],p["rate"]) if meta else None
         dominant=max(SKILLSETS[1:],key=lambda s:values[s]) if values and max(values[s] for s in SKILLSETS[1:])>0 else None
@@ -152,17 +161,18 @@ def make_rows(scores,report,aggregation,root,native):
         difficulty=(meta or {}).get("name") or trial.get("chart_name") or trial.get("difficulty")
         data={"score_key":key,"chart_key":p["chart_key"],"title":title,"artist":artist,"charter":charter,
               "difficulty":difficulty,"pack":p["pack"],"date_time":p["date_time"],"rate":p["rate"],
-              "wife":p["wife_score"],"msd":values["Overall"] if values else None,"msds":values,
+              "wife":normalized,"wife_original":p["wife_score"],"judge_scale":p["judge_scale"],
+              "wife_grade":grade_for(normalized,p["grade"]),"msd":values["Overall"] if values else None,"msds":values,
               "msd_source":"native_cache_at_played_rate" if values else None,"ssr":ssr,"ssrs":ssrs,
               "ssr_calc_version":p["calc_version"],"dominant":dominant,"rc":rc,"ln":ln,"dan":dan,
-              "dan_sides":sorted(sides),"selected_sides":sorted(s for s in credits if (key,s) in selected),
+              "dan_sides":sorted(sides),"dan_tiles":dan_tiles,"dan_labels":side_labels,"selected_sides":sorted(s for s in credits if (key,s) in selected),
               "raw_dan":trial.get("raw_dan") if sides else None,"od":trial.get("od") if sides else None,
               "variant_key":trial.get("variant_key"),"status":r["status"],"reason":r.get("reason"),
-              "dan_audit":aggregation["score_audit"][key],"grade":p["grade"],"modifiers":p["modifiers"],
+              "dan_audit":audit,"unrated_reasons":reasons,"grade":p["grade"],"modifiers":p["modifiers"],
               "accuracy_v1":sim.get("accuracy_v1_percent"),"accuracy_v2":sim.get("accuracy_v2_percent")}
         search=" ".join(x for x in (title,artist,charter) if x).casefold()
         row=(key,p["chart_key"],title,artist,charter,difficulty,p["pack"],p["date_time"],
-             p["rate"],p["wife_score"],data["msd"],ssr,dominant,rc,ln,dan,
+             p["rate"],normalized,data["msd"],ssr,dominant,rc,ln,dan,
              int("rc" in sides),int("ln" in sides),r["status"],int(not sides),search,dumps(data))
         skills=[(s,key,v) for s,v in ssrs.items() if valid and v is not None and v>0]
         yield row,skills,data
@@ -190,9 +200,11 @@ def prepare(root,profile,index,report_path,db_path):
     if file_hash(profile)!=sha or read_view(index,profile)!=dict(expected,freshness="last_published_not_revalidated"):
         raise ValueError("Profile publication changed during preparation")
     data=[d for _,_,d in rows]
+    general=_load_xml(profile,[]).find("GeneralData")
+    guid=general.findtext("Guid") if general is not None else None
+    summary.update(activity(data),avatar=avatar_data(root,guid),avatar_guid=guid,ui_revision=2)
     summary.update(schema="desktop-profile-v1",published_at=expected["published_at"],
                    freshness="last_published_not_revalidated",profile_sha256=sha,plays=len(rows),
-                   active_days=len({d["date_time"][:10] for d in data if d["date_time"]}),
                    selected_scores=aggregation["summary"]["selected_scores"],final_ratings=expected["final_ratings"],
                    calculated_ratings=expected["calculated_ratings"],native_rating_source="saved Etterna GeneralData (not recalculated)",
                    metadata_coverage=sum(d["msd"] is not None for d in data),issues=issues)
@@ -250,7 +262,13 @@ def dispatch(path,command,args):
         if command=="profile":
             row=db.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
             if row is None:raise ValueError("No published desktop profile")
-            return json.loads(row[0])
+            data=json.loads(row[0])
+            # Current avatar can change independently of the published score data.
+            import os
+            native_root=os.environ.get("ETTERNA_TRACKER_NATIVE_ROOT")
+            if native_root and data.get("avatar_guid"):
+                data["avatar"]=avatar_data(Path(native_root),data["avatar_guid"])
+            return data
         if command=="plays":return query_plays(db,args)
         if command=="score":
             key=args.get("score_key")
