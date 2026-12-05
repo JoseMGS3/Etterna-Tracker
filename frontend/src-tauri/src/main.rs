@@ -65,7 +65,7 @@ impl Backend {
     }
 
     fn query(&mut self, command: String, args: Value) -> Result<Value, String> {
-        if !matches!(command.as_str(), "profile" | "plays" | "score") || !args.is_object() {
+        if !matches!(command.as_str(), "profile" | "plays" | "score" | "charts" | "history" | "artwork") || !args.is_object() {
             return Err("Unsupported desktop query".into());
         }
         let request = json!({"command": command, "args": args}).to_string();

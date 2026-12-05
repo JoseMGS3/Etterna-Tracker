@@ -33,7 +33,7 @@ def main():
     if db.is_file():
         with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as conn:
             row=conn.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
-            upgrade=not row or json.loads(row[0]).get("ui_revision")!=3
+            upgrade=not row or json.loads(row[0]).get("ui_revision")!=4
         conn.close()
     if not db.is_file() or a.refresh or a.prepare_only or upgrade:
         report=a.report or a.index.parent/"reports/profile-fast.json"
@@ -51,6 +51,10 @@ def main():
     conn.close()
     print("Published plays:",summary["plays"],"| Native MSD coverage:",summary["metadata_coverage"],flush=True)
     if a.prepare_only:return
+    try:
+        import PIL
+    except ImportError:
+        print("Chart artwork requires Pillow (optional). Install with python -m pip install Pillow; without it the UI uses a placeholder.",flush=True)
     front=repo/"frontend"
     npm=shutil.which("npm.cmd" if os.name=="nt" else "npm")
     if not npm or not shutil.which("cargo") or not shutil.which("node"):

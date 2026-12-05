@@ -260,3 +260,26 @@ required for scoring. Preserve phase numbering. 6K integrates the existing
 incremental backend, update status, configurable installation/profile and
 cache settings without relying on hardcoded paths; 6L regression/performance,
 6M Windows packaging. This section is a specification, not implementation.
+
+### Phase 6I initial implementation (revision 4)
+
+Added a cache-backed 4K Charts page, paginated search, dominant skill and
+linked-play filters, and sorting by title, 1x MSD or linked score count.
+Pack is searchable. Library entries are current native cache candidates,
+not newly recalculated charts; history links require a unique source match
+to existing report evidence. Ambiguous selected variants are not merged.
+The common modal has Score / Map info / Scores and context-specific SSR
+or Dan panels; selected Rated SSR is preserved. Native max combo and
+validated judgment counts are available when present. BPM, exact chart
+duration, per-chart Dan for unplayed maps and additional filters still
+require reliable source metadata and are not synthesized. Unlinked plays
+show fallback artwork/history unavailable. Large and small WebP derivatives
+are generated independently on request (Pillow optional, install locally
+with python -m pip install Pillow). Artwork resolves explicit SM/SSC
+background/banner/jacket or osu event background inside its own song
+folder; unsupported formats, missing artwork or decoder failures use the
+fallback. Cache lives beside the desktop DB, capped at 250 MiB with
+best-effort mtime LRU. Only opaque chart IDs cross the IPC boundary;
+bounded compressed data URIs are returned on demand, never persisted in
+SQLite. No extra filesystem permissions. Local visual, coverage and
+performance acceptance remain outstanding.

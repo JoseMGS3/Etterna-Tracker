@@ -71,7 +71,8 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(result["plays"],1)
             view=dispatch(path,"profile",{})
             self.assertEqual(view["name"],"Test player")
-            self.assertEqual(view["ui_revision"],3)
+            self.assertEqual(view["ui_revision"],4)
+            self.assertEqual(dispatch(path,"charts",{})["total"],0)
             self.assertEqual(view["insights"]["rhythm"]["hours"][10],1)
             self.assertEqual(view["insights"]["judgements"]["plays"],0)
             self.assertIsNone(view["insights"]["sessions"]["avg_seconds"])
@@ -157,5 +158,18 @@ class DesktopReadModelTests(unittest.TestCase):
         self.assertIsNone(empty["judgements"]["accuracy_v2"])
         self.assertIsNone(empty["sessions"]["avg_seconds"])
         self.assertEqual(empty["rhythm"]["hours"],[0]*24)
+
+    def test_chart_art_and_library_identity(self):
+        from tracker.desktop_charts import source_image,library_identity,artwork,library_rows
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);folder=root/"Songs"/"Pack"/"Map";folder.mkdir(parents=True)
+            sim=folder/"map.sm";sim.write_text("#BACKGROUND:../outside.png;\n#BANNER:banner.png;")
+            (folder.parent/"outside.png").write_bytes(b"not an image")
+            image=folder/"banner.png";image.write_bytes(b"placeholder")
+            self.assertEqual(source_image(root,str(sim)),image.resolve())
+            self.assertIsNone(library_identity(root,{"key":"a","path":str(folder.parent/"outside.png.missing")}))
+            row={"key":"a","path":str(sim),"title":"Map","name":"Hard"}
+            self.assertEqual(len(library_rows(root,{"a":[row,row]},msd_at_rate)),1)
+            self.assertIsNone(artwork(root,root/"cache",str(sim),"small"))
 
 if __name__=="__main__":unittest.main()

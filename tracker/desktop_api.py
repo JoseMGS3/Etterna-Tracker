@@ -17,6 +17,7 @@ from .profile_view import read_view, compose
 from .ssr import SKILLSETS
 from .desktop_presentation import activity, avatar_data, grade_for, j4_accuracy, rejection_details
 from .desktop_insights import insights, judgment_counts
+from .desktop_charts import LIBRARY_SCHEMA, library_identity, library_rows, library_query, history_query, chart_id, artwork
 
 APP=0x45545549
 VERSION=1
@@ -87,7 +88,7 @@ def cache_metadata(root):
 def metadata_for(root,native,trial,hashes):
     sha=trial.get("file_sha256")
     if not sha:return None
-    matches=[]
+    matches=[]; identities=set()
     for row in native.get(trial["chart_key"],[]):
         try:
             p=canonical_path(resolve_path(root,row["path"]))
@@ -97,8 +98,11 @@ def metadata_for(root,native,trial,hashes):
             if any(trial.get(k) and str(trial[k]).strip().casefold()!=str(row.get(n) or "").strip().casefold()
                    for k,n in (("chart_name","name"),("description","description"))):continue
             matches.append({k:row[k] for k in ("title","artist","charter","song_credit","msd","name","description")})
+            identity=library_identity(root,row)
+            if identity:identities.add(identity[0])
         except (OSError,ValueError):continue
-    return matches[0] if matches and all(x==matches[0] for x in matches) else None
+    if not matches or not all(x==matches[0] for x in matches):return None
+    return dict(matches[0],library_id=next(iter(identities)) if len(identities)==1 else None)
 
 def load(path):
     path=Path(path)
@@ -127,7 +131,7 @@ def make_rows(scores,report,aggregation,root,native):
         p=score.to_dict();key=p["score_key"];r=report["scores"][key]
         if p["chart_key"]!=r.get("chart_key") or p["rate"]!=r.get("rate"):raise ValueError("Profile/report identity differs")
         if r["status"]=="ignored_non_4k":continue
-        trial=r;sides=set();dan_tiles=[];side_labels={};primary_counts=None
+        trial=r;sides=set();dan_tiles=[];side_labels={};primary_counts=None;side_details={};side_counts={}
         try:
             t=select_trial(r);validate_trial(t)
             targets,_=side_targets(t);trial=t
@@ -136,6 +140,10 @@ def make_rows(scores,report,aggregation,root,native):
                     if not item.get("unavailable"):
                         accuracy_for(item.get("simulation"),t,side)
                         sides.add(side)
+                        counts=judgment_counts(item.get("simulation"))
+                        if counts is not None:side_counts[side]=counts
+                        raw=finite(item.get("raw_dan"))
+                        if raw is not None:side_details[side]={"raw":raw,"raw_label":label(raw,side)}
                         if item.get("role")=="primary":
                             primary_counts=judgment_counts(item.get("simulation"))
                         if side=='rc':
@@ -145,7 +153,9 @@ def make_rows(scores,report,aggregation,root,native):
         except (ValueError,TypeError,KeyError,ArithmeticError):pass
         credits=candidates[key];sides.update(credits)
         if 'rc' in credits:dan_tiles=credits['rc'].get('tiles',[])
-        for side,c in credits.items():side_labels[side]=c['credited_dan_label']
+        for side,c in credits.items():
+            side_labels[side]=c['credited_dan_label']
+            side_details[side]=dict(raw=c['chart_dan'],raw_label=c['chart_dan_label'],credit=c['credited_dan'],credit_label=c['credited_dan_label'])
         normalized=j4_accuracy(p)
         audit=aggregation['score_audit'][key]
         reasons=rejection_details(r,audit) if not sides else []
@@ -173,6 +183,11 @@ def make_rows(scores,report,aggregation,root,native):
               "variant_key":trial.get("variant_key"),"status":r["status"],"reason":r.get("reason"),
               "dan_audit":audit,"unrated_reasons":reasons,"grade":p["grade"],"modifiers":p["modifiers"],
               "accuracy_v1":sim.get("accuracy_v1_percent"),"accuracy_v2":sim.get("accuracy_v2_percent")}
+        data.update(library_id=(meta or {}).get("library_id") if r["status"]!="simulated_ambiguous_variant" else None,
+                    max_combo=p.get("max_combo"),played_seconds=p.get("played_seconds"),
+                    judgments=primary_counts,side_judgments=side_counts,dan_detail=side_details,
+                    category=trial.get("chart_category") if sides else None,
+                    note_count=trial.get("note_count") if sides else None,holds=trial.get("source_holds") if sides else None)
         search=" ".join(x for x in (title,artist,charter) if x).casefold()
         row=(key,p["chart_key"],title,artist,charter,difficulty,p["pack"],p["date_time"],
              p["rate"],normalized,data["msd"],ssr,dominant,rc,ln,dan,
@@ -206,7 +221,9 @@ def prepare(root,profile,index,report_path,db_path):
     data=[d for _,_,d in rows]
     general=_load_xml(profile,[]).find("GeneralData")
     guid=general.findtext("Guid") if general is not None else None
-    summary.update(activity(data),avatar=avatar_data(root,guid),avatar_guid=guid,ui_revision=3,insights=insights(data))
+    library=library_rows(root,native,msd_at_rate)
+    library_ids={r[0] for r in library}
+    summary.update(activity(data),avatar=avatar_data(root,guid),avatar_guid=guid,ui_revision=4,insights=insights(data),library_count=len(library))
     summary.update(schema="desktop-profile-v1",published_at=expected["published_at"],
                    freshness="last_published_not_revalidated",profile_sha256=sha,plays=len(rows),
                    selected_scores=aggregation["summary"]["selected_scores"],final_ratings=expected["final_ratings"],
@@ -221,9 +238,13 @@ def prepare(root,profile,index,report_path,db_path):
             db.executescript(SCHEMA);db.execute(f"PRAGMA application_id={APP}");db.execute(f"PRAGMA user_version={VERSION}")
         db.execute("PRAGMA journal_mode=WAL");db.execute("PRAGMA foreign_keys=ON")
         with db:
+            for statement in LIBRARY_SCHEMA:db.execute(statement)
+            db.execute("DELETE FROM play_charts");db.execute("DELETE FROM library")
             db.execute("DELETE FROM skill_scores");db.execute("DELETE FROM plays");db.execute("DELETE FROM meta")
             db.executemany("INSERT INTO plays VALUES("+",".join("?" for _ in range(22))+")",[r for r,_,_ in rows])
             db.executemany("INSERT INTO skill_scores VALUES(?,?,?)",[s for _,skills,_ in rows for s in skills])
+            db.executemany("INSERT INTO library VALUES(?,?,?,?,?,?,?,?,?)",library)
+            db.executemany("INSERT INTO play_charts VALUES(?,?)",[(d["score_key"],d["library_id"]) for d in data if d.get("library_id") in library_ids])
             db.execute("INSERT INTO meta VALUES('profile',?)",(dumps(summary),))
     return {"plays":len(rows),"metadata_coverage":summary["metadata_coverage"],"profile_sha256":sha,"seconds":round(time.perf_counter()-start,3)}
 
@@ -274,6 +295,13 @@ def dispatch(path,command,args):
                 data["avatar"]=avatar_data(Path(native_root),data["avatar_guid"])
             return data
         if command=="plays":return query_plays(db,args)
+        if command=="charts":return library_query(db,args)
+        if command=="history":return history_query(db,args)
+        if command=="artwork":
+            import os
+            cid=chart_id(args)
+            row=db.execute("SELECT source FROM library WHERE chart_id=?",(cid,)).fetchone()
+            return artwork(os.environ.get("ETTERNA_TRACKER_NATIVE_ROOT"),Path(path).resolve().parent/"chart-art-v1",row[0],args.get("size")) if row else None
         if command=="score":
             key=args.get("score_key")
             if not isinstance(key,str) or len(key)>200:raise ValueError("Invalid ScoreKey")
@@ -297,7 +325,7 @@ def main():
     for name in ("root","profile","index","report","db"):p.add_argument("--"+name,type=Path,required=True)
     p=sub.add_parser("serve");p.add_argument("--db",type=Path,required=True)
     p=sub.add_parser("query");p.add_argument("--db",type=Path,required=True)
-    p.add_argument("command",choices=("profile","plays","score"));p.add_argument("--args",default="{}")
+    p.add_argument("command",choices=("profile","plays","score","charts","history","artwork"));p.add_argument("--args",default="{}")
     a=parser.parse_args()
     if a.cmd=="prepare":print(dumps(prepare(a.root,a.profile,a.index,a.report,a.db)))
     elif a.cmd=="serve":serve(a.db)
