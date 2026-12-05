@@ -5,7 +5,7 @@ No personal paths, frozen profile hashes, partial charts or Dan aggregation.
 """
 import argparse
 from collections import Counter,defaultdict
-from contextlib import nullcontext
+from contextlib import nullcontext,ExitStack
 import hashlib
 import json
 import math
@@ -20,7 +20,7 @@ from .profile import read_profile
 from .replay_clock import sm_timing_clock
 from .replay_geometry import simfile_objects
 from .vendor import chart_loader as loader
-from .replay_judge import ReplayJudge
+from .replay_judge import ReplayJudge,CachedReplayJudge
 from .reform_timing import signature,fixed_rate_proof,two_stage_diagnostic
 from .reform_credentials import unify,regression,evidence_digest,identity
 
@@ -114,12 +114,23 @@ def evaluate(a):
               t.get("credit_eligible") is not False and .4<t.get("rate",0)<2.5}
     roots=a.source_dir or [root/"Songs"]
     if any(not p.is_dir() for p in roots):raise ValueError("invalid source directory")
-    found,scan=find_sources(roots,{t["file_sha256"] for t in eligible.values()})
+    inventory=getattr(a,"inventory_store",None)
+    wanted={t["file_sha256"] for t in eligible.values()}
+    if inventory is not None:
+        from .incremental_index import indexed_sources,namespace
+        from .incremental_store import digest as key_digest
+        found,scan=indexed_sources(inventory,roots,wanted)
+        matcher_namespace=namespace()
+        refs_by_id={e["reference_id"]:(e,ref) for group in by_fp.values() for e,ref in group}
+    else:
+        found,scan=find_sources(roots,wanted)
     grouped=defaultdict(list)
     for k,t in eligible.items():grouped[t["variant_key"]].append((k,t))
     counts=Counter();matches=[];pending=[];attempts=[];below=[];precision=[]
     sim_cache={}
-    with (nullcontext(None) if a.audit_only else ReplayJudge(a.upstream.resolve(strict=True))) as judge:
+    judge_state=getattr(a,"judge_state",None)
+    with (nullcontext(None) if a.audit_only else ReplayJudge(a.upstream.resolve(strict=True))) as raw_judge:
+        judge=CachedReplayJudge(raw_judge,judge_state) if raw_judge is not None and judge_state is not None else raw_judge
         for i,(variant,plays) in enumerate(sorted(grouped.items()),1):
             _,t=plays[0];path=found.get(t["file_sha256"]);index=variant.split(":")[-1]
             try:
@@ -130,21 +141,36 @@ def evaluate(a):
                 if any(len(shape.notes)!=p["note_count"] or mine_count!=p.get("source_mines",0)
                        or p.get("source_rolls",0) for _,p in plays):
                     raise ValueError("source inventory differs")
-                exact=by_fp.get(fingerprint(shape,with_od=False),[])
-                mapped=[(e,ref,"exact_playable_geometry_mines_present" if mine_count else "exact_geometry",None) for e,ref in exact]
-                if not mapped:
-                    for e,ref in by_pattern.get(signature(shape.notes),[]):
-                        rate=e["original_rate_evidence"]["rate"]
-                        proof=fixed_rate_proof(shape.notes,ref.notes,rate)
-                        if proof:
-                            mapped.append((e,ref,"documented_rate_compatible" if proof["rounding_compatible"] else "timing_diagnostic_only",proof))
-                            if not proof["rounding_compatible"]:
-                                models=two_stage_diagnostic(shape.notes,ref.notes,rate)
-                                precision.append({"variant_key":variant,"song":t.get("song"),
-                                    "reference_id":e["reference_id"],"archive_version":e["archive_version"],
-                                    "strict_proof":proof,"candidate_converters":models,
-                                    "eligible_rate_scores":[sk for sk,p in plays if p["rate"]+1e-9>=rate],
-                                    "credit_eligible":False})
+                # Cache only geometry correspondence, not score credit.
+                # Source bytes and normalized shape are still validated.
+                cached=None
+                if inventory is not None:
+                    match_key=key_digest([matcher_namespace,cat_sha,variant,shape.notes,shape.od,shape.hp,mine_count])
+                    cached=inventory.get("reform_matches",match_key)
+                if cached is not None:
+                    mapped=[(*refs_by_id[rid],relation,proof) for rid,relation,proof in cached]
+                    counts["match_cache_hits"]+=1
+                else:
+                    exact=by_fp.get(fingerprint(shape,with_od=False),[])
+                    mapped=[(e,ref,"exact_playable_geometry_mines_present" if mine_count else "exact_geometry",None) for e,ref in exact]
+                    if not mapped:
+                        for e,ref in by_pattern.get(signature(shape.notes),[]):
+                            rate=e["original_rate_evidence"]["rate"]
+                            proof=fixed_rate_proof(shape.notes,ref.notes,rate)
+                            if proof:
+                                mapped.append((e,ref,"documented_rate_compatible" if proof["rounding_compatible"] else "timing_diagnostic_only",proof))
+                    if inventory is not None:
+                        inventory.put("reform_matches",match_key,[(e["reference_id"],relation,proof) for e,ref,relation,proof in mapped])
+                        counts["match_cache_misses"]+=1
+                for e,ref,relation,proof in mapped:
+                    if proof and not proof["rounding_compatible"]:
+                        rate=proof["required_rate"]
+                        models=two_stage_diagnostic(shape.notes,ref.notes,rate)
+                        precision.append({"variant_key":variant,"song":t.get("song"),
+                            "reference_id":e["reference_id"],"archive_version":e["archive_version"],
+                            "strict_proof":proof,"candidate_converters":models,
+                            "eligible_rate_scores":[sk for sk,p in plays if p["rate"]+1e-9>=rate],
+                            "credit_eligible":False})
                 if not mapped:
                     counts["no_match"]+=len(plays);continue
                 counts["matched_variants"]+=1;counts["matched_scores"]+=len(plays)
@@ -224,10 +250,23 @@ def main():
     p.add_argument("--source-dir",type=Path,action="append")
     p.add_argument("--baseline",type=Path,help="Optional previously validated archive audit ZIP")
     p.add_argument("--audit-only",action="store_true")
+    p.add_argument("--inventory-db",type=Path,help="Optional persistent index and correspondence cache")
+    p.add_argument("--state-cache",type=Path,help="Optional exact replay request cache")
     p.add_argument("--output",type=Path,required=True)
     a=p.parse_args()
     if a.audit_only and a.baseline:p.error("baseline comparison requires rejudging")
-    data=evaluate(a)
+    from .incremental_store import Store
+    from .dan import DanStateCache
+    protected={a.catalog.resolve(),a.report.resolve(),a.profile.resolve(),a.output.resolve()}
+    if a.baseline:protected.add(a.baseline.resolve())
+    caches=[p.resolve() for p in (a.inventory_db,a.state_cache) if p is not None]
+    if len(caches)!=len(set(caches)) or any(p in protected or p.is_relative_to(a.root.resolve()) or p.is_relative_to(a.upstream.resolve()) for p in caches):
+        p.error("caches must be separate from inputs and installations")
+    with ExitStack() as stack:
+        a.inventory_store=stack.enter_context(Store(a.inventory_db)) if a.inventory_db else None
+        a.judge_state=stack.enter_context(DanStateCache(a.state_cache)) if a.state_cache else None
+        data=evaluate(a)
+        if a.judge_state is not None:data["replay_cache"]=a.judge_state.summary()
     if a.baseline:
         old=read_baseline(a.baseline)
         for k in ("source_catalog_sha256","phase3_report_sha256","profile_hash","cache_hash"):
