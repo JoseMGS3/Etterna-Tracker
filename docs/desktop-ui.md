@@ -421,3 +421,8 @@ with a 15-second cooldown, and saving settings resets the cooldown. A failed
 full update is not relaunched repeatedly for the same saved profile; use Reload
 or save settings to retry. Bootstrap also searches the repository root for
 exact-hash external manifests.
+
+Update strip shows seven reported pipeline stages. The stage count is not
+a time-weighted completion estimate. Only measured score counts produce a
+percentage; all other active stages use indeterminate activity. Frontend-only
+presentation change, no scoring or checkpoint namespace changes.

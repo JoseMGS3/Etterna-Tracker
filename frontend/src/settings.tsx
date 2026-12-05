@@ -15,9 +15,30 @@ export function SettingsPage({status,onSaved}:{status:RuntimeStatus|null;onSaved
  <section className="panel settings-panel"><h2>Update dependencies</h2><p className="muted foot">Reuse the Phase 5J databases and validated reference files. No files are downloaded automatically. Previously evaluated catalogs must remain available.</p>{paths.map(([k,title])=><label key={k}>{title}<input value={value[k]??""} onChange={e=>field(k,e.target.value)} placeholder={k==="reform_sha256"?"64-character trusted hash":"Absolute path"}/></label>)}<label>Additional chart source directories (one per line)<textarea value={value.source_dirs.join("\n")} onChange={e=>field("source_dirs",e.target.value.split("\n"))} rows={3}/></label>{value.last_report&&<p className="muted foot">Last report: {value.last_report}</p>}</section>
  <section className="panel settings-panel"><button disabled={saving||status?.busy} onClick={()=>void save()}>{saving?"Saving…":"Save settings"}</button>{message&&<p className="muted" role="status">{message}</p>}{status?.busy&&<small>Settings are locked during an update.</small>}</section></>
 }
+const updateStages=[
+ {label:"Check",stage:"Checking configuration"},
+ {label:"Import",stage:"Importing and validating scores"},
+ {label:"Scores",stage:"Processing scores"},
+ {label:"Dan ratings",stage:"Aggregating Dan ratings"},
+ {label:"Course audit",stage:"Auditing course references"},
+ {label:"Backend",stage:"Publishing validated backend report"},
+ {label:"Publish",stage:"Preparing and publishing desktop data"},
+] as const;
+function UpdateProgress({update:u}:{update:RuntimeStatus["update"]}){
+ const index=u.stage==="Starting update"?0:updateStages.findIndex(s=>s.stage===u.stage);
+ const measured=u.stage==="Processing scores"&&typeof u.done==="number"&&typeof u.total==="number"&&Number.isFinite(u.done)&&Number.isFinite(u.total)&&u.total>0&&u.done>=0;
+ const percentage=measured?Math.min(100,100*u.done!/u.total!):0;
+ return <div className="update-loading">
+  <div className="update-loading-heading"><small>{index>=0?"Stage "+(index+1)+" of "+updateStages.length:"Update in progress"}</small><small>{measured?u.done+" / "+u.total+" scores · "+percentage.toFixed(1)+"%":"Working…"}</small></div>
+  <div className={"update-loading-track"+(measured?" measured":" indeterminate")} role="progressbar" aria-label={u.stage} aria-valuemin={0} aria-valuemax={100} aria-valuenow={measured?percentage:undefined} aria-valuetext={measured?u.done+" of "+u.total+" scores":undefined}>
+   <span style={measured?{width:percentage+"%"}:undefined}/>
+  </div>
+  {index>=0&&<ol className="update-stages" aria-label="Update stages">{updateStages.map((s,i)=><li key={s.stage} className={i<index?"complete":i===index?"active":"pending"} aria-current={i===index?"step":undefined} title={s.stage}><i aria-hidden="true"/><span>{s.label}</span></li>)}</ol>}
+ </div>
+}
 export function UpdateStrip({status,error}:{status:RuntimeStatus|null;error:string}){
  if(error)return <section className="update-strip error">{error}</section>;
  if(!status)return null;
- const u=status.update;const progress=status.busy&&u.done!=null&&u.total!=null&&u.total>0;
- return <section className="update-strip" aria-live="polite"><div><b>{status.busy?u.stage:u.state==="success"?"Profile updated":u.state==="error"?"Update failed":status.blockers.length?"Update setup required":"Local snapshot ready"}</b>{status.published&&<small> · {status.published.name} · {new Date(status.published.published_at).toLocaleString()}</small>}</div>{progress&&<div className="update-progress"><progress max={u.total!} value={u.done!}/><small>{u.done} / {u.total} scores</small></div>}{status.busy&&<small>Previous published results remain available until the new snapshot is ready.</small>}{!status.busy&&status.monitor&&<small title={status.monitor.checked_at??""}>Automatic monitor: {status.monitor.detail}</small>}{!status.busy&&u.state==="success"&&u.delta&&<small>{Object.entries(u.delta).map(([k,v])=>v+" "+k.replaceAll("_"," ")).join(" · ")}</small>}{!status.busy&&u.warning&&<small>{u.warning}</small>}{!status.busy&&u.error&&<small className="error">{u.error}</small>}{!status.busy&&status.blockers.length>0&&<details><summary>{status.blockers.length} configuration requirements</summary>{status.blockers.map(x=><div key={x}>{x}</div>)}</details>}</section>
+ const u=status.update;
+ return <section className="update-strip" aria-live="polite"><div><b>{status.busy?u.stage:u.state==="success"?"Profile updated":u.state==="error"?"Update failed":status.blockers.length?"Update setup required":"Local snapshot ready"}</b>{status.published&&<small> · {status.published.name} · {new Date(status.published.published_at).toLocaleString()}</small>}</div>{status.busy&&<><UpdateProgress update={u}/><small>Previous published results remain available until the new snapshot is ready.</small></>}{!status.busy&&status.monitor&&<small title={status.monitor.checked_at??""}>Automatic monitor: {status.monitor.detail}</small>}{!status.busy&&u.state==="success"&&u.delta&&<small>{Object.entries(u.delta).map(([k,v])=>v+" "+k.replaceAll("_"," ")).join(" · ")}</small>}{!status.busy&&u.warning&&<small>{u.warning}</small>}{!status.busy&&u.error&&<small className="error">{u.error}</small>}{!status.busy&&status.blockers.length>0&&<details><summary>{status.blockers.length} configuration requirements</summary>{status.blockers.map(x=><div key={x}>{x}</div>)}</details>}</section>
 }
