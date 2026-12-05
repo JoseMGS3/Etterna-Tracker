@@ -100,11 +100,13 @@ class Store:
         return [Path(r[0]) for r in self.db.execute("SELECT path FROM chart_keys WHERE chart_key=? ORDER BY path",(key,))]
     def previous(self,profile):
         return {k:(s,json.loads(p)) for k,s,p in self.db.execute("SELECT score_key,signature,payload FROM snapshots WHERE profile=?",(profile,))}
-    def replace_snapshot(self,profile,rows):
+    def replace_snapshot(self,profile,rows,*,view=None):
         # Atomic publication; no mixed old/new active profile after cancellation.
         with self.db:
             self.db.execute("DELETE FROM snapshots WHERE profile=?",(profile,))
             self.db.executemany("INSERT INTO snapshots VALUES(?,?,?,?)",[(profile,k,s,encode(p)) for k,(s,p) in rows.items()])
+            if view is not None:
+                self.db.execute("INSERT OR REPLACE INTO artifacts VALUES(?,?,?)",("profile_view",profile,encode(view)))
     def get(self,kind,key):
         row=self.db.execute("SELECT payload FROM artifacts WHERE kind=? AND key=?",(kind,key)).fetchone()
         return json.loads(row[0]) if row else None
