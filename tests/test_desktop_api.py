@@ -71,6 +71,9 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(result["plays"],1)
             view=dispatch(path,"profile",{})
             self.assertEqual(view["name"],"Test player")
+            self.assertEqual(view["ui_revision"],2)
+            self.assertEqual(view["best_day_plays"],1)
+            self.assertEqual(view["longest_streak"],1)
             self.assertEqual(view["ratings"]["Overall"],22.4)
             self.assertEqual(view["ratings"]["Stream"],23)
             self.assertEqual(dispatch(path,"plays",{"tab":"unrated"})["total"],1)
@@ -80,5 +83,40 @@ class DesktopReadModelTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Profile changed"):
                 prepare(root,profile,index,source,path)
             self.assertEqual(dispatch(path,"profile",{}),view)
+
+    def test_presentation_j4_grade_and_activity(self):
+        from tracker.desktop_presentation import grade_for,j4_accuracy,activity,rejection_details
+        play={"wife_version":3,"grade":"Tier10","wife_score":.92,"ssr_norm_percent":.965,"judge_scale":.84}
+        self.assertEqual(j4_accuracy(play),.965)
+        self.assertEqual(grade_for(j4_accuracy(play),play["grade"]),"AA.")
+        self.assertEqual([grade_for(n,"Tier13") for n in (.8,.85,.9,.93,.99,.997,.998,.999,.99955,.9997,.9998,.999935)],
+                         ["A","A.","A:","AA","AA:","AAA","AAA.","AAA:","AAAA","AAAA.","AAAA:","AAAAA"])
+        self.assertIsNone(j4_accuracy(dict(play,ssr_norm_percent=0)))
+        self.assertEqual(j4_accuracy(dict(play,ssr_norm_percent=0,judge_scale=1)),.92)
+        self.assertIsNone(j4_accuracy(dict(play,grade="Failed")))
+        self.assertEqual(grade_for(None,"Failed"),"F")
+        self.assertIsNone(grade_for(None,"Tier13"))
+        a=activity([{"date_time":x} for x in ("2026-01-01 01:00:00","2026-01-01 23:00:00","2026-01-02","2026-01-04","2026-01-05","2026-01-06",None,"invalid")])
+        self.assertEqual((a["active_days"],a["best_day"],a["best_day_plays"],a["longest_streak"],a["streak_start"],a["streak_end"]),
+                         (5,"2026-01-01",2,3,"2026-01-04","2026-01-06"))
+        self.assertIn("Incompatible modifiers: NoHolds",rejection_details({"status":"invalid","invalid_modifiers":["NoHolds"]},{"rejections":{"score":"excluded_status:invalid"}}))
+
+    def test_avatar_selected_by_current_theme_and_guid(self):
+        from tracker.desktop_presentation import avatar_data
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            assets=root/"Assets/Avatars";assets.mkdir(parents=True)
+            (assets/"player.png").write_bytes(b"\x89PNG\r\n\x1a\nplayer")
+            (assets/"_fallback.png").write_bytes(b"\x89PNG\r\n\x1a\nfallback")
+            config=root/"Save/Rebirth_settings";config.mkdir(parents=True)
+            (root/"Save/Preferences.ini").write_text("[Options]\nTheme=Rebirth\n")
+            (config/"assetsConfig.lua").write_text('return {avatar = {["123456"] = "Assets/Avatars/player.png"}, judgment = {}}')
+            import base64
+            expected=lambda raw:"data:image/png;base64,"+base64.b64encode(raw).decode("ascii")
+            self.assertEqual(avatar_data(root,"123456"),expected((assets/"player.png").read_bytes()))
+            self.assertEqual(avatar_data(root,"other"),expected((assets/"_fallback.png").read_bytes()))
+            (root/"secret.png").write_bytes(b"\x89PNG\r\n\x1a\nsecret")
+            (config/"assetsConfig.lua").write_text('return {avatar = {["123456"] = "Assets/Avatars/../../secret.png"}}')
+            self.assertEqual(avatar_data(root,"123456"),expected((assets/"_fallback.png").read_bytes()))
 
 if __name__=="__main__":unittest.main()
