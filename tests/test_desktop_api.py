@@ -71,7 +71,10 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(result["plays"],1)
             view=dispatch(path,"profile",{})
             self.assertEqual(view["name"],"Test player")
-            self.assertEqual(view["ui_revision"],2)
+            self.assertEqual(view["ui_revision"],3)
+            self.assertEqual(view["insights"]["rhythm"]["hours"][10],1)
+            self.assertEqual(view["insights"]["judgements"]["plays"],0)
+            self.assertIsNone(view["insights"]["sessions"]["avg_seconds"])
             self.assertEqual(view["best_day_plays"],1)
             self.assertEqual(view["longest_streak"],1)
             self.assertEqual(view["ratings"]["Overall"],22.4)
@@ -118,5 +121,41 @@ class DesktopReadModelTests(unittest.TestCase):
             (root/"secret.png").write_bytes(b"\x89PNG\r\n\x1a\nsecret")
             (config/"assetsConfig.lua").write_text('return {avatar = {["123456"] = "Assets/Avatars/../../secret.png"}}')
             self.assertEqual(avatar_data(root,"123456"),expected((assets/"_fallback.png").read_bytes()))
+
+    def test_phase6f_insights(self):
+        from tracker.desktop_insights import insights, judgment_counts, modifier_set
+        c=[0,3,1,0,0,0,1]
+        sim={"counts":c,"total_judgments":5,"accuracy_v1_percent":80.0,
+             "accuracy_v2_percent":100*1215/1525}
+        self.assertEqual(judgment_counts(sim),c)
+        self.assertIsNone(judgment_counts(dict(sim,accuracy_v2_percent=99)))
+        self.assertEqual(modifier_set("Mirror, mirror, C1025, Hidden, NoMines, NotNoHolds"),{"Mirror","NoMines"})
+        rows=[
+            {"dominant":"Stream","date_time":"2026-01-01 10:00:00","played_seconds":120,"modifiers":"Mirror, Hidden","insight_judgments":c},
+            {"dominant":"Stream","date_time":"2026-01-01 10:10:00","played_seconds":60,"modifiers":"Mirror, NoMines"},
+            {"dominant":"Technical","date_time":"2026-01-01 11:00:00","played_seconds":180,"modifiers":""},
+            {"dominant":None,"date_time":"2026-01-01","modifiers":None},
+        ]
+        v=insights(rows)
+        self.assertEqual(v["diet"]["analyzed"],3)
+        self.assertEqual(v["diet"]["rows"][0]["plays"],2)
+        self.assertAlmostEqual(v["diet"]["rows"][0]["pct"],200/3)
+        self.assertEqual(v["rhythm"]["hours"][10],2)
+        self.assertEqual(v["rhythm"]["peak_weekday"],3)
+        self.assertEqual(v["mods"]["sample"],3)
+        self.assertEqual(v["mods"]["rows"][0]["mod"],"Mirror")
+        self.assertAlmostEqual(v["mods"]["rows"][0]["pct"],200/3)
+        self.assertEqual(v["sessions"]["total"],2)
+        self.assertEqual(v["sessions"]["avg_plays"],1.5)
+        self.assertEqual(v["sessions"]["longest"]["seconds"],720)
+        self.assertEqual(v["sessions"]["avg_seconds"],450)
+        self.assertEqual(v["judgements"]["max_ratio"],3)
+        self.assertEqual(v["judgements"]["miss_per_1k"],200)
+        self.assertAlmostEqual(v["judgements"]["accuracy_v1"],80)
+        self.assertAlmostEqual(v["judgements"]["accuracy_v2"],100*1215/1525)
+        empty=insights([])
+        self.assertIsNone(empty["judgements"]["accuracy_v2"])
+        self.assertIsNone(empty["sessions"]["avg_seconds"])
+        self.assertEqual(empty["rhythm"]["hours"],[0]*24)
 
 if __name__=="__main__":unittest.main()

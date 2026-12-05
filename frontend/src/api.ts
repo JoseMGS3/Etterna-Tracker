@@ -5,7 +5,14 @@ export type Tab = "tracked" | "top" | "rated" | "dan" | "unrated";
 export type Sort = "date" | "msd" | "wife" | "ssr" | "dan";
 export type Side = "rc" | "ln";
 export interface Rating { calculated_raw: number|null; verified_clear_raw: number|null; final_raw: number|null; final_label: string|null; final_source: string|null }
-export interface Profile { schema: string; ui_revision?: number; avatar?: string|null; best_day?: string|null; best_day_plays?: number; longest_streak?: number; streak_start?: string|null; streak_end?: string|null; name: string; ratings: Record<Skill,number|null>; plays: number; active_days: number; selected_scores: number; final_ratings: Record<string,Rating>; published_at: string; freshness: string; metadata_coverage: number; native_rating_source: string }
+export interface Insights {
+  diet: { analyzed: number; rows: {skill: Skill; plays: number; pct: number}[] };
+  rhythm: { sample: number; hours: number[]; peak_hour: number|null; peak_weekday: number|null };
+  mods: { sample: number; rows: {mod: string; plays: number; pct: number}[] };
+  sessions: { total: number; dated_plays: number; duration_sessions: number; avg_seconds: number|null; avg_plays: number|null; longest: {seconds: number; plays: number; day: string}|null; gap_minutes: number };
+  judgements: { plays: number; events: number; max_ratio: number|null; miss_per_1k: number|null; accuracy_v1: number|null; accuracy_v2: number|null };
+}
+export interface Profile { insights?: Insights; schema: string; ui_revision?: number; avatar?: string|null; best_day?: string|null; best_day_plays?: number; longest_streak?: number; streak_start?: string|null; streak_end?: string|null; name: string; ratings: Record<Skill,number|null>; plays: number; active_days: number; selected_scores: number; final_ratings: Record<string,Rating>; published_at: string; freshness: string; metadata_coverage: number; native_rating_source: string }
 export interface Play { score_key: string; chart_key: string; title: string; artist: string|null; charter: string|null; difficulty: string|null; pack: string|null; date_time: string|null; rate: number; wife: number|null; wife_original?: number|null; judge_scale?: number|null; wife_grade?: string|null; dan_tiles?: string[]; dan_labels?: Partial<Record<Side,string>>; unrated_reasons?: string[]; msd: number|null; ssr: number|null; ssrs: Record<Skill,number|null>; dominant: Skill|null; rc: number|null; ln: number|null; dan: number|null; raw_dan: number|null; od: number|null; grade: string|null; status: string; reason: string|null; selected_sides: Side[]; dan_sides: Side[]; accuracy_v1: number|null; accuracy_v2: number|null; modifiers: string|null; variant_key: string|null; dan_audit: unknown }
 export interface Page { items: Play[]; total: number; limit: number; offset: number }
 export interface PlayQuery { tab: Tab; sort: Sort; direction: "asc"|"desc"; skill: Skill; side: Side; query: string; limit: number; offset: number }

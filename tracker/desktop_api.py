@@ -16,6 +16,7 @@ from .player_dan import aggregate, select_trial, validate_trial, side_targets, a
 from .profile_view import read_view, compose
 from .ssr import SKILLSETS
 from .desktop_presentation import activity, avatar_data, grade_for, j4_accuracy, rejection_details
+from .desktop_insights import insights, judgment_counts
 
 APP=0x45545549
 VERSION=1
@@ -126,7 +127,7 @@ def make_rows(scores,report,aggregation,root,native):
         p=score.to_dict();key=p["score_key"];r=report["scores"][key]
         if p["chart_key"]!=r.get("chart_key") or p["rate"]!=r.get("rate"):raise ValueError("Profile/report identity differs")
         if r["status"]=="ignored_non_4k":continue
-        trial=r;sides=set();dan_tiles=[];side_labels={}
+        trial=r;sides=set();dan_tiles=[];side_labels={};primary_counts=None
         try:
             t=select_trial(r);validate_trial(t)
             targets,_=side_targets(t);trial=t
@@ -135,6 +136,8 @@ def make_rows(scores,report,aggregation,root,native):
                     if not item.get("unavailable"):
                         accuracy_for(item.get("simulation"),t,side)
                         sides.add(side)
+                        if item.get("role")=="primary":
+                            primary_counts=judgment_counts(item.get("simulation"))
                         if side=='rc':
                             try:dan_tiles=tiles_for(item.get('rice_tile_evidence'),t)
                             except (ValueError,TypeError,KeyError):pass
@@ -175,7 +178,8 @@ def make_rows(scores,report,aggregation,root,native):
              p["rate"],normalized,data["msd"],ssr,dominant,rc,ln,dan,
              int("rc" in sides),int("ln" in sides),r["status"],int(not sides),search,dumps(data))
         skills=[(s,key,v) for s,v in ssrs.items() if valid and v is not None and v>0]
-        yield row,skills,data
+        # Only the aggregate input retains these fields; no larger score payload.
+        yield row,skills,dict(data,played_seconds=p.get("played_seconds"),insight_judgments=primary_counts)
 
 def prepare(root,profile,index,report_path,db_path):
     start=time.perf_counter();root=canonical_path(root);profile=canonical_path(profile);db_path=Path(db_path).resolve()
@@ -202,7 +206,7 @@ def prepare(root,profile,index,report_path,db_path):
     data=[d for _,_,d in rows]
     general=_load_xml(profile,[]).find("GeneralData")
     guid=general.findtext("Guid") if general is not None else None
-    summary.update(activity(data),avatar=avatar_data(root,guid),avatar_guid=guid,ui_revision=2)
+    summary.update(activity(data),avatar=avatar_data(root,guid),avatar_guid=guid,ui_revision=3,insights=insights(data))
     summary.update(schema="desktop-profile-v1",published_at=expected["published_at"],
                    freshness="last_published_not_revalidated",profile_sha256=sha,plays=len(rows),
                    selected_scores=aggregation["summary"]["selected_scores"],final_ratings=expected["final_ratings"],

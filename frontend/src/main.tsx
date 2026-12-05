@@ -3,6 +3,7 @@ import {createRoot} from "react-dom/client";
 import {getProfile,getPlays,getScore,skills} from "./api";
 import type {Profile,Play,Page,Tab,Sort,Skill,Side} from "./api";
 import {DanBadge,msdColor,danColors} from "./presentation";
+import {InsightCards} from "./insights";
 import "./styles.css";
 
 const tabs: Array<[Tab,string]>=[["tracked","Tracked"],["top","Top plays"],["rated","Rated plays"],["dan","Dan plays"],["unrated","Unrated"]];
@@ -54,7 +55,7 @@ function App(){
   const [tab,setTab]=useState<Tab>("tracked"),[sort,setSort]=useState<Sort>("date"),[direction,setDirection]=useState<"asc"|"desc">("desc"),[skill,setSkill]=useState<Skill>("Overall"),[side,setSide]=useState<Side>("rc");
   const [query,setQuery]=useState(""),[offset,setOffset]=useState(0),[page,setPage]=useState<Page|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState("");
   const [detail,setDetail]=useState<Play|null>(null),[detailError,setDetailError]=useState("");
-  useEffect(()=>{let active=true;setProfileError("");getProfile().then(x=>{if(active){if(x.ui_revision!==2){setProfileError("Desktop cache needs preparation: run desktop_dev.py --refresh.");setProfile(null)}else setProfile(x)}},e=>{if(active)setProfileError(errorText(e))});return()=>{active=false}},[revision]);
+  useEffect(()=>{let active=true;setProfileError("");getProfile().then(x=>{if(active){if(x.ui_revision!==3){setProfileError("Desktop cache needs preparation: run desktop_dev.py --refresh.");setProfile(null)}else setProfile(x)}},e=>{if(active)setProfileError(errorText(e))});return()=>{active=false}},[revision]);
   useEffect(()=>{let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,limit:30,offset}).then(x=>{if(active)setPage(x)},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id)}},[tab,sort,direction,skill,side,query,offset,revision]);
   function changeTab(next:Tab){setTab(next);setSort(sorts[next][0]);setDirection("desc");setQuery("");setOffset(0)}
   function selectSkill(s:Skill){changeTab("rated");setSkill(s);setSort("ssr")}
@@ -75,7 +76,7 @@ function App(){
     {!loading&&!error&&page?.items.length===0&&<section className="panel muted">No matching plays.</section>}
     <div className="score-list">{page?.items.map(play=><ScoreRow key={play.score_key} play={play} tab={tab} skill={skill} side={side} sort={sort} onOpen={()=>void openScore(play)}/>)}</div>
     {page&&<div className="pagination"><button disabled={offset===0} onClick={()=>setOffset(x=>Math.max(0,x-page.limit))}>‹ Previous</button><span>{Math.floor(offset/page.limit)+1} / {Math.max(1,Math.ceil(page.total/page.limit))}</span><button disabled={offset+page.limit>=page.total} onClick={()=>setOffset(x=>x+page.limit)}>Next ›</button></div>}
-    </section><aside>{profile&&<RatingPanel profile={profile} selectSkill={selectSkill} selectSide={selectSide}/>}<section className="panel muted foot">More My Stats insight cards will be added in Phase 6F.</section></aside></div>
+    </section><aside>{profile&&<RatingPanel profile={profile} selectSkill={selectSkill} selectSide={selectSide}/>}{profile?.insights&&<InsightCards data={profile.insights} total={profile.plays}/>}</aside></div>
     <footer>{profile&&<span title={`Saved results; new scores are not checked automatically. ${count(profile.metadata_coverage)} of ${count(profile.plays)} plays have native MSD metadata.`}>Last updated {new Date(profile.published_at).toLocaleString()} · Local snapshot</span>}</footer></main>
     {detail&&<div className="modal-shade" onClick={()=>setDetail(null)}><section className="modal panel" role="dialog" aria-modal="true" aria-label="Play details" onClick={e=>e.stopPropagation()}><button className="close" onClick={()=>setDetail(null)}>Close ×</button><h2>{detail.title}</h2><p>{detail.artist??"Unknown artist"} · {detail.charter??"Unknown charter"}</p><p>{detail.status} · {detail.reason??""}</p><dl>{Object.entries({"Rate":fmt(detail.rate)+"x","MSD":fmt(detail.msd),"SSR":fmt(detail.ssr),"Wife (J4)":acc(detail.wife),"Grade (J4)":detail.wife_grade??"—","Original Wife":acc(detail.wife_original),"Original judge scale":fmt(detail.judge_scale),"Dan skillsets":detail.dan_tiles?.join(", ")||"—","Unrated reasons":detail.unrated_reasons?.join(" · ")||"—","V1":fmt(detail.accuracy_v1)+"%","V2":fmt(detail.accuracy_v2)+"%","OD":fmt(detail.od),"Chart Dan":fmt(detail.raw_dan),"Regular contribution":fmt(detail.rc),"LN contribution":fmt(detail.ln),"Selected sides":detail.selected_sides.join(", ")||"None","ChartKey":detail.chart_key,"VariantKey":detail.variant_key??"Unavailable","Modifiers":detail.modifiers??"Unavailable"}).map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl>{detailError&&<p className="error">{detailError}</p>}</section></div>}
   </>

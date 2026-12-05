@@ -64,3 +64,26 @@ aside{align-self:start;min-width:0}
 .profile-footer .header-stat{text-align:left;min-width:0}
 .profile-footer .header-stat b{font-size:16px}
 .profile-footer .header-stat small{max-width:none}
+
+/* Phase 6F: compact upstream-inspired insight cards; no chart dependency. */
+.insight-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.insight-heading h2{margin:0;flex-shrink:0}.insight-heading>small{font-size:10px;text-align:right;min-width:0}
+.diet-bars{display:grid;gap:8px}.diet-row{display:grid;grid-template-columns:78px minmax(0,1fr) 43px 42px;gap:6px;align-items:center;font-size:11px;font-variant-numeric:tabular-nums}
+.diet-row>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--muted)}
+.diet-row b,.diet-row small{text-align:right;font-weight:500}
+.insight-summary{font-size:11px;color:var(--muted);margin-top:10px;min-height:2em}.insight-summary b{color:#fff}
+.insight-coverage{display:block;font-size:10px;margin-top:8px;color:var(--muted);overflow-wrap:anywhere}
+.insight-empty{margin:0}
+.rhythm-bars{display:flex;gap:2px;height:48px;align-items:stretch}
+.rhythm-bars button{display:flex;align-items:flex-end;flex:1;min-width:0;padding:0;border:0;border-radius:2px;background:transparent}
+.rhythm-bars button:hover:not(:disabled){background:transparent}
+.rhythm-bars button span{width:100%;border-radius:2px;background:color-mix(in srgb,var(--pink) 45%,transparent)}
+.rhythm-bars button span.highlight{background:var(--pink)}
+.rhythm-labels{display:flex;justify-content:space-between;margin-top:4px}.rhythm-labels small{font-size:10px}
+.mods-grid{display:flex;flex-wrap:wrap;gap:8px 12px}.mods-grid>div{display:flex;gap:5px;align-items:center;min-width:0;font-size:11px}
+.mods-grid b{color:var(--pink-light);background:var(--b2);padding:3px 5px;border-radius:4px;overflow-wrap:anywhere}.mods-grid strong{font-variant-numeric:tabular-nums;font-weight:500}
+.insight-stats{display:grid;gap:8px}.insight-stats.three{grid-template-columns:repeat(3,minmax(0,1fr))}.insight-stats.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.insight-stat{display:flex;flex-direction:column;min-width:0;gap:3px}.insight-stat small{font-size:10px;overflow-wrap:anywhere}.insight-stat strong{font-size:17px;font-variant-numeric:tabular-nums;line-height:1.2;overflow-wrap:anywhere}
+.accuracy-stats{border-top:1px solid var(--b3);padding-top:10px;margin-top:10px}.accuracy-stats strong{color:#b3d944}
+@media(min-width:941px){aside{position:static}}
+@media(max-width:360px){.diet-row{grid-template-columns:68px minmax(0,1fr) 38px 36px;gap:4px}.insight-stats.three{grid-template-columns:repeat(2,minmax(0,1fr))}}

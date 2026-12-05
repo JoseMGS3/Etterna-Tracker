@@ -181,3 +181,25 @@ the same matching Phase 5 report, without starting scoring engines; if the
 native profile changed, an incremental update is required first. All later
 launches reuse the read model. A narrow window stacks the sidebar above
 the feed, rather than letting it cover score metrics.
+
+## Phase 6F implementation (desktop UI revision 3)
+
+All five additional insight cards are derived once during desktop publication
+and stored as a compact profile summary. No scoring engine is run. Dominant
+MSD coverage and modifier sample size are shown; repeated scores count once
+each. The mod allowlist is conservative and counts exact comma-delimited
+tokens (including 100% enabled), excluding visual and scroll modifiers.
+The session duration estimate treats recorded DateTime as completion time,
+uses PlayedSeconds for the estimated start, splits at more than 30 minutes
+of inactivity, and reports duration coverage (first score must have a known
+start). Native timestamps are treated as local wall-clock values; the
+completion-time assumption needs verification against actual native records.
+Judgements uses only the validated primary side of each full simulation,
+validates both stored accuracy fields against the same count vector, sums
+counts once per score and applies V1/V2 weighting to that vector. Thus both
+figures describe the same category-selected judging evidence, not a second
+simulation under alternate rules. Misses are per 1,000 judgment events
+(including separate LN releases when applicable); no secondary-side
+duplication or diagnostic replay evidence. Undefined metrics remain null.
+The launcher upgrades revision 2 once using the matching Phase 5 report.
+Tall sidebars scroll naturally with the feed.
