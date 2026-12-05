@@ -102,7 +102,7 @@ struct DesktopState(Arc<Mutex<Result<Backend, String>>>);
 
 #[tauri::command]
 async fn desktop_query(state: State<'_, DesktopState>, command: String, args: Value) -> Result<Value, String> {
-    let backend = state.0.clone();
+    let backend = state.inner().0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut guard = backend.lock().map_err(|_| "Backend lock poisoned".to_string())?;
         guard.as_mut().map_err(|e| e.clone())?.query(command, args)
@@ -117,11 +117,12 @@ fn main() {
         .expect("error building Etterna-Tracker");
     app.run(|handle, event| {
         if let tauri::RunEvent::Exit = event {
-            if let Ok(mut state) = handle.state::<DesktopState>().0.lock() {
+            let managed = handle.state::<DesktopState>();
+            if let Ok(mut state) = managed.inner().0.lock() {
                 if let Ok(backend) = state.as_mut() {
                     backend.worker = None;
                 }
-            }
+            };
         }
     });
 }
