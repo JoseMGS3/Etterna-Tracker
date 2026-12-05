@@ -79,7 +79,7 @@ comparison succeeds. No change to player Dan aggregation, labels or
 historical progression is intended by these modules.
 
 
-## 5J advanced incremental path (opt-in pending real-profile parity)
+## 5J advanced incremental path (validated on the reference profile, opt-in)
 
 Pass `--reuse-scores --reuse-diagnostics --fast-metadata --reuse-groups --discovery pack`
 to test the faster path. For a cryptographic audit omit `--fast-metadata`
@@ -127,4 +127,46 @@ and use `--force` if all checkpoints should be bypassed.
 The new unit tests in `tests/test_incremental_fast.py` cover a synthetic
 new-score update, new-rate invalidation, metadata changes, missing input
 arrival, unchanged scope reuse, SM/SSC candidate hashing and the Dan
-presentation floor. Real-profile cold/warm parity is still required.
+presentation floor. Reference-profile seed/warm parity passed; see the functional closure below.
+
+
+## Functional closure — 2026-12-05
+
+Validated code revision: `5c5e4478729b5ea589a97134b7e12777de99db02`.
+Local validation archive (not committed):
+`ManiaHub_Fase5J_Validacion_20261205_005908_870815.zip`,
+SHA-256 `784272910f49ccddab87afa128d410ba53a95c170455ff0a125202ac93800568`.
+ZIP integrity and run metadata were inspected. Both seed and fast runs
+matched all 3666 baseline score records, all 131 Reform evidence records,
+and all 56 Mania Hub results (including candidates); no additions, removals
+or changed records. Stored view matched, protected native inputs were
+unchanged, and all six calculated ratings and their presentation floors
+matched the expected values. Phase 1 import and Phase 3 Dan/OD CI succeeded
+on the validated revision.
+
+Measured with two workers, reusing the prior computational cache:
+
+| Measure | Result |
+|---|---:|
+| Seed update including credentials, before report write | 247.209 s |
+| Fast no-change update including credentials, before report write | 73.995 s |
+| Fast replay stage | 9.082 s |
+| Fast credential stage | 44.988 s |
+| Fast direct score reuse | 3617 / 3666 |
+| Fast metadata hash hits | 8847 |
+| Stored view command (wall time) | 0.105 s |
+
+Inventory completed with 8468 files, zero access errors, 25 parser
+errors, 8480 native-confirmed SM/SSC key candidates out of 8668
+reconstructed, 188 unconfirmed and 610 unsupported difficulties.
+These counts are coverage observations, not a general proof of native
+key equivalence. Independent SM/SSC candidate admission remains disabled.
+Fast metadata trust remains optional; new real-profile changes beyond
+the measured no-change case require ongoing regression coverage.
+Credential audit latency remains a performance opportunity, not a
+blocking prerequisite for UI development.
+
+Phase 5 is functionally closed with those explicit limitations. No
+change to scoring/aggregation policies or credit eligibility is implied.
+The next phase is the local UI; preserve this revision as its backend
+reference. Private validation inputs and reports stay outside Git.
