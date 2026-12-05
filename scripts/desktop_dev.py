@@ -1,6 +1,8 @@
 """Development launcher: reuse one local read model and existing phase 5 outputs."""
 import argparse
 import os
+import json
+import sqlite3
 from pathlib import Path
 import shutil
 import subprocess
@@ -26,7 +28,14 @@ def main():
     def run(cmd,cwd=repo):
         print(">",subprocess.list2cmdline([str(x) for x in cmd]),flush=True)
         subprocess.run([str(x) for x in cmd],cwd=cwd,env=env,check=True)
-    if not db.is_file() or a.refresh or a.prepare_only:
+    # Upgrade presentation data only when needed; keep the prior database on failure.
+    upgrade=False
+    if db.is_file():
+        with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as conn:
+            row=conn.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
+            upgrade=not row or json.loads(row[0]).get("ui_revision")!=2
+        conn.close()
+    if not db.is_file() or a.refresh or a.prepare_only or upgrade:
         report=a.report or a.index.parent/"reports/profile-fast.json"
         if not report.is_file() and a.report is None:
             name="ManiaHub_Fase5J_Validacion_20261205_005908_870815.zip"
@@ -36,13 +45,18 @@ def main():
              "--index",a.index,"--report",report,"--db",db])
     else:
         print("Reusing last published desktop read model:",db,flush=True)
-    run([sys.executable,"-m","tracker.desktop_api","query","--db",db,"profile"])
+    # Do not print private avatar bytes or profile metadata into the terminal.
+    with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as conn:
+        summary=json.loads(conn.execute("SELECT value FROM meta WHERE key='profile'").fetchone()[0])
+    conn.close()
+    print("Published plays:",summary["plays"],"| Native MSD coverage:",summary["metadata_coverage"],flush=True)
     if a.prepare_only:return
     front=repo/"frontend"
     npm=shutil.which("npm.cmd" if os.name=="nt" else "npm")
     if not npm or not shutil.which("cargo") or not shutil.which("node"):
         raise RuntimeError("Desktop development requires Node 22+, npm, Rust/Cargo and Windows MSVC build tools / WebView2")
     run([sys.executable,front/"tools/icon.py"])
+    run([sys.executable,front/"tools/dan_assets.py"])
     if a.install or not (front/"node_modules/@tauri-apps/cli").is_dir():
         run([npm,"install","--no-audit","--no-fund"],front)
     # Reuse one local build cache, limit compilation memory and disk use.
@@ -50,7 +64,7 @@ def main():
     env.setdefault("CARGO_BUILD_JOBS","2")
     env.setdefault("CARGO_PROFILE_DEV_DEBUG","0")
     env.setdefault("CARGO_INCREMENTAL","0")
-    env.update(ETTERNA_TRACKER_PYTHON=str(Path(sys.executable).resolve()),ETTERNA_TRACKER_REPO=str(repo),ETTERNA_TRACKER_DB=str(db))
+    env.update(ETTERNA_TRACKER_PYTHON=str(Path(sys.executable).resolve()),ETTERNA_TRACKER_REPO=str(repo),ETTERNA_TRACKER_DB=str(db),ETTERNA_TRACKER_NATIVE_ROOT=str(root))
     run([npm,"run","tauri","--","dev"],front)
 
 if __name__=="__main__":
