@@ -75,12 +75,16 @@ def group_signatures(report,root):
         for play in plays:
             sk=play["score_key"]
             # Include absent files as well: later arrivals invalidate the key.
+            if not sk or Path(sk).name!=sk or "/" in sk or chr(92) in sk or sk in (".",".."):
+                raise ValueError("unsafe score key")
             inputs={}
             for name in ("Replays","ReplaysV2","InputData"):
                 p=root/"Save"/name/sk
                 if not p.resolve().is_relative_to(root/"Save"):raise ValueError("replay outside Save")
                 inputs[name]=check(p)
-            inputs["InputDataCompressed"]=check(root/"Save/InputData"/(sk+"z"))
+            compressed=root/"Save/InputData"/(sk+"z")
+            if not compressed.resolve().is_relative_to(root/"Save"):raise ValueError("compressed replay outside Save")
+            inputs["InputDataCompressed"]=check(compressed)
             rows[sk]=(digest([play,inputs]),{"chart_key":ck,"inputs":inputs})
         keys[ck]=digest([plays,chart,candidates,report.get("chart_issues",{}).get(ck,[]),
                          paths,[(p["score_key"],rows[p["score_key"]][0]) for p in plays]])
@@ -190,6 +194,9 @@ def main():
     a.index=a.index.resolve();a.state=a.state.resolve();a.output=a.output.resolve()
     protected={a.profile,a.cache,a.engine}
     if a.manifest:a.manifest=a.manifest.resolve(strict=True);protected.add(a.manifest)
+    if os.environ.get("MANIAHUB_THEORETICAL_RATE_ENGINE"):
+        theory=Path(os.environ["MANIAHUB_THEORETICAL_RATE_ENGINE"]).resolve()
+        protected.update((theory,theory.with_suffix(theory.suffix+".json")))
     if len({a.index,a.state,a.output})!=3 or any(x in protected or x.is_relative_to(a.root) or x.is_relative_to(a.upstream)
             for x in (a.index,a.state,a.output)) or a.output.exists():p.error("use separate new output and cache paths outside protected installations")
     if a.batch_groups<1 or not 1<=a.index_workers<=4:p.error("invalid worker/batch count")
