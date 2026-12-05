@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,7 +19,9 @@ class IncrementalTests(unittest.TestCase):
     def test_unrelated_database_not_modified(self):
         with TemporaryDirectory() as d:
             path=Path(d)/"other.db"
-            with sqlite3.connect(path) as db:db.execute("CREATE TABLE unrelated(x)")
+            with closing(sqlite3.connect(path)) as db:
+                with db:
+                    db.execute("CREATE TABLE unrelated(x)")
             before=file_hash(path)
             with self.assertRaises(ValueError):
                 with Store(path):pass
