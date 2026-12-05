@@ -441,7 +441,7 @@ def rejudge(path,index,shape,entry,trial,score,timeline,judge,*,root=None):
     return sim,clock
 
 
-def evaluate(report,root,profile,roots,refs,judge):
+def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None):
     from .profile import read_profile
     from .player_dan import validate_trial
     profile_hash=sha(profile.read_bytes())
@@ -454,7 +454,7 @@ def evaluate(report,root,profile,roots,refs,judge):
     # Ambiguous identities are not a certified reference match.
     eligible={k:t for k,t in scores.items() if t.get("status")=="simulated"
               and t.get("credit_eligible") is not False and finite(t.get("rate")) and 1<=t["rate"]<2.5}
-    found,scan=find_sources(roots,{t.get("file_sha256") for t in eligible.values()})
+    found,scan=(source_provider or find_sources)(roots,{t.get("file_sha256") for t in eligible.values()})
     shapes={};results=[];pending=[];counts=Counter()
     # Only four independently documented V1 conversions; index by note count.
     rate_refs=defaultdict(list)
