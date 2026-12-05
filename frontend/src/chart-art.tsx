@@ -22,5 +22,5 @@ export function ChartArt({id,size,className=""}:{id?:string|null;size:Size;class
     if(observer&&ref.current)observer.observe(ref.current);else request();
     return()=>{active=false;observer?.disconnect()};
   },[id,size]);
-  return <span ref={ref} aria-hidden="true" className={"chart-art "+className}>{image?<img src={image} alt="" decoding="async"/>:null}</span>
+  return <span ref={ref} aria-hidden="true" className={"chart-art "+className}>{image?<img src={image} alt="" decoding="async" onError={()=>setImage(null)}/>:size==="small"?"♪":null}</span>
 }

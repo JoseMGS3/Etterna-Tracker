@@ -284,3 +284,11 @@ best-effort mtime LRU. Only opaque chart IDs cross the IPC boundary;
 bounded compressed data URIs are returned on demand, never persisted in
 SQLite. No extra filesystem permissions. Local visual, coverage and
 performance acceptance remain outstanding.
+
+### Score-row artwork feedback
+
+Small thumbnails replace the music-note icon immediately to the left of the
+chart title in score feeds and the chart library, retaining the original
+pink/plum row background and compact row dimensions. The fallback remains
+the music-note icon. Large art continues to fill the detail header only.
+No read-model migration or change to derivative sizes is required.
