@@ -37,4 +37,48 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(dispatch(path,"score",{"score_key":"a"})["title"],"Song A")
             self.assertEqual(dispatch(path,"profile",{}),{})
 
+    def test_preparation_and_publication(self):
+        from tracker.desktop_api import prepare
+        from tracker.incremental_store import Store, file_hash, canonical_path
+        from tracker.player_dan import aggregate
+        from tracker.profile_view import make_view
+        from tracker.ssr import UPSTREAM_REV
+        with tempfile.TemporaryDirectory() as directory:
+            work=Path(directory);root=work/"Etterna";(root/"Cache").mkdir(parents=True);(root/"Songs").mkdir()
+            profile=root/"Etterna.xml"
+            profile.write_text("""<Stats><GeneralData><DisplayName>Test player</DisplayName>
+              <PlayerRating>22.4</PlayerRating><PlayerSkillsets><Stream>23</Stream></PlayerSkillsets>
+              </GeneralData><PlayerScores><Chart Key="Xtest" Song="Test title" Pack="Pack">
+              <ScoresAt Rate="1"><Score Key="one"><Grade>Failed</Grade><WifeScore>0.9</WifeScore>
+              <DateTime>2026-01-01 10:00:00</DateTime></Score></ScoresAt></Chart>
+              <Chart Key="Xnon4k" Song="Excluded"><ScoresAt Rate="1"><Score Key="two"/></ScoresAt></Chart>
+              </PlayerScores></Stats>""",encoding="utf-8")
+            with sqlite3.connect(root/"Cache/cache.db") as native:
+                native.executescript("""CREATE TABLE songs(ID INTEGER PRIMARY KEY,TITLE TEXT,ARTIST TEXT,CREDIT TEXT);
+                  CREATE TABLE steps(CHARTKEY TEXT,STEPFILENAME TEXT,CHARTNAME TEXT,DESCRIPTION TEXT,STEPSTYPE TEXT,CREDIT TEXT,MSD TEXT,SONGID INTEGER);""")
+            native.close()
+            report={"schema":"replay-profile-pilot-v12","upstream_revision":UPSTREAM_REV,"provisional":True,
+                    "summary":{"considered":2},"scores":{"one":{"chart_key":"Xtest","rate":1.0,"status":"failed","player_dan_credit":None},
+                    "two":{"chart_key":"Xnon4k","rate":1.0,"status":"ignored_non_4k","player_dan_credit":None}},
+                    "incremental":{"profile_sha256":file_hash(profile)}}
+            report["profile_view"]=make_view(report,aggregate(report))
+            index=work/"inventory.db"
+            with Store(index) as store:
+                store.replace_snapshot(str(canonical_path(profile)),{},view=report["profile_view"])
+            source=work/"report.json";source.write_text(json.dumps(report),encoding="utf-8")
+            path=work/"ui.db"
+            result=prepare(root,profile,index,source,path)
+            self.assertEqual(result["plays"],1)
+            view=dispatch(path,"profile",{})
+            self.assertEqual(view["name"],"Test player")
+            self.assertEqual(view["ratings"]["Overall"],22.4)
+            self.assertEqual(view["ratings"]["Stream"],23)
+            self.assertEqual(dispatch(path,"plays",{"tab":"unrated"})["total"],1)
+            self.assertEqual(dispatch(path,"plays",{})["items"][0]["title"],"Test title")
+            # Refuse a newer native profile instead of silently mixing publications.
+            profile.write_text(profile.read_text(encoding="utf-8")+"\n",encoding="utf-8")
+            with self.assertRaisesRegex(ValueError,"Profile changed"):
+                prepare(root,profile,index,source,path)
+            self.assertEqual(dispatch(path,"profile",{}),view)
+
 if __name__=="__main__":unittest.main()
