@@ -139,4 +139,46 @@ class RuntimeTests(unittest.TestCase):
                 for _ in range(3):controller.tick()
                 launch.assert_not_called()
                 self.assertEqual(controller.monitor["state"],"disabled")
+    def test_snapshot_capture_preserves_original_bytes_and_detects_change(self):
+        from tracker.desktop_snapshot import capture,SnapshotChanged
+        from tracker.incremental_store import file_hash
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);profile=root/"Etterna.xml";snapshot=root/"copy.xml"
+            profile.write_bytes(b"<Stats/>")
+            sha,token=capture(profile,snapshot)
+            self.assertEqual(sha,file_hash(snapshot))
+            self.assertEqual(token,profile_token({"profile":str(profile)}))
+            profile.write_bytes(b"<Stats><PlayerScores/></Stats>")
+            self.assertEqual(snapshot.read_bytes(),b"<Stats/>")
+            with patch("tracker.desktop_snapshot.file_hash",return_value="changed"):
+                with self.assertRaises(SnapshotChanged):capture(profile,root/"second.xml")
+
+    def test_completed_snapshot_rechecks_latest_profile(self):
+        from unittest.mock import patch,Mock
+        from tracker.desktop_runtime import Controller
+        with tempfile.TemporaryDirectory() as tmp:
+            db=Path(tmp)/"desktop.db";profile=Path(tmp)/"Etterna.xml";profile.write_text("new")
+            c=bootstrap(db,{})
+            c.update(profile=str(profile));atomic_json(config_path(db),c)
+            controller=Controller(db,start_thread=False);controller.initial=False
+            controller.attempted=controller.last_token=profile_token(c);controller.stable=5
+            controller.child=Mock(returncode=0);controller.child.poll.return_value=0
+            with patch("tracker.desktop_runtime.blockers",return_value=[]), \
+                 patch("tracker.desktop_runtime.needs_update",return_value=True), \
+                 patch.object(controller,"start",return_value={"accepted":True}) as launch:
+                controller.tick()
+                launch.assert_called_once_with("automatic")
+    def test_busy_update_reports_newer_profile_queued(self):
+        from unittest.mock import patch
+        from tracker.desktop_runtime import Controller,status_path
+        with tempfile.TemporaryDirectory() as tmp:
+            db=Path(tmp)/"desktop.db";profile=Path(tmp)/"Etterna.xml";profile.write_text("old")
+            c=bootstrap(db,{});c.update(profile=str(profile));atomic_json(config_path(db),c)
+            atomic_json(status_path(db),{"state":"running","snapshot_token":profile_token(c)})
+            profile.write_text("new save")
+            controller=Controller(db,start_thread=False)
+            with patch.object(controller,"busy",return_value=True):
+                controller.tick()
+                self.assertTrue(controller.monitor["queued"])
 if __name__=="__main__":unittest.main()

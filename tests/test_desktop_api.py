@@ -91,10 +91,22 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(view["ratings"]["Stream"],23)
             self.assertEqual(dispatch(path,"plays",{"tab":"unrated"})["total"],1)
             self.assertEqual(dispatch(path,"plays",{})["items"][0]["title"],"Test title")
+            # A captured snapshot can be published under the same native identity
+            # even after Etterna writes a newer profile.
+            snapshot=work/"snapshot.xml";snapshot.write_bytes(profile.read_bytes())
+            report["incremental"]["profile_identity"]=str(canonical_path(profile))
+            report["incremental"]["dependencies"]={"cache":file_hash(root/"Cache/cache.db"),"cache_wal":None,"prefs":None}
+            source.write_text(json.dumps(report),encoding="utf-8")
             # Refuse a newer native profile instead of silently mixing publications.
             profile.write_text(profile.read_text(encoding="utf-8")+"\n",encoding="utf-8")
             with self.assertRaisesRegex(ValueError,"Profile changed"):
                 prepare(root,profile,index,source,path)
+            self.assertEqual(dispatch(path,"profile",{}),view)
+            prepare(root,profile,index,source,path,profile_snapshot=snapshot)
+            self.assertEqual(dispatch(path,"profile",{}),view)
+            snapshot.write_text("<Stats/>",encoding="utf-8")
+            with self.assertRaisesRegex(ValueError,"Profile changed"):
+                prepare(root,profile,index,source,path,profile_snapshot=snapshot)
             self.assertEqual(dispatch(path,"profile",{}),view)
 
     def test_presentation_j4_grade_and_activity(self):

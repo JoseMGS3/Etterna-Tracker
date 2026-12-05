@@ -6,6 +6,7 @@ until the real-profile equivalence benchmark passes. Unresolved or
 diagnostic groups are always retried. No changes to scoring policies.
 """
 import argparse
+import copy
 from collections import defaultdict,Counter
 from functools import partial
 import json
@@ -102,6 +103,12 @@ def stable_group(rows):
 
 def run(a):
     metrics={};start=time.perf_counter()
+    # Keep the original profile key stable even when all reads use a snapshot.
+    profile_identity=str(a.profile)
+    snapshot=getattr(a,"profile_snapshot",None)
+    if snapshot is not None:
+        profile_identity=str(canonical_path(a.profile,strict=False))
+        a=copy.copy(a);a.profile=snapshot
     profile_before=file_hash(a.profile)
     global_dep,metrics["dependency_seconds"]=timed(dependencies,a)
     if a.index==a.state or a.output in (a.index,a.state):raise ValueError("separate paths required")
@@ -126,7 +133,7 @@ def run(a):
         signature_start=time.perf_counter()
         groups,keys,snap=group_signatures(report,a.root,proof=proof,contexts=contexts)
         metrics["signature_seconds"]=round(time.perf_counter()-signature_start,6)
-        old=store.previous(str(a.profile));delta=changes(old,snap)
+        old=store.previous(profile_identity);delta=changes(old,snap)
         results={};dirty=[];cache_hits=0;individual_hits=0;stats=Counter();misses=Counter()
         individual_keys={}
         for ck,plays in groups.items():
@@ -205,6 +212,7 @@ def run(a):
             "changed_scores":delta,"profile_sha256":profile_before,"dependencies":global_dep,
             "ordinary_rating_policy_changed":False,"group_reuse_enabled":a.reuse_groups and not a.force,
             "individual_reuse_enabled":experimental,"diagnostic_reuse_enabled":diag,"metadata_trust_enabled":fast}
+        if snapshot is not None:result["incremental"]["profile_identity"]=profile_identity
         # Only a completely validated current report can feed credentials.
         from .player_dan import aggregate
         from .profile_view import make_view
@@ -227,12 +235,13 @@ def run(a):
         with temp.open("x",encoding="utf-8") as f:json.dump(result,f,ensure_ascii=True,allow_nan=False,separators=(",",":"))
         if a.output.exists():raise ValueError("output already exists")
         temp.replace(a.output)
-        store.replace_snapshot(str(a.profile),snap,view=result["profile_view"])
+        store.replace_snapshot(profile_identity,snap,view=result["profile_view"])
     return result
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root",type=Path,required=True);p.add_argument("--profile",type=Path)
+    p.add_argument("--profile-snapshot",type=Path,help="read immutable XML copy; retain --profile as publication identity")
     p.add_argument("--cache",type=Path);p.add_argument("--index",type=Path,required=True)
     p.add_argument("--state",type=Path,required=True);p.add_argument("--output",type=Path,required=True)
     p.add_argument("--engine",type=Path,default=default_dan_engine());p.add_argument("--upstream",type=Path,required=True)
@@ -258,6 +267,11 @@ def main():
     a.workers=worker_count(a.workers)
     a.index=a.index.resolve();a.state=a.state.resolve();a.output=a.output.resolve()
     protected={a.profile,a.cache,a.engine}
+    if a.profile_snapshot is not None:
+        a.profile_snapshot=a.profile_snapshot.resolve(strict=True)
+        if a.profile_snapshot in protected or a.profile_snapshot.is_relative_to(a.root) or a.profile_snapshot.is_relative_to(a.upstream):p.error("snapshot must be separate and outside protected installations")
+        if a.inventory_only:p.error("snapshot is for profile updates only")
+        protected.add(a.profile_snapshot)
     if bool(a.reform_catalog)!=bool(a.reform_sha256):p.error("Reform catalog requires explicit trusted SHA256")
     if a.reform_catalog:a.reform_catalog=a.reform_catalog.resolve(strict=True);protected.add(a.reform_catalog)
     if a.verified_references:

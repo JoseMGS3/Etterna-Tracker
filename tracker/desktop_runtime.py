@@ -273,10 +273,11 @@ def needs_update(c,db):
     if pub.get("native_root") and Path(pub["native_root"]).resolve()!=Path(c["root"]).resolve():return True
     return file_hash(Path(c["profile"]))!=pub.get("profile_sha256")
 
-def command_for(c,output):
+def command_for(c,output,profile_snapshot=None):
     cmd=[sys.executable,"-u","-m","tracker.incremental"]
     for k in ("root","profile","index","state","engine","upstream"):cmd.extend(["--"+k,c[k]])
     cmd.extend(["--output",str(output),"--workers",str(c["workers"]),"--discovery","pack","--reuse-groups","--reuse-scores","--reuse-diagnostics"])
+    if profile_snapshot is not None:cmd.extend(["--profile-snapshot",str(profile_snapshot)])
     if c["fast_metadata"]:cmd.append("--fast-metadata")
     for k in ("manifest","reform_catalog","reform_sha256","verified_references"):
         if c.get(k) and (k!="reform_sha256" or c.get("reform_catalog")):cmd.extend(["--"+k.replace("_","-"),c[k]])
@@ -314,7 +315,8 @@ def perform(db,trigger):
         def emit(**kw):
             status.update(kw);atomic_json(status_path(db),status)
         emit()
-        locks=ExitStack();initial_sha=None
+        locks=ExitStack();initial_sha=None;capturing=False;started=time.perf_counter()
+        from .desktop_snapshot import capture,SnapshotChanged
         try:
             problems=blockers(c,db,strict=True)
             if problems:raise ValueError("; ".join(problems))
@@ -331,11 +333,17 @@ def perform(db,trigger):
             env.pop("MANIAHUB_THEORETICAL_RATE_ENGINE",None)
             if c.get("theory"):env["MANIAHUB_THEORETICAL_RATE_ENGINE"]=c["theory"]
             from .incremental_store import file_hash
-            initial_sha=file_hash(Path(c["profile"]))
-            emit(stage="Importing and validating scores",log=str(log))
+            # One private snapshot per update; held until desktop commit.
+            snapshot_dir=Path(locks.enter_context(tempfile.TemporaryDirectory(prefix="profile-snapshot-",dir=reports)))
+            snapshot=snapshot_dir/Path(c["profile"]).name
+            emit(stage="Capturing profile snapshot",log=str(log))
+            capturing=True;t0=time.perf_counter()
+            initial_sha,source_token=capture(c["profile"],snapshot)
+            capturing=False;snapshot_seconds=round(time.perf_counter()-t0,3)
+            emit(stage="Importing and validating scores",snapshot_sha256=initial_sha,snapshot_token=source_token,snapshot_seconds=snapshot_seconds)
             tail=[]
             with log.open("w",encoding="utf-8") as stream:
-                with subprocess.Popen(command_for(c,output),cwd=REPO,env=env,stdout=subprocess.PIPE,
+                with subprocess.Popen(command_for(c,output,snapshot),cwd=REPO,env=env,stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",**hidden_flags()) as process:
                     for line in process.stdout:
                         stream.write(line);stream.flush();tail.append(line.strip());tail=tail[-8:]
@@ -346,14 +354,14 @@ def perform(db,trigger):
                     if process.wait()!=0:raise RuntimeError("Incremental update failed: "+" ".join(tail)[-2000:])
             from .desktop_api import load,prepare
             report=load(output);b=c.get("baseline") or {}
-            initial_sha=report.get("incremental",{}).get("profile_sha256") or initial_sha
+            if report.get("incremental",{}).get("profile_sha256")!=initial_sha:raise ValueError("Backend report does not match captured profile")
             if b.get("reform_required") and report.get("reform_audit") is None:raise ValueError("Required Reform audit absent")
             if b.get("registry_required"):
                 audit=report.get("mania_hub_audit") or {}
                 actual={str(r["beatmap_id"]):r.get("reference_sha256") for r in audit.get("reference_catalog",[])}
                 if not audit or any(actual.get(k)!=v for k,v in b.get("references",{}).items()):raise ValueError("Required registry reference coverage differs")
             emit(stage="Preparing and publishing desktop data",done=None,total=None)
-            result=prepare(Path(c["root"]),Path(c["profile"]),Path(c["index"]),output,db)
+            result=prepare(Path(c["root"]),Path(c["profile"]),Path(c["index"]),output,db,profile_snapshot=snapshot)
             c["last_report"]=str(output)
             # Preserve baseline requirements; add newly configured audits on
             # first successful publication, rather than silently dropping them.
@@ -364,9 +372,13 @@ def perform(db,trigger):
             warning=None
             try:atomic_json(config_path(db),c)
             except OSError as e:warning="Desktop data published, but settings metadata could not be saved: "+str(e)
-            emit(state="success",stage="Updated",finished=now(),delta=report.get("incremental",{}).get("delta"),plays=result["plays"],publication=result["profile_sha256"],warning=warning)
+            perf=report.get("performance",{})
+            timings={k:perf[k] for k in ("import_seconds","signature_seconds","pilot_seconds","aggregation_seconds","credential_seconds","scores_reused","groups_total","groups_reused") if k in perf}
+            timings.update(snapshot_seconds=snapshot_seconds,desktop_seconds=result["seconds"],total_seconds=round(time.perf_counter()-started,3))
+            emit(state="success",stage="Updated",finished=now(),delta=report.get("incremental",{}).get("delta"),plays=result["plays"],publication=result["profile_sha256"],warning=warning,timings=timings)
         except Exception as e:
-            if profile_conflict(e,c["profile"],initial_sha):
+            # Retry an unstable capture, not an unrelated scoring/dependency error.
+            if isinstance(e,SnapshotChanged) or (capturing and (isinstance(e,OSError) or str(e)=="file changed while hashing")):
                 emit(state="pending",stage="Profile changed; waiting to retry",reason=str(e)[:4000],done=None,total=None,finished=now())
                 return PROFILE_RETRY_EXIT
             emit(state="error",stage="Update failed; previous desktop publication retained",error=str(e)[:4000],finished=now())
@@ -415,14 +427,21 @@ class Controller:
                     if s.get("state") not in ("error","blocked"):
                         atomic_json(status_path(self.db),{"state":"error","stage":"Update process exited","error":"Update child exit code "+str(exit_code),"finished":now()})
                     self.note("failed","Update failed; see update status. Reload retries the same profile.")
-                else:self.note("current","Update process completed; published data available")
+                else:
+                    # A save can land between launch and capture, or during scoring.
+                    # Recompare the latest stable native bytes with the publication.
+                    self.attempted=None
+                    self.note("current","Update process completed; checking latest saved profile")
             if token!=self.last_token:
                 self.last_token=token;self.stable=0;self.retry_at=0.
             else:self.stable+=1
             if not token:
                 self.note("missing_profile","Selected profile is not accessible");return
             if self.busy():
-                self.note("updating","Update in progress");return
+                s=read_json(status_path(self.db),{}) or {}
+                captured=s.get("snapshot_token")
+                queued=bool(captured and tuple(captured)!=token)
+                self.note("updating","Update in progress; newer profile queued" if queued else "Update in progress",queued=queued);return
             if self.stable<2:
                 self.note("settling","Waiting for profile file to stabilize");return
             if self.attempted==token:return

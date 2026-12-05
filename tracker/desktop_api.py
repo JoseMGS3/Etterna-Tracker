@@ -208,13 +208,24 @@ def make_rows(scores,report,aggregation,root,native):
         # Only the aggregate input retains these fields; no larger score payload.
         yield row,skills,dict(data,played_seconds=p.get("played_seconds"),insight_judgments=primary_counts)
 
-def prepare(root,profile,index,report_path,db_path):
-    start=time.perf_counter();root=canonical_path(root);profile=canonical_path(profile);db_path=Path(db_path).resolve()
-    if db_path in {Path(index).resolve(),Path(report_path).resolve(),profile} or db_path.is_relative_to(root):
+def prepare(root,profile,index,report_path,db_path,*,profile_snapshot=None):
+    start=time.perf_counter();root=canonical_path(root);identity=canonical_path(profile,strict=profile_snapshot is None);db_path=Path(db_path).resolve()
+    profile=canonical_path(profile_snapshot) if profile_snapshot is not None else identity
+    if db_path in {Path(index).resolve(),Path(report_path).resolve(),profile,identity} or db_path.is_relative_to(root):
         raise ValueError("Desktop DB must be separate and outside Etterna")
     report=load(report_path);expected=report.get("profile_view")
     if not isinstance(expected,dict):raise ValueError("Phase 5 report has no published view")
-    stored=read_view(index,profile);stored.pop("freshness",None)
+    if profile_snapshot is not None and (profile==identity or profile.is_relative_to(root) or report.get("incremental",{}).get("profile_identity")!=str(identity)):
+        raise ValueError("Snapshot publication identity differs")
+    def check_native_dependencies():
+        if profile_snapshot is None:return
+        deps=report.get("incremental",{}).get("dependencies",{})
+        from .incremental import optional_hash
+        cache=root/"Cache/cache.db"
+        current={"cache":file_hash(cache),"cache_wal":optional_hash(Path(str(cache)+"-wal")),"prefs":optional_hash(root/"Save/Preferences.ini")}
+        if any(deps.get(k)!=v for k,v in current.items()):raise ValueError("Native cache or preferences changed before desktop publication")
+    check_native_dependencies()
+    stored=read_view(index,identity);stored.pop("freshness",None)
     if stored!=expected:raise ValueError("Report does not match last published inventory view")
     sha=file_hash(profile)
     if sha!=report.get("incremental",{}).get("profile_sha256") or sha!=expected.get("profile_sha256"):
@@ -228,7 +239,7 @@ def prepare(root,profile,index,report_path,db_path):
         raise ValueError("Published credential floor differs")
     summary=native_summary(profile);native=cache_metadata(root)
     rows=list(make_rows(scores,report,aggregation,root,native))
-    if file_hash(profile)!=sha or read_view(index,profile)!=dict(expected,freshness="last_published_not_revalidated"):
+    if file_hash(profile)!=sha or read_view(index,identity)!=dict(expected,freshness="last_published_not_revalidated"):
         raise ValueError("Profile publication changed during preparation")
     data=[d for _,_,d in rows]
     general=_load_xml(profile,[]).find("GeneralData")
@@ -236,7 +247,7 @@ def prepare(root,profile,index,report_path,db_path):
     library=library_rows(root,native,msd_at_rate)
     library_ids={r[0] for r in library}
     summary.update(activity(data),avatar=avatar_data(root,guid),avatar_guid=guid,ui_revision=7,insights=insights(data),library_count=len(library))
-    summary.update(schema="desktop-profile-v1",native_root=str(root),native_profile=str(profile),published_at=expected["published_at"],
+    summary.update(schema="desktop-profile-v1",native_root=str(root),native_profile=str(identity),published_at=expected["published_at"],
                    freshness="last_published_not_revalidated",profile_sha256=sha,plays=len(rows),
                    selected_scores=aggregation["summary"]["selected_scores"],final_ratings=expected["final_ratings"],
                    calculated_ratings=expected["calculated_ratings"],native_rating_source="saved Etterna GeneralData (not recalculated)",
@@ -245,8 +256,9 @@ def prepare(root,profile,index,report_path,db_path):
              "native":native_history(scores,native,summary["ratings"])}
     credentials=clears_view(report,data,expected['final_ratings'],expected['published_at'])
     contribution_data=contribution_inputs(aggregation,scores,native,history)
-    if file_hash(profile)!=sha or read_view(index,profile)!=dict(expected,freshness="last_published_not_revalidated"):
+    if file_hash(profile)!=sha or read_view(index,identity)!=dict(expected,freshness="last_published_not_revalidated"):
         raise ValueError("Profile publication changed before desktop commit")
+    check_native_dependencies()
     db_path.parent.mkdir(parents=True,exist_ok=True)
     with closing(sqlite3.connect(db_path,timeout=10)) as db:
         app=db.execute("PRAGMA application_id").fetchone()[0];version=db.execute("PRAGMA user_version").fetchone()[0]

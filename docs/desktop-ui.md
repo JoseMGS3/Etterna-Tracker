@@ -450,3 +450,18 @@ geometry and clock validation and exact per-side count/component parity.
 Historical recovery/ambiguous sources may remain unavailable rather than
 inventing a trace. Plot uses 1x song seconds, sectional V1/V2 accuracy, and
 hold timeout/break details. The native plot remains independent.
+
+### 6L.1 — immutable profile update input
+
+The desktop updater captures a verified byte-for-byte copy of the selected
+native XML (including gzip) in a private temporary directory under updates.
+All backend and desktop profile reads use the copy, while inventory keys and
+published native_profile retain the original path. Native saves during scoring
+do not invalidate that copy; the monitor coalesces newer saves into a subsequent
+stable update. Existing chart/replay/cache/credential validation remains in
+force; a changed native cache or preferences also blocks desktop publication.
+No installation files are written. Snapshot files are removed on normal exit;
+an interrupted process may leave a private temporary directory. A capture race
+retries after stabilization. Successful updates report stage timings and reuse
+counts in the update strip for the 6L benchmark. The first update after code
+changes may invalidate existing whole-score checkpoints; compare warm runs.
