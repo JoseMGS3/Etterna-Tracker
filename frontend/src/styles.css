@@ -17,3 +17,42 @@ main{background:var(--b5);min-height:calc(100vh - 59px)}
 .score-metrics strong{color:#b3d944}
 .ring{stroke:var(--b2)}
 footer{color:var(--muted)}
+
+/* Compact My Stats layout: grid children must be allowed to shrink. */
+.layout{grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px}
+.layout>*,aside>*,.panel,.feed{min-width:0;max-width:100%}
+aside{align-self:start;min-width:0}
+.avatar{flex:none;overflow:hidden}
+.avatar img{width:100%;height:100%;object-fit:cover}
+.profile{flex-wrap:wrap;align-items:center}
+.profile-name{min-width:125px}
+.header-stat{min-width:60px;flex:0 1 auto}
+.header-stat small{white-space:normal;max-width:115px}
+.dan-card{min-width:0;align-items:flex-start}
+.dan-art{display:inline-block;width:auto;height:36px;max-width:100%;object-fit:contain;object-position:left center;vertical-align:middle}
+.dan-fallback{font-weight:700;color:var(--pink-light);font-size:18px}
+.skill-bars{display:grid;gap:8px;margin-top:16px}
+.skill-bar-row{display:grid;grid-template-columns:78px minmax(0,1fr) 44px;gap:7px;align-items:center;text-align:left;background:transparent;width:100%;padding:2px 0;border:0;font-size:11px;color:var(--muted)}
+.skill-bar-row>span:first-child{font-weight:600;white-space:nowrap}
+.skill-bar-row b{font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
+.skill-track{height:6px;border-radius:8px;background:var(--b2);overflow:hidden;min-width:0}
+.skill-track>span{display:block;height:100%;border-radius:8px}
+.score-row{min-width:0;max-width:100%;overflow:hidden;align-items:center}
+.song-info{min-width:0;overflow:hidden}
+.score-metrics{flex:0 1 180px;min-width:112px;max-width:48%;gap:3px}
+.primary-metric{font-size:17px;font-weight:700;line-height:1.15}
+.metric-wife{color:#b3d944}
+.metric-dan{color:var(--pink-light)}
+.wife-value{white-space:nowrap}
+.wife-value small{font-size:10px;color:var(--muted)}
+.grade{font-weight:800;margin-right:2px}
+.secondary-metrics{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:2px 9px;font-size:11px;color:var(--muted)}
+.dan-value{display:inline-flex;gap:4px;align-items:center;justify-content:flex-end}
+.dan-value .dan-art{height:22px;max-width:64px}
+.primary-metric .dan-value .dan-art{height:30px;max-width:82px}
+.dan-value .dan-fallback{font-size:inherit}
+.dan-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+.dan-tags span{font-size:10px;font-weight:700;background:var(--b5);border-radius:4px;padding:1px 5px}
+.unrated-reason{font-size:10px;color:#f2a8ad;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal}
+@media(max-width:940px){.layout{grid-template-columns:minmax(0,1fr)}aside{position:static;grid-row:1}.profile{gap:12px}.skill-bars{max-width:100%}.score-metrics{flex-basis:185px}.nav-future{display:none}}
+@media(max-width:520px){.score-row{flex-wrap:wrap}.song-info{flex-basis:calc(100% - 60px)}.score-metrics{flex-basis:100%;max-width:100%;text-align:left;padding-left:42px}.secondary-metrics{justify-content:flex-start}.primary-metric{font-size:16px}}
