@@ -58,3 +58,9 @@ aside{align-self:start;min-width:0}
 @media(max-width:520px){.score-row{flex-wrap:wrap}.song-info{flex-basis:calc(100% - 60px)}.score-metrics{flex-basis:100%;max-width:100%;text-align:left;padding-left:42px}.secondary-metrics{justify-content:flex-start}.primary-metric{font-size:16px}}
 
 .primary-metric .wife-value{color:#b3d944}.primary-metric .dan-value{color:var(--pink-light)}
+
+/* Profile records occupy a separate footer inside the profile card. */
+.profile-footer{flex:1 0 100%;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px 24px;padding-top:12px;border-top:1px solid var(--b3)}
+.profile-footer .header-stat{text-align:left;min-width:0}
+.profile-footer .header-stat b{font-size:16px}
+.profile-footer .header-stat small{max-width:none}
