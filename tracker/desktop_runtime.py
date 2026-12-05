@@ -384,6 +384,7 @@ class Controller:
                 if exit_code and s.get("state") not in ("error","blocked"):
                     atomic_json(status_path(self.db),{"state":"error","stage":"Update process exited","error":"Update child exit code "+str(exit_code),"finished":now()})
                 if exit_code:self.note("failed","Update failed; see update status. Reload retries the same profile.")
+                else:self.note("current","Update process completed; published data available")
             if token!=self.last_token:
                 self.last_token=token;self.stable=0;self.retry_at=0.
             else:self.stable+=1
