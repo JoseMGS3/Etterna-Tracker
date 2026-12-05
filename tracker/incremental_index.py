@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import time
 
-from .incremental_store import digest,stat_token,file_hash
+from .incremental_store import digest,stat_token,file_hash,io_path,plain_path,canonical_path
 from .charts import Chart,normalize
 from .replay_discovery import KEY_POLICY,osu_key_candidates
 from .replay_osu_clock import sections
@@ -34,9 +34,9 @@ def walk(root,errors):
     # No reparse points/symlink traversal; os.walk reports inaccessible dirs.
     def error(e):errors.append(str(e))
     visited=set()
-    for base,dirs,files in os.walk(root,followlinks=False,onerror=error):
+    for base,dirs,files in os.walk(io_path(root),followlinks=False,onerror=error):
         try:
-            real=Path(base).resolve(strict=True)
+            real=canonical_path(base)
             if real in visited or not real.is_relative_to(root):
                 dirs[:]=[];continue
             visited.add(real)
@@ -44,15 +44,15 @@ def walk(root,errors):
             errors.append(str(exc));dirs[:]=[];continue
         safe=[]
         for d in dirs:
-            p=Path(base)/d
+            p=io_path(Path(base)/d)
             try:
-                if not p.is_symlink() and not getattr(p,"is_junction",lambda:False)() and p.resolve(strict=True)==p:
+                if not p.is_symlink() and not getattr(p,"is_junction",lambda:False)() and canonical_path(p)==plain_path(p):
                     safe.append(d)
             except OSError as exc:errors.append(str(exc))
         dirs[:]=sorted(safe)
         for name in sorted(files):
             p=Path(base)/name
-            if p.suffix.casefold() in EXT and not p.is_symlink():yield p
+            if p.suffix.casefold() in EXT and not p.is_symlink():yield plain_path(p)
 
 def parse_file(p,token,isolated):
     from .vendor import chart_loader as loader
@@ -60,7 +60,7 @@ def parse_file(p,token,isolated):
     payload={"format":p.suffix.casefold()[1:],"native_keys":{},"difficulties":[]}
     try:
         if p.suffix.casefold()==".osu":
-            raw=p.read_bytes()
+            raw=io_path(p).read_bytes()
             import hashlib
             if hashlib.sha256(raw).hexdigest()!=sha:raise ValueError("OSU changed during read")
             text=raw.decode("utf-8-sig")
@@ -71,7 +71,7 @@ def parse_file(p,token,isolated):
                 payload["native_keys"]=osu_key_candidates(text)
             payload["isolated_osu"]=isolated
         else:
-            data=loader.load_chart_file(p)
+            data=loader.load_chart_file(io_path(p))
             for c in data["charts"]:
                 # Inventory only; the native resolver selects the difficulty.
                 payload["difficulties"].append({k:c.get(k) for k in ("index","stepstype","difficulty","description")})
@@ -82,18 +82,18 @@ def parse_file(p,token,isolated):
 
 def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=None):
     if not 1<=workers<=4:raise ValueError("index workers must be 1..4")
-    start=time.perf_counter();root=Path(root).resolve(strict=True);ns=ns or index_namespace()
-    if not root.is_dir():raise ValueError("scan root must be directory")
+    start=time.perf_counter();root=canonical_path(root);ns=ns or index_namespace()
+    if not io_path(root).is_dir():raise ValueError("scan root must be directory")
     seen=set();errors=[];stats=Counter()
     def process(items,pool):
         tasks=[]
         for p in items:
             if stop():raise KeyboardInterrupt()
             try:
-                p=p.resolve(strict=True)
+                p=canonical_path(p)
                 if not p.is_relative_to(root):raise ValueError("source outside root")
                 tok=stat_token(p)
-                isolated=p.suffix.casefold()==".osu" and sum(x.is_file() for x in p.parent.iterdir() if x.suffix.casefold()==".osu")==1
+                isolated=p.suffix.casefold()==".osu" and sum(x.is_file() for x in io_path(p.parent).iterdir() if x.suffix.casefold()==".osu")==1
                 scope=digest([ns,isolated])
                 cached=store.file(p,tok,scope)
                 if cached and not strict:
@@ -137,7 +137,7 @@ def native_hints(index):
     for key,entries in index.items():
         for e in entries:
             if e.stepstype.strip().casefold()=="dance-single" and not e.index_error:
-                out[str(Path(e.path).resolve())].add(key)
+                out[str(canonical_path(e.path,strict=False))].add(key)
     return out
 
 def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=False,workers=2,stop=lambda:False):
@@ -147,13 +147,13 @@ def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=
     targets={s.chart_key for s in scores if s.chart_key not in index and KEY.fullmatch(s.chart_key)}
     audit={"policy":"incremental_osu_candidates_v1","targets":len(targets),"scans":[],"errors":[]}
     if not targets:return {},audit
-    songs=(Path(root)/"Songs").resolve()
+    songs=canonical_path(Path(root)/"Songs",strict=False)
     target_packs=defaultdict(set)
     for s in scores:
         if (s.chart_key in targets and s.pack and Path(s.pack).name==s.pack and
             s.pack not in (".","..") and "/" not in s.pack and chr(92) not in s.pack):
             p=songs/s.pack
-            if p.is_dir() and p.resolve().is_relative_to(songs):target_packs[s.chart_key].add(p.resolve())
+            if io_path(p).is_dir() and canonical_path(p).is_relative_to(songs):target_packs[s.chart_key].add(canonical_path(p))
     scopes=sorted({p for packs in target_packs.values() for p in packs})
     if deep:scopes.extend([songs,*map(Path,extra_roots)])
     ns=index_namespace();hints=native_hints(index)
@@ -165,14 +165,14 @@ def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=
             try:
                 if stop():raise KeyboardInterrupt()
                 allowed=scopes if deep else target_packs[key]
-                if not any(p.is_relative_to(s.resolve()) for s in allowed):continue
+                if not any(p.is_relative_to(canonical_path(s,strict=False)) for s in allowed):continue
                 if p.suffix.casefold()!=".osu":continue
                 if sum(x.is_file() for x in p.parent.iterdir() if x.suffix.casefold()==".osu")!=1:continue
                 raw=p.read_bytes();text=raw.decode("utf-8-sig")
                 matches=osu_key_candidates(text)
                 if key not in matches:continue
                 fields=dict((k.strip(),v.strip()) for k,v in (s.split(":",1) for s in sections(text).get("Metadata",[]) if ":" in s))
-                c=dict(normalizer(Chart(key,str(p),"","","beginner",1,fields.get("Title",""),fields.get("Artist",""),"dance-single")))
+                c=dict(normalizer(Chart(key,str(io_path(p) if os.name=="nt" and len(str(p))>=248 else p),"","","beginner",1,fields.get("Title",""),fields.get("Artist",""),"dance-single")))
                 import hashlib
                 if c["file_sha256"]!=hashlib.sha256(raw).hexdigest():raise ValueError("candidate changed")
                 c.update(key_source=KEY_POLICY,key_independently_verified=True,
@@ -202,9 +202,9 @@ def indexed_sources(store,roots,wanted,*,workers=2,strict=False):
         for p,sha in rows:
             if sha not in wanted or sha in found:continue
             path=Path(p)
-            if not path.resolve().is_relative_to(root) or file_hash(path)!=sha:
+            if not canonical_path(path).is_relative_to(root) or file_hash(path)!=sha:
                 raise ValueError("indexed Reform source changed")
-            found[sha]=path
+            found[sha]=io_path(path) if os.name=="nt" and len(str(path))>=248 else path
     return found,{"files_hashed":sum(a["counts"].get("files_read",0) for a in audits),
                   "metadata_hits":sum(a["counts"].get("metadata_hits",0) for a in audits),
                   "errors":[],"matched_source_hashes":len(found),"inventory_scans":audits}
