@@ -21,14 +21,34 @@ def encode(v):
 def digest(v):
     return hashlib.sha256(encode(v).encode()).hexdigest()
 
+def io_path(p):
+    """Use Win32 extended-length absolute paths for filesystem operations."""
+    p=Path(p)
+    if os.name!="nt":return p
+    value=os.path.abspath(str(p))
+    if value.startswith(("\\\\?\\","\\\\.\\")):return Path(value)
+    if value.startswith("\\\\"):return Path("\\\\?\\UNC\\"+value[2:])
+    return Path("\\\\?\\"+value)
+
+def plain_path(p):
+    """Keep ordinary paths for persisted identities and containment checks."""
+    value=str(p)
+    if os.name=="nt":
+        if value.casefold().startswith("\\\\?\\unc\\"):value="\\\\"+value[8:]
+        elif value.startswith("\\\\?\\"):value=value[4:]
+    return Path(value)
+
+def canonical_path(p,*,strict=True):
+    return plain_path(io_path(p).resolve(strict=strict))
+
 def stat_token(p):
-    s=p.stat()
+    s=io_path(p).stat()
     return (s.st_size,s.st_mtime_ns,s.st_ctime_ns,s.st_dev,s.st_ino)
 
 def file_hash(p):
     before=stat_token(p)
     h=hashlib.sha256()
-    with p.open("rb") as f:
+    with io_path(p).open("rb") as f:
         for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
     if stat_token(p)!=before:raise ValueError("file changed while hashing")
     return h.hexdigest()
