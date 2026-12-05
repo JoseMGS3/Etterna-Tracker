@@ -26,6 +26,7 @@ from .replay_judge import UPSTREAM_REV
 from .replay_parallel import worker_count,execute_profile
 from .replay_rice_pilot import summarize_results
 from .replay_geometry import osu_lifts_disabled
+from .incremental_fast import FileProof,reusable,independent_context,score_context
 
 def timed(fn,*args,**kwargs):
     start=time.perf_counter()
@@ -51,7 +52,7 @@ def dependencies(a):
             "theoretical":None if theory is None else [str(theory),optional_hash(theory),optional_hash(theory.with_suffix(theory.suffix+".json"))],
             "manifest":optional_hash(a.manifest) if a.manifest else None}
 
-def group_signatures(report,root):
+def group_signatures(report,root,*,proof=None,contexts=None):
     root=canonical_path(root)
     save=canonical_path(root/"Save",strict=False)
     grouped=defaultdict(list)
@@ -60,7 +61,7 @@ def group_signatures(report,root):
     hashes={}
     def check(p):
         p=canonical_path(p,strict=False)
-        if p not in hashes:hashes[p]=optional_hash(p)
+        if p not in hashes:hashes[p]=proof.hash(p) if proof is not None else optional_hash(p)
         return hashes[p]
     keys={};rows={};sources={}
     for ck,plays in grouped.items():
@@ -74,6 +75,7 @@ def group_signatures(report,root):
                 if sha!=c.get("file_sha256"):raise ValueError("source changed since import: "+str(p))
                 paths[p]=sha
         sources[ck]=paths
+        if contexts is not None:contexts[ck]=score_context(report,ck,plays,paths)
         for play in plays:
             sk=play["score_key"]
             # Include absent files as well: later arrivals invalidate the key.
@@ -115,23 +117,41 @@ def run(a):
         if a.manifest:
             from .replay_external_sources import add_external_osu_candidates
             report["external_source_audit"]=add_external_osu_candidates(report,a.manifest)
-        groups,keys,snap=group_signatures(report,a.root)
+        experimental=getattr(a,"reuse_scores",False) and not a.force
+        diag=experimental and getattr(a,"reuse_diagnostics",False)
+        fast=getattr(a,"fast_metadata",False) and not a.force
+        proof=FileProof(store,fast) if experimental or fast else None
+        contexts={}
+        groups,keys,snap=group_signatures(report,a.root,proof=proof,contexts=contexts)
         old=store.previous(str(a.profile));delta=changes(old,snap)
-        results={};dirty=[];cache_hits=0;stats=Counter();misses=Counter()
+        results={};dirty=[];cache_hits=0;individual_hits=0;stats=Counter();misses=Counter()
+        individual_keys={}
+        for ck,plays in groups.items():
+            if independent_context(report,ck):
+                for p in plays:
+                    sk=p['score_key'];individual_keys[sk]=digest([global_dep,contexts[ck],snap[sk][0]])
         for ck,plays in groups.items():
             key=digest([global_dep,keys[ck]])
             saved=store.get("validated_group",key) if a.reuse_groups and not a.force else None
-            if isinstance(saved,dict) and set(saved)=={p["score_key"] for p in plays} and stable_group(saved):
+            if isinstance(saved,dict) and set(saved)=={p["score_key"] for p in plays} and (
+                stable_group(saved) or (diag and all(reusable(r,diagnostics=True) for r in saved.values()))):
                 results.update(saved);cache_hits+=1
-            else:dirty.append(ck)
+            else:
+                for p in plays:
+                    sk=p["score_key"]
+                    hit=store.get("validated_score",individual_keys[sk]) if experimental and sk in individual_keys else None
+                    if reusable(hit,diagnostics=diag):
+                        results[sk]=hit;individual_hits+=1
+                if any(p["score_key"] not in results for p in plays):dirty.append(ck)
         metrics["groups_total"]=len(groups);metrics["groups_reused"]=cache_hits
         metrics["scores_reused"]=len(results)
+        metrics["individual_scores_reused"]=individual_hits
         pilot_start=time.perf_counter()
         # Bounded chunks give cancellation checkpoints. Each chunk keeps
         # every played rate/score of a ChartKey together for tie resolution.
         for i in range(0,len(dirty),a.batch_groups):
             batch=dirty[i:i+a.batch_groups]
-            selected={p["score_key"] for ck in batch for p in groups[ck]}
+            selected={p["score_key"] for ck in batch for p in groups[ck] if p["score_key"] not in results}
             part=execute_profile(report,a.root,a.engine,a.upstream,a.node,a.state,
                          workers=a.workers,selected_keys=selected,full=True,replay_cache=not a.no_replay_cache)
             if set(part["scores"])!=selected:raise ValueError("incomplete replay chunk")
@@ -140,21 +160,37 @@ def run(a):
             for k,v in part["performance"]["cache_misses"].items():misses[k]+=v
             # Check all external/global dependencies and input bytes before
             # checkpointing; avoid storing results if Etterna is writing.
-            if file_hash(a.profile)!=profile_before or dependencies(a)!=global_dep:
+            if file_hash(a.profile)!=profile_before or (proof is None and dependencies(a)!=global_dep):
                 raise ValueError("profile or execution dependencies changed during run")
             _,current,_=group_signatures({"scores":[p for ck in batch for p in groups[ck]],
                    "charts":report["charts"],"replay_candidates":report.get("replay_candidates",{}),
-                   "chart_issues":report.get("chart_issues",{})},a.root)
+                   "chart_issues":report.get("chart_issues",{})},a.root,proof=proof)
             for ck in batch:
                 if current[ck]!=keys[ck]:raise ValueError("group inputs changed during replay")
                 rows={p["score_key"]:results[p["score_key"]] for p in groups[ck]}
-                if stable_group(rows):store.put("validated_group",digest([global_dep,keys[ck]]),rows)
+                if proof is None:
+                    if stable_group(rows):store.put("validated_group",digest([global_dep,keys[ck]]),rows)
+                # Experimental checkpoints publish only after final dependency validation.
             print(f"Profile: {len(results)}/{len(report['scores'])} scores",flush=True)
         metrics["pilot_seconds"]=round(time.perf_counter()-pilot_start,6)
         if file_hash(a.profile)!=profile_before or dependencies(a)!=global_dep:
             raise ValueError("profile or execution dependencies changed before publication")
-        _,final_keys,final_snap=group_signatures(report,a.root)
+        if proof is not None:proof.verify(strict=not fast)
+        _,final_keys,final_snap=group_signatures(report,a.root,proof=proof)
         if final_keys!=keys or final_snap!=snap:raise ValueError("group inputs changed before publication")
+        if proof is not None:
+            metrics["file_proof"]=dict(proof.stats)
+            with store.db:
+                for ck in dirty:
+                    rows={p["score_key"]:results[p["score_key"]] for p in groups[ck]}
+                    if stable_group(rows) or (diag and all(reusable(r,diagnostics=True) for r in rows.values())):
+                        store.db.execute("INSERT OR REPLACE INTO artifacts VALUES(?,?,?)",
+                            ("validated_group",digest([global_dep,keys[ck]]),json.dumps(rows,allow_nan=False,separators=(",",":"))))
+                    if experimental:
+                        for sk,row in rows.items():
+                            if sk in individual_keys and reusable(row,diagnostics=diag):
+                                store.db.execute("INSERT OR REPLACE INTO artifacts VALUES(?,?,?)",
+                                    ("validated_score",individual_keys[sk],json.dumps(row,allow_nan=False,separators=(",",":"))))
         ordered={p["score_key"]:results[p["score_key"]] for p in report["scores"]}
         result=summarize_results(ordered,full=True,lifts_disabled=osu_lifts_disabled(a.root))
         result["discovery_audit"]=report.get("discovery_audit")
@@ -183,6 +219,9 @@ def main():
     p.add_argument("--discovery",choices=("legacy","pack","deep"),default="legacy")
     p.add_argument("--source-dir",type=Path,action="append",default=[]);p.add_argument("--manifest",type=Path)
     p.add_argument("--reuse-groups",action="store_true",help="experimental strict whole-chart checkpoints")
+    p.add_argument("--reuse-scores",action="store_true",help="experimental independent score checkpoints")
+    p.add_argument("--reuse-diagnostics",action="store_true",help="reuse completed no-credit diagnostics with --reuse-scores")
+    p.add_argument("--fast-metadata",action="store_true",help="opt-in trust of unchanged file metadata for hash reuse")
     p.add_argument("--force",action="store_true");p.add_argument("--no-replay-cache",action="store_true")
     p.add_argument("--inventory-only",action="store_true")
     a=p.parse_args();a.root=a.root.resolve(strict=True)
