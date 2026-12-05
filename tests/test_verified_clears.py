@@ -79,6 +79,23 @@ class VerifiedClearTests(unittest.TestCase):
         for mod in ("Left","Right","NoHolds","FailImmediateContinue","FailOff","Shuffle","Mirror","unknown",None):
             self.assertFalse(mods_allowed(mod,"nomods"))
 
+    def test_audited_visual_modifiers_and_installed_skins(self):
+        from tracker.verified_clears import installed_audited_noteskins,rejected_modifier_tokens
+        profile="C1025, 50% Mini, Hidden, 90% HiddenOffset, Dark, Overhead, Bojosedit, StaticBG"
+        header="C1025,50%Mini,Hidden,90%HiddenOffset,Dark,Overhead,Bojosedit,StaticBG"
+        self.assertFalse(mods_allowed(profile,header))
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"NoteSkins/dance/Bojosedit").mkdir(parents=True)
+            (root/"NoteSkins/dance/NoHolds").mkdir()
+            skins=installed_audited_noteskins(root)
+            self.assertEqual(skins,("bojosedit",))
+            self.assertTrue(mods_allowed(profile,header,noteskins=skins))
+            self.assertFalse(mods_allowed("NoHolds",noteskins=("NoHolds",)))
+            self.assertFalse(mods_allowed("Clap",noteskins=skins))
+            self.assertEqual(rejected_modifier_tokens(profile,header),["Bojosedit"])
+            self.assertFalse(mods_allowed("Skinjosetterna",noteskins=skins))
+
     def test_public_pack_discovery_is_candidate_only(self):
         payload={"id":2320002,"beatmaps":[
             {"id":1,"beatmapset_id":2320002,"mode":"mania","cs":4,
