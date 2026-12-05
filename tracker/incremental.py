@@ -179,6 +179,7 @@ def run(a):
         _,final_keys,final_snap=group_signatures(report,a.root,proof=proof)
         if final_keys!=keys or final_snap!=snap:raise ValueError("group inputs changed before publication")
         if proof is not None:
+            proof.publish()
             metrics["file_proof"]=dict(proof.stats)
             with store.db:
                 for ck in dirty:
@@ -200,12 +201,26 @@ def run(a):
         result["incremental"]={"policy":"incremental_profile_v1","delta":{k:len(v) for k,v in delta.items()},
             "changed_scores":delta,"profile_sha256":profile_before,"dependencies":global_dep,
             "ordinary_rating_policy_changed":False,"group_reuse_enabled":a.reuse_groups and not a.force}
+        # Only a completely validated current report can feed credentials.
+        from .player_dan import aggregate
+        from .profile_view import make_view
+        from .incremental_credentials import evaluate_credentials
+        aggregation,metrics["aggregation_seconds"]=timed(aggregate,result)
+        (reform,registry),metrics["credential_seconds"]=timed(evaluate_credentials,a,result,store)
+        if file_hash(a.profile)!=profile_before or dependencies(a)!=global_dep:
+            raise ValueError("profile or dependencies changed during credential evaluation")
+        if proof is not None:proof.verify()
+        result["profile_view"]=make_view(result,aggregation,reform,registry)
+        if reform is not None:result["reform_audit"]=reform
+        if registry is not None:result["mania_hub_audit"]=registry
+        result["performance"].update(metrics)
+        result["performance"]["elapsed_seconds_before_write"]=round(time.perf_counter()-start,6)
         # Publish complete output first; retain checkpoint rows if cancelled.
         temp=a.output.with_name(a.output.name+".tmp")
         with temp.open("x",encoding="utf-8") as f:json.dump(result,f,ensure_ascii=True,allow_nan=False,separators=(",",":"))
         if a.output.exists():raise ValueError("output already exists")
         temp.replace(a.output)
-        store.replace_snapshot(str(a.profile),snap)
+        store.replace_snapshot(str(a.profile),snap,view=result["profile_view"])
     return result
 
 def main():
@@ -223,6 +238,8 @@ def main():
     p.add_argument("--reuse-diagnostics",action="store_true",help="reuse completed no-credit diagnostics with --reuse-scores")
     p.add_argument("--fast-metadata",action="store_true",help="opt-in trust of unchanged file metadata for hash reuse")
     p.add_argument("--force",action="store_true");p.add_argument("--no-replay-cache",action="store_true")
+    p.add_argument("--reform-catalog",type=Path);p.add_argument("--reform-sha256")
+    p.add_argument("--verified-references",type=Path);p.add_argument("--verified-practice",action="store_true")
     p.add_argument("--inventory-only",action="store_true")
     a=p.parse_args();a.root=a.root.resolve(strict=True)
     if not a.profile:
@@ -234,6 +251,12 @@ def main():
     a.workers=worker_count(a.workers)
     a.index=a.index.resolve();a.state=a.state.resolve();a.output=a.output.resolve()
     protected={a.profile,a.cache,a.engine}
+    if bool(a.reform_catalog)!=bool(a.reform_sha256):p.error("Reform catalog requires explicit trusted SHA256")
+    if a.reform_catalog:a.reform_catalog=a.reform_catalog.resolve(strict=True);protected.add(a.reform_catalog)
+    if a.verified_references:
+        a.verified_references=a.verified_references.resolve(strict=True)
+        if not a.verified_references.is_dir():p.error("verified reference directory required")
+        if any(x.is_relative_to(a.verified_references) for x in (a.index,a.state,a.output)):p.error("output/cache must be outside references")
     if a.manifest:a.manifest=a.manifest.resolve(strict=True);protected.add(a.manifest)
     if os.environ.get("MANIAHUB_THEORETICAL_RATE_ENGINE"):
         theory=Path(os.environ["MANIAHUB_THEORETICAL_RATE_ENGINE"]).resolve()
