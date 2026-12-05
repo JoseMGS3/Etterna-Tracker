@@ -1,0 +1,14 @@
+import { invoke } from "@tauri-apps/api/core";
+export const skills = ["Overall","Stream","Jumpstream","Handstream","Stamina","JackSpeed","Chordjack","Technical"] as const;
+export type Skill = typeof skills[number];
+export type Tab = "tracked" | "top" | "rated" | "dan" | "unrated";
+export type Sort = "date" | "msd" | "wife" | "ssr" | "dan";
+export type Side = "rc" | "ln";
+export interface Rating { calculated_raw: number|null; verified_clear_raw: number|null; final_raw: number|null; final_label: string|null; final_source: string|null }
+export interface Profile { schema: string; name: string; ratings: Record<Skill,number|null>; plays: number; active_days: number; selected_scores: number; final_ratings: Record<string,Rating>; published_at: string; freshness: string; metadata_coverage: number; native_rating_source: string }
+export interface Play { score_key: string; chart_key: string; title: string; artist: string|null; charter: string|null; difficulty: string|null; pack: string|null; date_time: string|null; rate: number; wife: number|null; msd: number|null; ssr: number|null; ssrs: Record<Skill,number|null>; dominant: Skill|null; rc: number|null; ln: number|null; dan: number|null; raw_dan: number|null; od: number|null; grade: string|null; status: string; reason: string|null; selected_sides: Side[]; dan_sides: Side[]; accuracy_v1: number|null; accuracy_v2: number|null; modifiers: string|null; variant_key: string|null; dan_audit: unknown }
+export interface Page { items: Play[]; total: number; limit: number; offset: number }
+export interface PlayQuery { tab: Tab; sort: Sort; direction: "asc"|"desc"; skill: Skill; side: Side; query: string; limit: number; offset: number }
+export const getProfile = () => invoke<Profile>("desktop_query",{command:"profile",args:{}});
+export const getPlays = (args: PlayQuery) => invoke<Page>("desktop_query",{command:"plays",args});
+export const getScore = (score_key:string) => invoke<Play>("desktop_query",{command:"score",args:{score_key}});
