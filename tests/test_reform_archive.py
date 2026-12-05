@@ -75,13 +75,13 @@ class ConversionTests(unittest.TestCase):
 
     def test_two_stage_is_diagnostic_only(self):
         a=[(0,0.49,None),(1,1.51,None),(2,4.49,None)]
-        b=[(0,0,None),(1,2,None),(2,4,None)]
-        self.assertFalse(fixed_rate_proof(a,b,1)["rounding_compatible"])
-        models=two_stage_diagnostic(a,b,1)
+        b=[(0,0,None),(1,2,None),(2,3,None)]
+        self.assertFalse(fixed_rate_proof(a,b,1.15)["rounding_compatible"])
+        models=two_stage_diagnostic(a,b,1.15)
         self.assertTrue(models)
         self.assertTrue(all(not m["credit_eligible"] and not m["historical_converter_corroborated"] for m in models))
-        self.assertFalse(two_stage_diagnostic(a,[(0,0,None),(2,2,None),(2,4,None)],1))
-        self.assertFalse(two_stage_diagnostic(a,[(0,0,None),(1,2,3),(2,4,None)],1))
+        self.assertFalse(two_stage_diagnostic(a,[(0,0,None),(2,2,None),(2,3,None)],1.15))
+        self.assertFalse(two_stage_diagnostic(a,[(0,0,None),(1,2,3),(2,3,None)],1.15))
 
     def test_catalog_hash_must_be_explicit(self):
         with TemporaryDirectory() as d:
