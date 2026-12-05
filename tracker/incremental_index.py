@@ -1,0 +1,159 @@
+"""Incremental file inventory and staged candidate lookup.
+
+An indexed key is a search hint, never historical replay evidence.
+SM/SSC native keys come from Etterna's cache; uncached SM/SSC geometry
+is inventoried but not assigned a guessed native key.
+"""
+from collections import Counter,defaultdict
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import re
+import time
+
+from .incremental_store import digest,stat_token,file_hash
+from .charts import Chart,normalize
+from .replay_discovery import KEY_POLICY,osu_key_candidates
+from .replay_osu_clock import sections
+
+EXT={".sm",".ssc",".osu"}
+KEY=re.compile(r"X[0-9a-f]{40}")
+
+def namespace():
+    base=Path(__file__).resolve().parent
+    return digest([(str(p.relative_to(base)),file_hash(p)) for p in sorted(base.rglob("*.py"))])
+
+def walk(root,errors):
+    # No reparse points/symlink traversal; os.walk reports inaccessible dirs.
+    def error(e):errors.append(str(e))
+    for base,dirs,files in os.walk(root,followlinks=False,onerror=error):
+        dirs[:]=sorted(d for d in dirs if not (Path(base)/d).is_symlink()
+                       and not getattr(Path(base)/d,"is_junction",lambda:False)())
+        for name in sorted(files):
+            p=Path(base)/name
+            if p.suffix.casefold() in EXT and not p.is_symlink():yield p
+
+def parse_file(p,token,isolated):
+    from .vendor import chart_loader as loader
+    sha=file_hash(p)
+    payload={"format":p.suffix.casefold()[1:],"native_keys":{},"difficulties":[]}
+    try:
+        if p.suffix.casefold()==".osu":
+            raw=p.read_bytes()
+            import hashlib
+            if hashlib.sha256(raw).hexdigest()!=sha:raise ValueError("OSU changed during read")
+            text=raw.decode("utf-8-sig")
+            fields=lambda name:dict((k.strip(),v.strip()) for k,v in (s.split(":",1) for s in sections(text).get(name,[]) if ":" in s))
+            g,d=fields("General"),fields("Difficulty")
+            payload["key_count"]=float(d.get("CircleSize","0")) if g.get("Mode")=="3" else None
+            if isolated and payload["key_count"]==4:
+                payload["native_keys"]=osu_key_candidates(text)
+            payload["isolated_osu"]=isolated
+        else:
+            data=loader.load_chart_file(p)
+            for c in data["charts"]:
+                # Inventory only; the native resolver selects the difficulty.
+                payload["difficulties"].append({k:c.get(k) for k in ("index","stepstype","difficulty","description")})
+    except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as exc:
+        payload["parse_error"]=str(exc)
+    if stat_token(p)!=token or file_hash(p)!=sha:raise ValueError("source changed during indexing")
+    return sha,payload
+
+def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=None):
+    if not 1<=workers<=4:raise ValueError("index workers must be 1..4")
+    start=time.perf_counter();root=Path(root).resolve(strict=True);ns=ns or namespace()
+    if not root.is_dir():raise ValueError("scan root must be directory")
+    native=native or {};seen=set();errors=[];stats=Counter()
+    def process(items,pool):
+        tasks=[]
+        for p in items:
+            if stop():raise KeyboardInterrupt()
+            try:
+                p=p.resolve(strict=True)
+                if not p.is_relative_to(root):raise ValueError("source outside root")
+                tok=stat_token(p)
+                isolated=p.suffix.casefold()==".osu" and sum(x.is_file() for x in p.parent.iterdir() if x.suffix.casefold()==".osu")==1
+                scope=digest([ns,isolated])
+                cached=store.file(p,tok,scope)
+                if cached and not strict:
+                    sha,payload=cached;stats["metadata_hits"]+=1
+                    tasks.append((p,tok,scope,(sha,payload),None))
+                else:
+                    stats["files_read"]+=1
+                    tasks.append((p,tok,scope,None,pool.submit(parse_file,p,tok,isolated)))
+            except (OSError,ValueError) as exc:errors.append(str(exc))
+        with store.db:
+            for p,tok,scope,cached,task in tasks:
+                if stop():raise KeyboardInterrupt()
+                try:
+                    sha,payload=cached if task is None else task.result()
+                    if stat_token(p)!=tok:raise ValueError("source changed before index publication")
+                    # Keep native cache hints separate from independently calculated OSU keys.
+                    hints=sorted(native.get(str(p),()))
+                    payload=dict(payload,native_cache_hints=hints)
+                    store.put_file(p,tok,sha,scope,payload,set(hints)|set(payload["native_keys"]))
+                    store.mark(root,p);seen.add(str(p));stats["files_seen"]+=1
+                    if payload.get("parse_error"):stats["parse_errors"]+=1
+                except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:errors.append(str(exc))
+    with store.job("inventory"),ThreadPoolExecutor(max_workers=workers) as pool:
+        batch=[]
+        for p in walk(root,errors):
+            if stop():raise KeyboardInterrupt()
+            batch.append(p)
+            if len(batch)>=64:process(batch,pool);batch=[]
+        if batch:process(batch,pool)
+        # Permission and race errors do not prove absence.
+        if not errors:
+            with store.db:store.finish_root(root,seen)
+    return {"root":str(root),"counts":dict(stats),"errors":errors,"complete":not errors,
+            "seconds":round(time.perf_counter()-start,6)}
+
+def native_hints(index):
+    out=defaultdict(set)
+    for key,entries in index.items():
+        for e in entries:
+            if e.stepstype.strip().casefold()=="dance-single" and not e.index_error:
+                out[str(Path(e.path).resolve())].add(key)
+    return out
+
+def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=False,workers=2,stop=lambda:False):
+    """Native cache remains authoritative for existing keys.
+    Exhaust each selected scope; do not stop at the first matching variant.
+    """
+    targets={s.chart_key for s in scores if s.chart_key not in index and KEY.fullmatch(s.chart_key)}
+    audit={"policy":"incremental_osu_candidates_v1","targets":len(targets),"scans":[],"errors":[]}
+    if not targets:return {},audit
+    songs=(Path(root)/"Songs").resolve()
+    packs={songs/s.pack for s in scores if s.chart_key in targets and s.pack and Path(s.pack).name==s.pack
+           and s.pack not in (".","..") and "/" not in s.pack and chr(92) not in s.pack}
+    scopes=[p.resolve() for p in sorted(packs) if p.is_dir() and p.resolve().is_relative_to(songs)]
+    if deep:scopes.extend([songs,*map(Path,extra_roots)])
+    ns=namespace();hints=native_hints(index)
+    for base in dict.fromkeys(scopes):
+        audit["scans"].append(scan(store,base,native=hints,workers=workers,stop=stop,ns=ns))
+    found=defaultdict(list)
+    for key in sorted(targets):
+        for p in store.lookup(key):
+            try:
+                if stop():raise KeyboardInterrupt()
+                if not any(p.is_relative_to(s.resolve()) for s in scopes):continue
+                if p.suffix.casefold()!=".osu":continue
+                if sum(x.is_file() for x in p.parent.iterdir() if x.suffix.casefold()==".osu")!=1:continue
+                raw=p.read_bytes();text=raw.decode("utf-8-sig")
+                matches=osu_key_candidates(text)
+                if key not in matches:continue
+                fields=dict((k.strip(),v.strip()) for k,v in (s.split(":",1) for s in sections(text).get("Metadata",[]) if ":" in s))
+                c=dict(normalizer(Chart(key,str(p),"","","beginner",1,fields.get("Title",""),fields.get("Artist",""),"dance-single")))
+                import hashlib
+                if c["file_sha256"]!=hashlib.sha256(raw).hexdigest():raise ValueError("candidate changed")
+                c.update(key_source=KEY_POLICY,key_independently_verified=True,
+                         discovery_lift_modes=matches[key],discovery_pack=p.parent.parent.name)
+                found[key].append(c)
+            except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as exc:
+                audit["errors"].append({"key":key,"path":str(p),"reason":str(exc)})
+    audit["matched_keys"]=len(found)
+    audit["unresolved_keys"]=sorted(targets-found.keys())
+    # Incomplete scans cannot certify a complete candidate set.
+    if audit["errors"] or any(not s["complete"] for s in audit["scans"]):
+        audit["withheld_keys"]=sorted(found);return {},audit
+    return dict(found),audit
