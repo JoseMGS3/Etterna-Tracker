@@ -54,7 +54,7 @@ presentation-only, not new proof of historical score eligibility.
   metadata fields, with a debounce. No search-engine dependency yet.
 
 These are preliminary components to validate in 6A–6C, not full 6D–6F completion.
-No fonts or Dan artwork from third parties bundled yet. Actual song covers,
+No third-party fonts bundled; local Dan artwork is described below. Actual song covers,
 further visual fidelity, evidence windows, and other insight cards follow.
 
 ## Agreed remaining product scope
@@ -103,3 +103,41 @@ Windows CI additionally builds the TypeScript/Vite frontend and cargo checks
 the Tauri shell, using a generated original icon. A successful compile is not
 proof that the window or the real profile works on the user's machine.
 Dependency lockfiles and installer are not yet finalized.
+
+## First real-window feedback
+
+The first local desktop window opened successfully according to the user.
+UI revision 2 uses the saved Wife3 SSRNormPercent (J4) for display, sort and
+grade, not raw WifeScore at the played judge. Raw Wife and JudgeScale remain
+in details. A Wife3 score played at J4 can use the original value if a usable
+normalization is absent; failed scores do not have a comparable normalized
+accuracy. Missing values stay null and sort last. Grade thresholds and all
+intermediate tiers follow native Grade.cpp (midgrades enabled).
+MSD/SSR colors follow Rebirth's native colorByMSD HSV formula, not a Dan palette.
+
+The header counts dated local 4K plays by calendar day, with earliest date
+as deterministic tie-break for peak day / longest consecutive-day streak.
+Avatar lookup follows the pinned native AssetsConfig and settings system:
+profile GUID in Save/<theme>_settings/assetsConfig.lua, parsed as text, never
+executed; only local PNG/JPEG files inside Assets/Avatars up to 2 MiB, with
+native fallback. The launcher passes the trusted native root for current
+avatar refresh independently of the score snapshot. Other formats and
+unusual custom theme paths are not supported yet.
+
+The compact sorted skill bars use the upstream My Stats shape and colors.
+Dan artwork is sourced locally or fetched from the pinned upstream on launch
+using the manifest of 185 4K files (~1.3 MB) and exact Git blob SHA verification.
+The files remain untracked locally; no claim is made about independent rights
+to redistribute course art. Badge text is the fallback for missing files.
+Artwork lookup preserves Tracker's existing integer-start labels without
+upstream's numeric display offset. Rice skill tags use actual validated
+tile evidence; 4K LN has only the LN family label, no invented subskill.
+Unrated reasons distinguish native invalidation, failed attempts, missing
+charts and no-credit diagnostics. The simplified footer shows local time of
+last publication and keeps coverage/freshness in the tooltip.
+
+The launcher detects an old desktop read model and rebuilds it once from
+the same matching Phase 5 report, without starting scoring engines; if the
+native profile changed, an incremental update is required first. All later
+launches reuse the read model. A narrow window stacks the sidebar above
+the feed, rather than letting it cover score metrics.
