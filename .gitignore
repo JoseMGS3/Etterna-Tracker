@@ -26,3 +26,5 @@ import-report*.json
 /frontend/src-tauri/target/
 /frontend/src-tauri/gen/
 /frontend/src-tauri/icons/
+
+/frontend/public/images/dans/
