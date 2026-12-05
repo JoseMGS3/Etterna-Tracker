@@ -14,6 +14,24 @@ export function ProgressionPage({revision,onOpen}:{revision:number;onOpen:(p:Pla
  const [data,setData]=useState<Progression|null>(null),[error,setError]=useState(""),[mode,setMode]=useState<"dan"|"native">("dan"),[range,setRange]=useState(0),[selected,setSelected]=useState<string[]>(["rice","ln"]),[hover,setHover]=useState<number|null>(null),[fixed,setFixed]=useState<number|null>(null),[interval,setInterval]=useState<[number,number]|null>(null),[preview,setPreview]=useState<[number,number]|null>(null),[rankAxis,setRankAxis]=useState("rice"),[contributions,setContributions]=useState<Contributions|null>(null),[contributionError,setContributionError]=useState("");
  const drag=useRef<{pointer:number;start:number;x:number;moved:boolean}|null>(null);
  function clearSelection(){drag.current=null;setHover(null);setFixed(null);setInterval(null);setPreview(null);setContributionError("")}
+ // A committed point/range must not trap hover after the user dismisses it.
+ // Keep the selection while using its related controls or opening a score.
+ useEffect(()=>{
+  if(fixed==null&&interval==null)return;
+  function dismiss(){if(drag.current)return;setFixed(null);setInterval(null);setHover(null);setPreview(null)}
+  function outside(e:MouseEvent){
+   if(!(e.target instanceof Element)||e.button!==0)return;
+   if(e.target.closest(".progress-chart, .progress-slider, .progress-selection-tools, .progress-legend, .progress-changes button, .progress-changes select, .progress-changes option, .modal-shade, [role='dialog']"))return;
+   dismiss();
+  }
+  function escape(e:KeyboardEvent){
+   if(e.key==="Escape"&&!document.querySelector(".modal-shade"))dismiss();
+  }
+  // Click rather than pointerdown: allow score-row actions to complete.
+  document.addEventListener("click",outside);
+  document.addEventListener("keydown",escape);
+  return()=>{document.removeEventListener("click",outside);document.removeEventListener("keydown",escape)};
+ },[fixed,interval]);
  useEffect(()=>{let active=true;setError("");clearSelection();getProgression().then(d=>{if(active)setData(d)},e=>{if(active)setError(String(e))});return()=>{active=false}},[revision]);
  const all=data?.[mode].points??[];
  const axes=mode==="dan"?danAxes:[...skills];
@@ -94,9 +112,9 @@ export function ProgressionPage({revision,onOpen}:{revision:number;onOpen:(p:Pla
  {Array.from({length:last===first?1:5},(_,i)=>{const t=first+(last-first)*i/4;return <text key={i} x={left+(right-left)*i/4} y={250} textAnchor={i===0?"start":i===4?"end":"middle"}>{new Date(t*86400000).toISOString().slice(0,10)}</text>})}
  {startPoint&&point&&<g pointerEvents="none"><rect x={X(startPoint)} y={top} width={Math.max(1,X(point)-X(startPoint))} height={bottom-top} fill="#e173a6" opacity={.15}/><line x1={X(startPoint)} x2={X(startPoint)} y1={top} y2={bottom} stroke="#e173a6" strokeWidth="1.5"/></g>}
  {selected.map(k=><path key={k} d={line(k)} fill="none" stroke={color(k)} strokeWidth={2.3} strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>)}
- {point&&<><line x1={X(point)} x2={X(point)} y1={top} y2={bottom} stroke="#ffffff50" strokeDasharray="4 3"/>{selected.map(k=>point.ratings[k]==null?null:<circle key={k} cx={X(point)} cy={Y(point.ratings[k]!)} r={4} fill={color(k)} stroke="#28222e" strokeWidth={1.5}/>)}</>}
+ {point&&(hover!=null||fixed!=null||bounds!=null)&&<><line x1={X(point)} x2={X(point)} y1={top} y2={bottom} stroke="#ffffff50" strokeDasharray="4 3"/>{selected.map(k=>point.ratings[k]==null?null:<circle key={k} cx={X(point)} cy={Y(point.ratings[k]!)} r={4} fill={color(k)} stroke="#28222e" strokeWidth={1.5}/>)}</>}
  </svg><input aria-label="Historical date" className="progress-slider" type="range" min={0} max={Math.max(0,points.length-1)} value={points.indexOf(point)} onChange={e=>{clearSelection();setFixed(Number(e.target.value))}}/>
- <div className="progress-selection-tools"><small>Click a date or drag across the chart to compare two dates.</small><label>From <input type="date" aria-label="Selection start" min={points[0].date} max={points[points.length-1].date} value={startPoint?.date??point?.date??""} onChange={e=>chooseDate(e.target.value,false)}/></label><label>To <input type="date" aria-label="Selection end" min={points[0].date} max={points[points.length-1].date} value={point?.date??""} onChange={e=>chooseDate(e.target.value,true)}/></label><button disabled={fixed==null&&interval==null&&!preview} onClick={clearSelection}>Clear selection</button></div></>}
+ <div className="progress-selection-tools"><small>Click a date or drag to compare two dates. Click outside or press Esc to release the selection.</small><label>From <input type="date" aria-label="Selection start" min={points[0].date} max={points[points.length-1].date} value={startPoint?.date??point?.date??""} onChange={e=>chooseDate(e.target.value,false)}/></label><label>To <input type="date" aria-label="Selection end" min={points[0].date} max={points[points.length-1].date} value={point?.date??""} onChange={e=>chooseDate(e.target.value,true)}/></label><button disabled={fixed==null&&interval==null&&!preview} onClick={clearSelection}>Clear selection</button></div></>}
  {point&&<div className="progress-readout"><div><b>{startPoint&&startPoint.date!==point.date?startPoint.date+" → "+point.date:point.date}</b><small>{startPoint?"End-of-day comparison":fixed!=null?"Selected date":"End of recorded day"}</small></div>{selected.map(k=>{const v=point.ratings[k],old=(startPoint??changed)?.ratings[k];return <div key={k}><small>{label(k)}</small><b style={{color:color(k)}}>{startPoint?fmt(old)+" → ":""}{fmt(v)}</b>{point.labels?.[k]&&<small>{point.labels[k]}</small>}{v!=null&&old!=null&&(startPoint||v!==old)&&<small className={v>old?"progress-gain":v<old?"progress-loss":""}>{v>old?"+":""}{(v-old).toFixed(2)}{startPoint?" in period":""}</small>}</div>})}</div>}
  <p className="muted foot">{mode==="dan"?("End-of-day reconstruction from validated ordinary clears. Verified course floors are shown in current cards only, not applied to past dates. "+data.dan.undated+" undated side clears excluded. "+(data.dan.terminal_matches_current?"Terminal calculated rating matches publication.":"Terminal comparison unavailable or differs.")):("Estimated end-of-day native-style SSR aggregation; not recorded historical profile snapshots. SSR version "+(data.native.calc_version??"unknown")+" inferred from latest eligible score; reference formula 527. "+data.native.undated+" undated records excluded. "+(data.native.terminal_matches_current?"Terminal values agree within 0.015.":"Terminal values may differ from saved profile ratings."))}</p>
  </section>
