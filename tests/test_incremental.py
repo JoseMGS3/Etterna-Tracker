@@ -29,7 +29,7 @@ class IncrementalTests(unittest.TestCase):
 
     def test_cold_warm_changed_removed_and_alias(self):
         with TemporaryDirectory() as d:
-            root=Path(d)/"Songs";root.mkdir()
+            root=canonical_path(Path(d))/"Songs";root.mkdir()
             osu=root/"a.osu";osu.write_text("one")
             sm=root/"b.sm";sm.write_text("two")
             with Store(Path(d)/"index.db") as s,patch("tracker.incremental_index.parse_file",side_effect=fake_parser) as parse:
@@ -55,7 +55,7 @@ class IncrementalTests(unittest.TestCase):
 
     def test_long_paths_are_indexed_and_reused(self):
         with TemporaryDirectory() as d:
-            root=Path(d)/"Songs";root.mkdir()
+            root=canonical_path(Path(d))/"Songs";root.mkdir()
             parent=root/("pack_"+"a"*90)/("song_"+"b"*90)
             p=parent/("difficulty_"+"c"*90+".osu")
             self.assertGreater(len(str(p)),260)
@@ -80,7 +80,7 @@ class IncrementalTests(unittest.TestCase):
 
     def test_cancel_does_not_remove_unseen(self):
         with TemporaryDirectory() as d:
-            root=Path(d)/"Songs";root.mkdir()
+            root=canonical_path(Path(d))/"Songs";root.mkdir()
             p=root/"a.osu";p.write_text("x")
             with Store(Path(d)/"index.db") as s,patch("tracker.incremental_index.parse_file",side_effect=fake_parser):
                 scan(s,root,ns="n")
@@ -105,7 +105,7 @@ class IncrementalTests(unittest.TestCase):
 
     def test_group_signatures_track_rate_replay_arrival_and_source(self):
         with TemporaryDirectory() as d:
-            root=Path(d)
+            root=canonical_path(Path(d))
             for name in ("Replays","ReplaysV2","InputData"):(root/"Save"/name).mkdir(parents=True)
             chart=root/"song.osu";chart.write_text("abc")
             play={"score_key":"S1","chart_key":KEY,"rate":1.}
