@@ -1,0 +1,55 @@
+"""Development launcher: reuse one local read model and existing phase 5 outputs."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+def main():
+    repo=Path(__file__).resolve().parents[1]
+    home=Path.home()
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--root",type=Path,default=home/"Desktop/a/Etterna")
+    p.add_argument("--profile",type=Path)
+    p.add_argument("--index",type=Path,default=home/"mh-audit-20261203_193151/phase5j-validation-20261205_005908_870815/inventory.db")
+    p.add_argument("--report",type=Path)
+    p.add_argument("--db",type=Path,default=repo/"pruebasgpt/cache/desktop-ui.db")
+    p.add_argument("--prepare-only",action="store_true")
+    p.add_argument("--refresh",action="store_true",help="Rebuild the read model from a matching published Phase 5 report")
+    p.add_argument("--install",action="store_true",help="Install/update frontend development dependencies")
+    a=p.parse_args()
+    root=a.root.resolve()
+    profile=(a.profile or root/"Save/LocalProfiles/00000002/Etterna.xml").resolve()
+    db=a.db.resolve()
+    env=dict(os.environ,PYTHONIOENCODING="utf-8")
+    def run(cmd,cwd=repo):
+        print(">",subprocess.list2cmdline([str(x) for x in cmd]),flush=True)
+        subprocess.run([str(x) for x in cmd],cwd=cwd,env=env,check=True)
+    if not db.is_file() or a.refresh or a.prepare_only:
+        report=a.report or a.index.parent/"reports/profile-fast.json"
+        if not report.is_file() and a.report is None:
+            name="ManiaHub_Fase5J_Validacion_20261205_005908_870815.zip"
+            for option in (repo/"pruebasgpt/referencias"/name,repo/"pruebasgpt"/name,home/"Desktop"/name):
+                if option.is_file():report=option;break
+        run([sys.executable,"-m","tracker.desktop_api","prepare","--root",root,"--profile",profile,
+             "--index",a.index,"--report",report,"--db",db])
+    else:
+        print("Reusing last published desktop read model:",db,flush=True)
+    run([sys.executable,"-m","tracker.desktop_api","query","--db",db,"profile"])
+    if a.prepare_only:return
+    front=repo/"frontend"
+    npm=shutil.which("npm.cmd" if os.name=="nt" else "npm")
+    if not npm or not shutil.which("cargo") or not shutil.which("node"):
+        raise RuntimeError("Desktop development requires Node 22+, npm, Rust/Cargo and Windows MSVC build tools / WebView2")
+    run([sys.executable,front/"tools/icon.py"])
+    if a.install or not (front/"node_modules/@tauri-apps/cli").is_dir():
+        run([npm,"install","--no-audit","--no-fund"],front)
+    env.update(ETTERNA_TRACKER_PYTHON=str(Path(sys.executable).resolve()),ETTERNA_TRACKER_REPO=str(repo),ETTERNA_TRACKER_DB=str(db))
+    run([npm,"run","tauri","--","dev"],front)
+
+if __name__=="__main__":
+    try:main()
+    except (OSError,RuntimeError,ValueError,subprocess.CalledProcessError) as e:
+        print("ERROR:",e,file=sys.stderr)
+        raise SystemExit(1)
