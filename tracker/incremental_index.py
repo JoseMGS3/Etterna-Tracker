@@ -26,7 +26,7 @@ def namespace():
 def index_namespace():
     base=Path(__file__).resolve().parent
     files=[base/p for p in ("incremental_index.py","incremental_store.py","charts.py",
-          "replay_discovery.py","replay_osu_clock.py","replay_geometry.py","replay_clock.py")]
+          "replay_discovery.py","replay_osu_clock.py","replay_geometry.py","replay_clock.py","sm_chartkey.py")]
     files.extend(sorted((base/"vendor").rglob("*.py")))
     return digest([(str(p.relative_to(base)),file_hash(p)) for p in files])
 
@@ -72,6 +72,8 @@ def parse_file(p,token,isolated):
             payload["isolated_osu"]=isolated
         else:
             data=loader.load_chart_file(io_path(p))
+            from .sm_chartkey import candidates
+            payload["sm_candidate_keys"],payload["sm_candidate_errors"]=candidates(data)
             for c in data["charts"]:
                 # Inventory only; the native resolver selects the difficulty.
                 payload["difficulties"].append({k:c.get(k) for k in ("index","stepstype","difficulty","description")})
@@ -80,12 +82,12 @@ def parse_file(p,token,isolated):
     if stat_token(p)!=token or file_hash(p)!=sha:raise ValueError("source changed during indexing")
     return sha,payload
 
-def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=None):
+def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=None,canonical_hints_ready=False):
     if not 1<=workers<=4:raise ValueError("index workers must be 1..4")
     start=time.perf_counter();root=canonical_path(root);ns=ns or index_namespace()
     if not io_path(root).is_dir():raise ValueError("scan root must be directory")
     seen=set();errors=[];stats=Counter()
-    if native is not None:
+    if native is not None and not canonical_hints_ready:
         canonical_hints=defaultdict(set)
         for path,keys in native.items():
             canonical_hints[str(canonical_path(path,strict=False))].update(keys)
@@ -117,8 +119,14 @@ def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=No
                     # Keep native cache hints separate from independently calculated OSU keys.
                     hints=sorted(native.get(str(p),())) if native is not None else payload.get("native_cache_hints",[])
                     payload=dict(payload,native_cache_hints=hints)
+                    smkeys=set(payload.get("sm_candidate_keys",{}))
+                    if smkeys:
+                        stats["sm_reconstructed_keys"]+=len(smkeys)
+                        stats["sm_matching_native_keys"]+=len(smkeys&set(hints))
+                        stats["sm_unconfirmed_keys"]+=len(smkeys-set(hints))
+                    stats["sm_unsupported_difficulties"]+=len(payload.get("sm_candidate_errors",{}))
                     if task is not None or cached[1]!=payload:
-                        store.put_file(p,tok,sha,scope,payload,set(hints)|set(payload["native_keys"]))
+                        store.put_file(p,tok,sha,scope,payload,set(hints)|set(payload["native_keys"])|smkeys)
                     store.mark(root,p);seen.add(str(p));stats["files_seen"]+=1
                     if payload.get("parse_error"):stats["parse_errors"]+=1
                 except (OSError,ValueError,TypeError,KeyError,ArithmeticError,IndexError) as exc:errors.append(str(exc))
@@ -160,21 +168,41 @@ def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=
             p=songs/s.pack
             if io_path(p).is_dir() and canonical_path(p).is_relative_to(songs):target_packs[s.chart_key].add(canonical_path(p))
     scopes=sorted({p for packs in target_packs.values() for p in packs})
-    if deep:scopes.extend([songs,*map(Path,extra_roots)])
+    if deep:
+        scopes=[]
+        for p in [songs,*map(Path,extra_roots)]:
+            p=canonical_path(p)
+            if any(p.is_relative_to(base) for base in scopes):continue
+            scopes=[base for base in scopes if not base.is_relative_to(p)]
+            scopes.append(p)
     ns=index_namespace();hints=native_hints(index)
     for base in dict.fromkeys(scopes):
-        audit["scans"].append(scan(store,base,native=hints,workers=workers,stop=stop,ns=ns))
+        audit["scans"].append(scan(store,base,native=hints,workers=workers,stop=stop,ns=ns,canonical_hints_ready=True))
     found=defaultdict(list)
+    audit["sm_candidates_unconfirmed"]=[]
     for key in sorted(targets):
         for p in store.lookup(key):
             try:
                 if stop():raise KeyboardInterrupt()
                 allowed=scopes if deep else target_packs[key]
                 if not any(p.is_relative_to(canonical_path(s,strict=False)) for s in allowed):continue
-                if p.suffix.casefold()!=".osu":continue
+                if p.suffix.casefold()!=".osu":
+                    row=store.db.execute("SELECT sha,payload FROM files WHERE path=?",(str(p),)).fetchone()
+                    if row:
+                        import json
+                        candidate=json.loads(row[1]).get("sm_candidate_keys",{}).get(key)
+                        if candidate and file_hash(p)==row[0]:
+                            audit["sm_candidates_unconfirmed"].append({"chart_key":key,"path":str(p),"sha256":row[0],"indices":candidate,"credit_eligible":False})
+                    continue
                 if sum(x.is_file() for x in p.parent.iterdir() if x.suffix.casefold()==".osu")!=1:continue
                 raw=p.read_bytes();text=raw.decode("utf-8-sig")
-                matches=osu_key_candidates(text)
+                import json,hashlib
+                row=store.db.execute("SELECT sha,payload FROM files WHERE path=?",(str(p),)).fetchone()
+                # Reuse independently calculated key only for byte-identical
+                # source in this completed index scan; no historical inference.
+                if not row or hashlib.sha256(raw).hexdigest()!=row[0]:
+                    raise ValueError("source differs from current inventory")
+                matches=json.loads(row[1]).get("native_keys",{})
                 if key not in matches:continue
                 fields=dict((k.strip(),v.strip()) for k,v in (s.split(":",1) for s in sections(text).get("Metadata",[]) if ":" in s))
                 c=dict(normalizer(Chart(key,str(io_path(p) if os.name=="nt" and len(str(p))>=248 else p),"","","beginner",1,fields.get("Title",""),fields.get("Artist",""),"dance-single")))
