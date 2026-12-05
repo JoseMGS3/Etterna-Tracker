@@ -45,6 +45,11 @@ def main():
     run([sys.executable,front/"tools/icon.py"])
     if a.install or not (front/"node_modules/@tauri-apps/cli").is_dir():
         run([npm,"install","--no-audit","--no-fund"],front)
+    # Reuse one local build cache, limit compilation memory and disk use.
+    env.setdefault("CARGO_TARGET_DIR",str(repo/"pruebasgpt/cache/desktop-target"))
+    env.setdefault("CARGO_BUILD_JOBS","2")
+    env.setdefault("CARGO_PROFILE_DEV_DEBUG","0")
+    env.setdefault("CARGO_INCREMENTAL","0")
     env.update(ETTERNA_TRACKER_PYTHON=str(Path(sys.executable).resolve()),ETTERNA_TRACKER_REPO=str(repo),ETTERNA_TRACKER_DB=str(db))
     run([npm,"run","tauri","--","dev"],front)
 
