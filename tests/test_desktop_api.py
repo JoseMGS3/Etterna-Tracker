@@ -71,7 +71,10 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(result["plays"],1)
             view=dispatch(path,"profile",{})
             self.assertEqual(view["name"],"Test player")
-            self.assertEqual(view["ui_revision"],4)
+            self.assertEqual(view["ui_revision"],5)
+            history=dispatch(path,"progression",{})
+            self.assertEqual(history["dan"]["points"],[])
+            self.assertEqual(history["native"]["points"],[])
             self.assertEqual(dispatch(path,"charts",{})["total"],0)
             self.assertEqual(view["insights"]["rhythm"]["hours"][10],1)
             self.assertEqual(view["insights"]["judgements"]["plays"],0)
@@ -183,5 +186,23 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(library_query(db,{"played":"unplayed","sort":"plays"})["items"][0]["chart_id"],cid)
             self.assertEqual(history_query(db,{"chart_id":cid})["total"],0)
             db.close()
+
+    def test_progression_native_prefix(self):
+        from types import SimpleNamespace
+        from tracker.desktop_progression import native_history,native_aggregate,dan_history
+        from tracker.ssr import SKILLSETS
+        self.assertEqual(native_aggregate([]),0)
+        self.assertGreater(native_aggregate([25,25]),native_aggregate([25]))
+        def score(key,chart,stamp,rating,acc=.95,rate=1,version=527,valid=True,nocc=True):
+            return SimpleNamespace(score_key=key,chart_key=chart,date_time=stamp,rate=rate,calc_version=version,
+                ssr_norm_percent=acc,stored_ssrs={k:rating for k in SKILLSETS},valid=valid,no_chord_cohesion=nocc,grade="Tier10")
+        scores=[score("a","A","2026-01-01 10:00:00",20),score("b","A","2026-01-02 10:00:00",25,.98),
+                score("c","B","2026-01-03 10:00:00",23),score("d","B","2026-01-04 10:00:00",40,.99,valid=False)]
+        history=native_history(scores,{"A":[],"B":[]},{k:None for k in SKILLSETS})
+        self.assertEqual(history["calc_version"],527)
+        self.assertEqual([p["selected"] for p in history["points"]],[1,1,2,1])
+        self.assertGreater(history["points"][1]["ratings"]["Overall"],history["points"][0]["ratings"]["Overall"])
+        self.assertEqual(history["points"][1]["changes"],[{"score_key":"b"}])
+        self.assertEqual(dan_history({"candidate_clears":[],"ratings":{"rc":None,"ln":None}}, {})["points"],[])
 
 if __name__=="__main__":unittest.main()

@@ -33,7 +33,7 @@ def main():
     if db.is_file():
         with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as conn:
             row=conn.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
-            upgrade=not row or json.loads(row[0]).get("ui_revision")!=4
+            upgrade=not row or json.loads(row[0]).get("ui_revision")!=5
         conn.close()
     if not db.is_file() or a.refresh or a.prepare_only or upgrade:
         report=a.report or a.index.parent/"reports/profile-fast.json"

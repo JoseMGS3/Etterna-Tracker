@@ -25,3 +25,7 @@ export interface ChartPage {items:Chart[];total:number;limit:number;offset:numbe
 export const getCharts=(args:{query:string;skill:Skill;played:string;sort:string;direction:string;limit:number;offset:number})=>invoke<ChartPage>("desktop_query",{command:"charts",args});
 export const getHistory=(chart_id:string,sort:string,offset:number)=>invoke<Page>("desktop_query",{command:"history",args:{chart_id,sort,offset,limit:20}});
 export const getArt=(chart_id:string,size:"small"|"large")=>invoke<string|null>("desktop_query",{command:"artwork",args:{chart_id,size}});
+
+export interface HistoryPoint {date:string;ratings:Record<string,number|null>;labels?:Record<string,string|null>;changes:{score_key:string;side?:Side;replaces_score_key?:string|null}[];selected:number;added?:number}
+export interface Progression {dan:{points:HistoryPoint[];undated:number;terminal_matches_current:boolean;policy:string;current:Record<string,Rating>};native:{points:HistoryPoint[];undated:number;calc_version:number|null;reference_calc_version:number;terminal_delta:Record<string,number|null>;terminal_matches_current:boolean;current:Record<string,number|null>;eligible_dated_scores:number;policy:string}}
+export const getProgression=()=>invoke<Progression>("desktop_query",{command:"progression",args:{}});

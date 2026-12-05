@@ -301,3 +301,29 @@ map diamond, credited-play circle, change-only connector, tier colors and
 hover labels. Tracker's integer-start Dan labels and unshifted native credit
 values remain authoritative; the upstream centered axis/display offset is
 not applied. No database migration or scoring changes.
+
+## Phase 6G — historical progression (desktop revision 5)
+
+A separate Progression page has Dan and native profile rating (MSD) modes,
+current rating cards, selectable axes, 30/90/365-day/all ranges, daily
+hover/keyboard slider, and links to changed selected scores. Uses compact
+historical points published once in a separate SQLite meta record.
+Dan uses player_dan.progression (all dated candidate clears, fixed final
+source family policy, existing terminal parity assertion); current verified
+course floors are deliberately not backdated. Daily changed selections are
+not causal per-play rating deltas.
+
+Native history is a retrospective estimate from dated, complete saved SSRs
+for loaded 4K chart keys, with prefix PB selection and current-style top two
+per chart, conservative explicit validity/non-CC, one inferred calc version
+(latest eligible dated score), and Etterna's pinned MinaCalcHelpers
+aggregate_skill (erfc, eleven iterations, 1.05 multiplier; float precision
+approximation), then mean of seven axes. Source: pinned Etterna
+ScoreManager.cpp CalcPlayerRating / SetTopScores / SortTopSSRPtrs and
+MinaCalcHelpers.h. Unlike native GetPlayerRatingOverTime, it does not use
+only present-day PBs to describe the past. It cannot recover deleted scores,
+past calc versions, past installed chart inventory, native tie insertion
+order or former validity flags. Stored GeneralData current rating remains
+authoritative; terminal difference is reported rather than forced to agree.
+No engine replay, no rating policy change. Actual historical snapshots and
+runtime/performance validation remain future work.
