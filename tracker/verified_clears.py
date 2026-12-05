@@ -279,9 +279,18 @@ def rejudge(path,index,shape,entry,trial,score,timeline,judge):
         timeline=canonicalize_cross_lane_order(timeline)
     validate_full_markers(timeline,geometry)
     clock=clock_residuals(timeline,geometry.anchors,mine_rows=geometry.mines,lift_rows=geometry.lifts)
+    # Reproduce the ordinary result first: independently validate the
+    # exact source and input history before any reference-OD judgment.
+    baseline=prepare_request(timeline,geometry.notes,trial["od"],clock,
+                             chart_category=trial["chart_category"],profile_modifiers=score.modifiers)
+    ordinary=judge.judge(baseline)
+    for key in ("counts","total_judgments","accuracy_mode","accuracy_percent",
+                "accuracy_v1_percent","accuracy_v2_percent","rate","od"):
+        if ordinary.get(key)!=trial["simulation"].get(key):
+            raise ValueError("ordinary simulation not reproduced:"+key)
     req=prepare_request(timeline,geometry.notes,entry["reference_od"],clock,
                         chart_category="rice" if entry["side"]=="rc" else "ln",profile_modifiers=score.modifiers)
-    sim=judge.judge(req)
+    sim=ordinary if req==baseline else judge.judge(req)
     return sim,clock
 
 
@@ -337,7 +346,8 @@ def evaluate(report,root,profile,roots,refs,judge):
                            "local_etterna_equivalent" if relation=="local_simfile_geometry" else "registered_osu_geometry")
                     if scope=="unconfirmed_catalog_candidate":
                         c["status"]="candidate_clear" if c["status"]=="verified_clear" else "candidate_near_clear"
-                    results.append(dict(c,verified_registry_credential=scope!="unconfirmed_catalog_candidate",score_key=key,chart_key=t["chart_key"],variant_key=variant,
+                    results.append(dict(c,verified_registry_credential=(scope!="unconfirmed_catalog_candidate" and c["status"]=="verified_clear"),
+                        ordinary_simulation_reproduced=True,score_key=key,chart_key=t["chart_key"],variant_key=variant,
                         played_rate=t["rate"],ordinary_od=t["od"],reference_od=e["reference_od"],
                         reference_hp=e["reference_hp"],native_hp=shape.hp,source_sha256=t["file_sha256"],
                         input_sha256=replay_sha,beatmap_id=e["beatmap_id"],course_name=e["name"],
