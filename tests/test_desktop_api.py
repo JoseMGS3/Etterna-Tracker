@@ -71,7 +71,11 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(result["plays"],1)
             view=dispatch(path,"profile",{})
             self.assertEqual(view["name"],"Test player")
-            self.assertEqual(view["ui_revision"],5)
+            self.assertEqual(view["ui_revision"],6)
+            credentials=dispatch(path,"clears",{})
+            self.assertFalse(credentials["reform"]["evaluated"])
+            self.assertFalse(credentials["registry"]["evaluated"])
+            self.assertTrue(credentials["registry"]["groups"])
             history=dispatch(path,"progression",{})
             self.assertEqual(history["dan"]["points"],[])
             self.assertEqual(history["native"]["points"],[])
@@ -204,5 +208,37 @@ class DesktopReadModelTests(unittest.TestCase):
         self.assertGreater(history["points"][1]["ratings"]["Overall"],history["points"][0]["ratings"]["Overall"])
         self.assertEqual(history["points"][1]["changes"],[{"score_key":"b"}])
         self.assertEqual(dan_history({"candidate_clears":[],"ratings":{"rc":None,"ln":None}}, {})["points"],[])
+
+    def test_clears_unification_and_registry_separation(self):
+        from tracker.desktop_clears import clears_view
+        from tracker.verified_clears import credit
+        from tracker.profile_view import compose
+        base={"kind":"course","skillset":None,"level":"alpha","bar":.96,"played_rate":1.,
+              "required_rate":1.,"ordinary_simulation_reproduced":True,
+              "registry_membership_inferred":False,"player_dan_credit":None}
+        v1=dict(base,archive_version="V1",score_key="a",reference_id="one",status="local_archive_clear",accuracy=.97,course_raw_dan=11.07)
+        v2=dict(base,archive_version="V2",score_key="b",reference_id="two",status="local_archive_near_clear",accuracy=.95,course_raw_dan=10.71)
+        def registry(key,bid,level,acc,registration,scope,verified):
+            row=dict(credit({"kind":"course","side":"rc","level":level},acc),kind="course",side="rc",score_key=key,
+                     beatmap_id=bid,registration=registration,credential_scope=scope,ordinary_simulation_reproduced=True,
+                     player_dan_credit=None,verified_registry_credential=verified)
+            if not verified:row["status"]="candidate_clear"
+            return row
+        verified=registry("a",2259544,"alpha",.97,"upstream_registry","local_etterna_equivalent",True)
+        candidate=registry("b",999,"beta",.99,"public_pack_candidate","unconfirmed_catalog_candidate",False)
+        reform={"local_attempts":[v1,v2],"matches":[],"pending":[]}
+        hub={"all_qualifying_attempts":[verified,candidate],"pending":[]}
+        final=compose({"rc":None,"ln":None},reform,hub)
+        view=clears_view({"reform_audit":reform,"mania_hub_audit":hub},[{"score_key":"a","title":"Map"}],final,"2026-01-01")
+        g=view["reform"]["groups"][0]
+        self.assertEqual(g["status"],"local_archive_clear")
+        self.assertEqual(g["versions"],["V1","V2"])
+        self.assertEqual(g["best"]["score_key"],"a")
+        self.assertEqual(g["best"]["title"],"Map")
+        self.assertEqual(view["registry"]["headline"]["rice"]["highest_clear"],"alpha")
+        self.assertEqual(view["registry"]["clear_credentials"],1)
+        self.assertEqual(next(g for g in view["registry"]["groups"] if g["category"]=="rice" and g["level"]=="beta")["status"],"candidate_clear")
+        self.assertEqual(view["final"],final)
+        self.assertFalse(view["registry"]["catalog_complete"])
 
 if __name__=="__main__":unittest.main()

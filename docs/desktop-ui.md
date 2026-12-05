@@ -327,3 +327,24 @@ order or former validity flags. Stored GeneralData current rating remains
 authoritative; terminal difference is reported rather than forced to agree.
 No engine replay, no rating policy change. Actual historical snapshots and
 runtime/performance validation remain future work.
+
+## Phase 6H — independent Verified Clears (desktop revision 6)
+
+The Clears page publishes a compact read-only projection of the matching
+Phase 5 report's reform_audit and mania_hub_audit. No download, rejudge,
+credential grant or change to ordinary ratings/history. Reform calls the
+canonical unify function: one row per category/level, clear ahead of near,
+best attempt plus all original V1/V2 evidence. Matched noncredit attempts
+and pending reasons remain visible. Full historical catalog is not
+embedded in the report; absent Reform tiers are not invented. Mania Hub
+shows pinned known references and actual loaded reference metadata plus
+qualifying/pending evidence, verifies presentation rows against existing
+credit() and preserves local-equivalence and candidate provenance.
+Candidate status never counts as verified; unavailable and no qualifying
+evidence are distinct from failed. Public/private catalog coverage is
+incomplete. Current calculated/floor/final values come from the published
+profile, not recalculation in the UI. Category/status/search filters,
+expandable references and attempts, official-reference accuracy/bar/OD/HP,
+course credit, played and required rates, source labels, and score-modal
+links. No exact visual parity claim; validate against the user's actual
+Phase 5J report and local window.

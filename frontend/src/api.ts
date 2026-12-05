@@ -29,3 +29,10 @@ export const getArt=(chart_id:string,size:"small"|"large")=>invoke<string|null>(
 export interface HistoryPoint {date:string;ratings:Record<string,number|null>;labels?:Record<string,string|null>;changes:{score_key:string;side?:Side;replaces_score_key?:string|null}[];selected:number;added?:number}
 export interface Progression {dan:{points:HistoryPoint[];undated:number;terminal_matches_current:boolean;policy:string;current:Record<string,Rating>};native:{points:HistoryPoint[];undated:number;calc_version:number|null;reference_calc_version:number;terminal_delta:Record<string,number|null>;terminal_matches_current:boolean;current:Record<string,number|null>;eligible_dated_scores:number;policy:string}}
 export const getProgression=()=>invoke<Progression>("desktop_query",{command:"progression",args:{}});
+
+export interface ClearAttempt {score_key:string|null;score_available:boolean;reference_id:string;name:string|null;title:string|null;date_time:string|null;art_id:string|null;version:string|null;status:string;accuracy:number|null;bar:number|null;credit:number|null;rate:number|null;required_rate:number|null;relative_rate:number|null;reference_od:number|null;reference_hp:number|null;ordinary_od:number|null;currency:string|null;scope:string|null;relation:string|null;registration:string|null;reason:string|null;registry_verified:boolean}
+export interface ClearReference {id:string;name:string;version:string|null;registration:string|null;loaded:boolean|null;reference_od:number|null}
+export interface ClearGroup {category:string;level:string;status:string;attempts:ClearAttempt[];references:ClearReference[];best:ClearAttempt|null;versions?:string[];clear_versions?:string[]}
+export interface ClearSection {evaluated:boolean;catalog_complete:boolean;groups:ClearGroup[];pending:ClearAttempt[];issues:string[];headline:Record<string,{highest_clear:string|null;higher_near_clear:string|null}>;unique_clear_scores?:number;clear_credentials?:number}
+export interface Clears {reform:ClearSection;registry:ClearSection;final:Record<string,Rating>;published_at:string}
+export const getClears=()=>invoke<Clears>("desktop_query",{command:"clears",args:{}});
