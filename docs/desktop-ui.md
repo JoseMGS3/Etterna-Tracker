@@ -348,3 +348,15 @@ expandable references and attempts, official-reference accuracy/bar/OD/HP,
 course credit, played and required rates, source labels, and score-modal
 links. No exact visual parity claim; validate against the user's actual
 Phase 5J report and local window.
+
+### Progression selection feedback
+
+Click locks an end-of-recorded-day point; pointer drag in either direction
+selects a comparison interval, with highlighted extent and endpoint values
+plus deltas for enabled axes. Date inputs snap to the next recorded point
+(or the last available point); clear selection restores hover. Period events
+cover (start day, end day] to match the difference between closing ratings.
+Point events cover that day. Rename selected side clears to eligible chart
+contributions and selected clear changes to new/improved Dan contributions;
+these are family winners before the rating window, not official course clears
+or attribution of rating gains. Frontend-only change, no cache revision.
