@@ -209,12 +209,20 @@ The user's three Mania Hub reference screenshots define the modal layout.
 Use one shared score detail component, not three independent implementations.
 Retain the large faded chart-art header, close control, chart metadata,
 compact score summary, color-coded judgment row and tabs Score / Map info /
-Scores. Preserve the originating list context and selected Dan family.
+Scores. Preserve the originating list context, selected Rated skill and selected Dan family.
 
 - Tracked: full-width score summary; no supplemental right-hand panel.
 - Rated: same score summary plus a right-hand Skill Rating panel showing
-  the selected score's native SSR by skillset, sorted descending, with
-  the dominant/selected skill clearly distinguished and numeric bars.
+  the selected score's native SSR by skillset. The large Skill Rating value
+  and its label MUST follow the skill selected in the originating Rated plays
+  filter (Overall, Stream, Jumpstream, Handstream, Stamina, JackSpeed,
+  Chordjack or Technical): use play.ssrs[selectedSkill], exactly the same
+  metric as the Rated list, never the highest/dominant skill as a substitute.
+  Preserve the selected skill when opening a score, regardless of sort order.
+  The seven individual skillset bars remain sorted descending, with the
+  selected skill highlighted where present; Overall is a summary, not an
+  eighth pattern bar. Missing selected SSR is unavailable, not zero or a
+  fallback to Overall/MSD. Chart MSD is a separate difficulty metric.
 - Dan: same score summary plus a right-hand Dan Credit panel comparing
   chart difficulty and actual credited contribution on the selected family,
   with the existing Dan labels/art and a local ladder/range marker. Do not
