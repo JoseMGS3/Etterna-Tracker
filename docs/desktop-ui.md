@@ -104,8 +104,7 @@ Map art is deferred to 6I (chart library/details): shared on-demand compressed
 thumbnail cache, lazy loading and bounded disk usage; evaluate performance in
 6L. No art-cache implementation requested in 6F.
 Dan Progression is a separate page. Verified Clears is separate, not a sidebar
-card; Reform V1/V2 unified, Mania Hub independently identified. Charts, replay
-viewer, live incremental update, settings, packaging and end-to-end performance
+card; Reform V1/V2 unified, Mania Hub independently identified. Charts, live incremental update, settings, packaging and end-to-end performance
 benchmarks remain later work. API contracts for these additional pages will
 be added along with their respective features.
 
@@ -203,3 +202,53 @@ simulation under alternate rules. Misses are per 1,000 judgment events
 duplication or diagnostic replay evidence. Undefined metrics remain null.
 The launcher upgrades revision 2 once using the matching Phase 5 report.
 Tall sidebars scroll naturally with the feed.
+
+## Phase 6I — chart library, score details and local artwork (approved UI scope)
+
+The user's three Mania Hub reference screenshots define the modal layout.
+Use one shared score detail component, not three independent implementations.
+Retain the large faded chart-art header, close control, chart metadata,
+compact score summary, color-coded judgment row and tabs Score / Map info /
+Scores. Preserve the originating list context and selected Dan family.
+
+- Tracked: full-width score summary; no supplemental right-hand panel.
+- Rated: same score summary plus a right-hand Skill Rating panel showing
+  the selected score's native SSR by skillset, sorted descending, with
+  the dominant/selected skill clearly distinguished and numeric bars.
+- Dan: same score summary plus a right-hand Dan Credit panel comparing
+  chart difficulty and actual credited contribution on the selected family,
+  with the existing Dan labels/art and a local ladder/range marker. Do not
+  substitute diagnostic-only simulations or infer credit.
+- Score: native Wife J4, native Etterna grade, actual played rate, timestamp,
+  gameplay mods, native max combo when available; MAX:300 and six judgment
+  counts from validated replay evidence, labeled as simulated. No invented
+  osu!mania score or ranked/loved status. Missing values stay unavailable.
+- Map info: source-backed chart metadata, category, notes/holds, BPM/duration,
+  native MSD and available chart Dan difficulty. Distinguish chart difficulty
+  from score rating and contribution, and label rate-dependent fields.
+- Scores: paginated personal history for the selected verified chart identity,
+  including rates and sorting. Avoid conflating ambiguous source variants.
+- Large header numeric value: proposed context-dependent MSD / SSR / Dan,
+  always labeled. Final styling to be checked against reference screenshots.
+
+6I.1 chart library; 6I.2 shared chart/score detail and context panels;
+6I.3 safe local background/banner/jacket resolution; 6I.4 two on-demand
+WebP derivative sizes; 6I.5 visual integration and acceptance checks.
+Small artwork (initial width 360 px) is loaded lazily in all score feeds;
+large artwork (initial width 960 px) only when opening details. These
+dimensions are provisional, not upstream Mania Hub specifications. Reuse
+the same derivatives across scores sharing a verified source image; key
+cache entries by image identity/version and derivative parameters. No image
+blobs in the score database, no original file copies, bounded external LRU
+cache (provisional 250 MB), dark gradient for legibility, safe fallback.
+Only access permitted local song assets, bound decoding resources, and
+invalidate derivatives when the source changes. Measure disk/RAM/scrolling
+in 6L. No changes to scoring or Dan eligibility.
+
+The user reported that the 6F cards look good locally. 6G Dan Progression
+and 6H Verified Clears remain next before 6I. 6J standalone replay viewer
+is removed from current scope; replay processing and evidence remain
+required for scoring. Preserve phase numbering. 6K integrates the existing
+incremental backend, update status, configurable installation/profile and
+cache settings without relying on hardcoded paths; 6L regression/performance,
+6M Windows packaging. This section is a specification, not implementation.
