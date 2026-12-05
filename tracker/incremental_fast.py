@@ -11,7 +11,7 @@ from .incremental_store import canonical_path,io_path,stat_token,file_hash,diges
 
 class FileProof:
     def __init__(self,store,fast=False):
-        self.store=store;self.fast=fast;self.seen={};self.stats=Counter()
+        self.store=store;self.fast=fast;self.seen={};self.stats=Counter();self.pending={}
     def token(self,p):
         try:
             s=io_path(p).stat()
@@ -33,7 +33,7 @@ class FileProof:
             self.stats["metadata_hits"]+=1
         else:
             sha=file_hash(p);self.stats["hashed"]+=1
-            if self.fast:self.store.put("file_proof",key,sha)
+            if self.fast:self.pending[key]=sha
         if self.token(p)!=token:raise ValueError("file changed during proof")
         self.seen[p]=(token,sha)
         return sha
@@ -42,6 +42,14 @@ class FileProof:
             if self.token(p)!=token:raise ValueError("file changed before publication: "+str(p))
             if strict and sha is not None and file_hash(p)!=sha:
                 raise ValueError("file bytes changed before publication: "+str(p))
+
+    def publish(self):
+        # Publish hash memo in one short transaction, after validation.
+        import json
+        with self.store.db:
+            self.store.db.executemany("INSERT OR REPLACE INTO artifacts VALUES(?,?,?)",
+                [("file_proof",key,json.dumps(sha)) for key,sha in self.pending.items()])
+        self.pending.clear()
 
 def complete_simulation(r):
     return isinstance(r,dict) and r.get("status")=="simulated" and r.get("player_dan_credit") is None
