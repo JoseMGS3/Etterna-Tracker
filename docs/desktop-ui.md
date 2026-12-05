@@ -292,3 +292,12 @@ chart title in score feeds and the chart library, retaining the original
 pink/plum row background and compact row dimensions. The fallback remains
 the music-note icon. Large art continues to fill the detail header only.
 No read-model migration or change to derivative sizes is required.
+
+### Dan Credit rail feedback
+
+The horizontal credit scale is replaced by a vertical rail adapted from the
+pinned upstream DanProgressRail.tsx. It shows nearby course artwork, ranges,
+map diamond, credited-play circle, change-only connector, tier colors and
+hover labels. Tracker's integer-start Dan labels and unshifted native credit
+values remain authoritative; the upstream centered axis/display offset is
+not applied. No database migration or scoring changes.

@@ -1,7 +1,8 @@
 import React,{useEffect,useState} from "react";
 import {getHistory,skills} from "./api";
 import type {Chart,Page,Play,Skill,Side,Tab} from "./api";
-import {DanBadge,msdColor} from "./presentation";
+import {msdColor} from "./presentation";
+import {DanCreditRail} from "./dan-credit-rail";
 import {ChartArt} from "./chart-art";
 const fmt=(x:number|null|undefined,d=2)=>x==null?"—":x.toFixed(d);
 const acc=(x:number|null|undefined)=>x==null?"—":fmt(x*100)+"%";
@@ -14,14 +15,6 @@ function Bars({values,selected}:{values?:Record<Skill,number|null>|null;selected
  return <div className="detail-bars">{rows.map(r=><div key={r.s} className={r.s===selected?"chosen":""}><span>{r.s}</span><span className="skill-track"><span style={{width:((r.v??0)/max*100)+"%",background:r.s===selected?"var(--pink-light)":"var(--pink)"}}/></span><b>{fmt(r.v)}</b></div>)}</div>
 }
 function Stat({label,value}:{label:string;value:string}){return <div className="detail-stat"><strong>{value}</strong><small>{label}</small></div>}
-function DanCredit({play,side}:{play:Play;side:Side}){
- const d=play.dan_detail?.[side],raw=d?.raw,credit=d?.credit;
- const center=Math.floor(raw??credit??1),lo=Math.max(0,Math.min(center-1,Math.floor(credit??center))),hi=Math.max(lo+3,Math.ceil(Math.max(raw??0,credit??0)+.01));
- const pos=(v:number)=>Math.max(0,Math.min(100,(v-lo)/(hi-lo)*100));
- return <div className="detail-side"><small>DAN CREDIT · {side==="rc"?"Regular":"LN"}</small><div className="credit-values"><div><small>Map</small><strong>{fmt(raw)}</strong><DanBadge label={d?.raw_label} side={side}/></div><span>→</span><div><small>Your play</small><strong className="credit-play">{fmt(credit)}</strong><DanBadge label={d?.credit_label} side={side}/></div></div>
- {raw!=null&&<div className="credit-ladder"><div className="credit-track">{Array.from({length:hi-lo+1},(_,i)=><span key={i} style={{left:pos(lo+i)+"%"}}>{lo+i}</span>)}<i className="map-mark" title={"Map "+fmt(raw)} style={{left:pos(raw)+"%"}}/>{credit!=null&&<i className="play-mark" title={"Your play "+fmt(credit)} style={{left:pos(credit)+"%"}}/>}</div></div>}
- {credit==null&&<p className="muted foot">No validated contribution.</p>}</div>
-}
 function History({id,onSelect}:{id?:string|null;onSelect:(p:Play)=>void}){
  const [page,setPage]=useState<Page|null>(null),[sort,setSort]=useState("date"),[offset,setOffset]=useState(0),[error,setError]=useState("");
  useEffect(()=>{if(!id)return;let active=true;setPage(null);setError("");getHistory(id,sort,offset).then(x=>{if(active)setPage(x)},e=>{if(active)setError(String(e))});return()=>{active=false}},[id,sort,offset]);
@@ -48,7 +41,7 @@ export function ChartDetail({play,chart,context,player,onClose,onSelect,error}:{
     <div className="detail-judgments">{labels.map((l,i)=><div key={l}><strong style={{color:colors[i]}}>{count(judged?.[i+1])}</strong><small>{l}</small></div>)}</div><small className="muted">{judged?"Validated simulation judgements":"Validated judgements unavailable"}</small>
     <div className="detail-bottom"><Stat label="Max combo" value={play.max_combo==null?"—":count(play.max_combo)+"x"}/><Stat label="Rate" value={fmt(play.rate)+"x"}/><Stat label="Accuracy V1" value={play.accuracy_v1==null?"—":fmt(play.accuracy_v1)+"%"}/><Stat label="Accuracy V2" value={play.accuracy_v2==null?"—":fmt(play.accuracy_v2)+"%"}/></div>
     <p className="muted foot">{play.modifiers||"No recorded modifiers"} · {play.status.replaceAll("_"," ")}</p>{play.unrated_reasons?.length?<p className="error foot">{play.unrated_reasons.join(" · ")}</p>:null}
-   </div>{context.tab==="rated"&&<div className="detail-side"><div className="skill-detail-head"><div><small>SKILL RATING</small><div>{context.skill}</div></div><strong style={{color:msdColor(ssr)}}>{fmt(ssr)}</strong></div><Bars values={play.ssrs} selected={context.skill}/></div>}{context.tab==="dan"&&<DanCredit play={play} side={context.side}/>}</div>}
+   </div>{context.tab==="rated"&&<div className="detail-side"><div className="skill-detail-head"><div><small>SKILL RATING</small><div>{context.skill}</div></div><strong style={{color:msdColor(ssr)}}>{fmt(ssr)}</strong></div><Bars values={play.ssrs} selected={context.skill}/></div>}{context.tab==="dan"&&<div className="detail-side"><DanCreditRail key={play.score_key+":"+context.side} play={play} side={context.side}/></div>}</div>}
    {tab==="map"&&<><div className="detail-bottom"><Stat label="Pack" value={source.pack??"—"}/><Stat label="Difficulty" value={source.difficulty??"—"}/><Stat label={play?"MSD at played rate":"MSD at 1.00x"} value={fmt(source.msd)}/><Stat label="Notes" value={count(play?.note_count)}/><Stat label="Holds" value={count(play?.holds)}/><Stat label="OD (simulation)" value={fmt(play?.od)}/><Stat label="Played duration" value={play?.played_seconds==null?"—":fmt(play.played_seconds,1)+" s"}/><Stat label="Chart Dan (Regular)" value={fmt(play?.dan_detail?.rc?.raw)}/><Stat label="Chart Dan (LN)" value={fmt(play?.dan_detail?.ln?.raw)}/></div><h3>Chart skillsets · MSD</h3><Bars values={source.msds}/><p className="muted foot">ChartKey: {source.chart_key}</p></>}
    {tab==="scores"&&<History key={id??"unknown"} id={id} onSelect={p=>{setTab("score");onSelect(p)}}/>}
   </div>

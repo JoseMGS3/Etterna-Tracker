@@ -2,7 +2,7 @@
 
 The layout, card styling, palette and navigation of this desktop UI are adapted
 from Mania Hub's My Stats (MyDataPanel.tsx, MyStatsInsights.tsx and
-SkillBreakdown.tsx) at ed96e5341fa5d73d13dbccbb2556c1aedee14a68.
+SkillBreakdown.tsx, and DanProgressRail.tsx) at ed96e5341fa5d73d13dbccbb2556c1aedee14a68.
 https://github.com/aleju03/mania-hub
 
 MIT License
