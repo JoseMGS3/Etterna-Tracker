@@ -379,3 +379,28 @@ not a Shapley allocation, not individual raw credit and not an assertion
 of historical native snapshots. Opening scores reuses existing detail.
 No replay reprocessing or scoring-policy changes. Long interval latency
 and profile-specific endpoint agreement need local acceptance.
+
+## 6K — runtime update integration (initial development release)
+
+Desktop runtime is a separate Python service and update child, with
+OS-held controller/update locks, persisted JSON settings beside the
+desktop DB, five-second profile polling and two stable observations.
+The frontend polls runtime status independently of read queries. Reload
+runs the actual existing Phase 5J incremental CLI; the old SQLite
+publication remains readable until prepare commits the new transaction.
+Known prior Reform, registry, manifest, and engine dependencies are
+retained from the seed report; missing required paths block updates.
+No automatic reference downloads. Use existing validated inventory/state
+DBs; a code namespace change can invalidate score checkpoints once.
+Settings support installation/profile, paths, optional strict mode,
+workers, artwork toggles/cache limit and minimize to tray. Detection is
+bounded to known locations and manually entered paths; not a disk crawl.
+Tray Open/Quit; closing hides only when enabled. A launched update child
+can finish publication after UI exit; no new automatic checks after exit.
+Progress reports measured score counts when available, otherwise stage,
+not fabricated percentages. Logs/reports under updates/ retained for
+recovery and audit; retention/performance/packaging in 6L/6M. Automatic
+watcher observes saved profile changes, not independent replay/map
+arrivals (use Reload). Windows startup registration and packaged
+runtime/dependency installation deferred to 6M. Real profile validation
+and failure recovery testing remain required.

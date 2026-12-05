@@ -136,7 +136,7 @@ def source_image(root, source):
         except (OSError,ValueError,RuntimeError):continue
     return None
 
-def prune(cache, keep):
+def prune(cache, keep, limit=CACHE_LIMIT):
     entries=[]
     for p in cache.glob("*.webp"):
         try:
@@ -145,12 +145,12 @@ def prune(cache, keep):
         except OSError:continue
     total=sum(s for _,s,_ in entries)
     for _,size,p in sorted(entries):
-        if total<=CACHE_LIMIT:break
+        if total<=limit:break
         if p==keep:continue
         try:p.unlink();total-=size
         except OSError:pass
 
-def artwork(root, cache, source, size):
+def artwork(root, cache, source, size, *, cache_limit=CACHE_LIMIT):
     if size not in SIZES:raise ValueError("Invalid image size")
     if not root:return None
     try:
@@ -179,7 +179,7 @@ def artwork(root, cache, source, size):
                         if (src.stat().st_size,src.stat().st_mtime_ns)!=(stat.st_size,stat.st_mtime_ns):return None
                         os.replace(tmp,dest)
                     finally:tmp.unlink(missing_ok=True)
-            prune(cache,dest)
+        prune(cache,dest,cache_limit)
         if dest.stat().st_size>2*1024*1024:return None
         os.utime(dest,None)
         return "data:image/webp;base64,"+base64.b64encode(dest.read_bytes()).decode("ascii")

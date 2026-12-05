@@ -1,0 +1,411 @@
+"""Local desktop settings and independent incremental update coordinator.
+
+No shell commands from the webview. Updates invoke the existing validated CLI
+with explicit local paths, never download references, and publish the desktop
+read model only after successful scoring. Separate read and update processes.
+"""
+import argparse
+from contextlib import contextmanager, closing
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+
+REPO=Path(__file__).resolve().parents[1]
+PATH_FIELDS=("root","profile","index","state","engine","upstream","manifest","reform_catalog","verified_references","theory")
+BOOL_FIELDS=("auto_update","update_on_startup","thumbnails","backgrounds","minimize_to_tray","verified_practice","fast_metadata")
+DEFAULTS={"auto_update":True,"update_on_startup":True,"thumbnails":True,"backgrounds":True,
+          "minimize_to_tray":False,"verified_practice":False,"fast_metadata":True,"cache_mib":250,
+          "workers":2,"source_dirs":[],"reform_sha256":""}
+
+def now():return datetime.now(timezone.utc).isoformat()
+def config_path(db):return Path(db).parent/"desktop-settings.json"
+def status_path(db):return Path(db).parent/"desktop-update.json"
+def read_json(path,default=None):
+    try:return json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:return default
+
+def atomic_json(path,value):
+    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,delete=False) as f:
+        tmp=Path(f.name)
+        try:json.dump(value,f,ensure_ascii=True,allow_nan=False,indent=2);f.flush();os.fsync(f.fileno())
+        except BaseException:
+            f.close();tmp.unlink(missing_ok=True);raise
+    try:
+        for i in range(6):
+            try:os.replace(tmp,path);break
+            except PermissionError:
+                if i==5:raise
+                time.sleep(.05)
+    finally:tmp.unlink(missing_ok=True)
+
+@contextmanager
+def exclusive(path):
+    """OS-held lock, released even on crash; never remove the lock inode."""
+    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+    with path.open("a+b") as f:
+        if f.tell()==0:f.write(b"\0");f.flush()
+        f.seek(0)
+        if os.name=="nt":
+            import msvcrt
+            try:msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+            except OSError:raise RuntimeError("Another Tracker operation is running")
+            try:yield
+            finally:f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
+        else:
+            import fcntl
+            try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except OSError:raise RuntimeError("Another Tracker operation is running")
+            try:yield
+            finally:fcntl.flock(f,fcntl.LOCK_UN)
+
+def update_lock(db):return Path(db).parent/"desktop-update.lock"
+def is_busy(db):
+    try:
+        with exclusive(update_lock(db)):return False
+    except RuntimeError:return True
+
+def published(db):
+    from .desktop_api import readonly
+    try:
+        with readonly(db,check=True) as conn:
+            row=conn.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
+            if row:
+                p=json.loads(row[0])
+                return {k:p.get(k) for k in ("name","profile_sha256","published_at","native_root","native_profile","plays")}
+    except (OSError,ValueError,sqlite3.Error):pass
+    return None
+
+def detect_roots(extra=""):
+    home=Path.home()
+    roots=[extra,os.environ.get("ETTERNA_ROOT",""),str(home/"Desktop/a/Etterna"),
+           str(home/"Desktop/Etterna"),str(home/"Games/Etterna"),str(home/"Etterna")]
+    for key in ("ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA"):
+        if os.environ.get(key):roots.append(str(Path(os.environ[key])/"Etterna"))
+    found=[]
+    for raw in roots:
+        if not raw:continue
+        p=Path(raw).expanduser().resolve()
+        if (p/"Songs").is_dir() and (p/"Save/LocalProfiles").is_dir() and str(p) not in found:found.append(str(p))
+    return found
+
+def profiles(root):
+    if not root:return []
+    p=Path(root).expanduser().resolve()
+    base=p/"Save/LocalProfiles"
+    if not base.is_dir():return []
+    from .profile import discover_profiles
+    return [str(x.resolve()) for x in discover_profiles(p) if x.resolve().is_relative_to(base.resolve())]
+
+def baseline(report):
+    if not report:return {}
+    dep=report.get("incremental",{}).get("dependencies",{})
+    reform=report.get("reform_audit") or {}
+    registry=report.get("mania_hub_audit") or {}
+    return {"reform_required":report.get("reform_audit") is not None,
+            "registry_required":report.get("mania_hub_audit") is not None,
+            "reform_sha256":reform.get("source_catalog_sha256"),
+            "manifest_sha256":dep.get("manifest"),"theoretical":dep.get("theoretical"),
+            "engine_sha256":dep.get("engine"),
+            "references":{str(x["beatmap_id"]):x["reference_sha256"] for x in registry.get("reference_catalog",[])
+                          if x.get("reference_sha256") and x.get("beatmap_id") is not None},
+            "verified_practice":any(x.get("registration")=="public_pack_candidate" for x in registry.get("reference_catalog",[]))}
+
+def find_exact(paths,sha):
+    from .incremental_store import file_hash
+    if not sha:return ""
+    for p in paths:
+        try:
+            if p.is_file() and file_hash(p)==sha:return str(p.resolve())
+        except (OSError,ValueError):pass
+    return ""
+
+def bootstrap(db,seed,report_path=None):
+    """Migrate a known development publication once, never overwrite preferences."""
+    db=Path(db);path=config_path(db)
+    if path.is_file():return read_json(path)
+    from .dan import default_dan_engine
+    c=dict(DEFAULTS,**{k:"" for k in PATH_FIELDS})
+    c.update(root=seed.get("root",""),profile=seed.get("profile",""),
+             index=seed.get("index") or str(db.parent/"inventory.db"),
+             state=seed.get("state") or str(db.parent/"state.db"),
+             engine=str(default_dan_engine()),upstream=str(REPO/"reference-mania-hub"))
+    b={}
+    if report_path and Path(report_path).is_file():
+        from .desktop_api import load
+        report=load(report_path);b=baseline(report)
+        c["last_report"]=str(Path(report_path).resolve())
+        if b.get("reform_sha256"):c["reform_sha256"]=b["reform_sha256"]
+        if b.get("theoretical"):c["theory"]=b["theoretical"][0]
+        c["verified_practice"]=b.get("verified_practice",False)
+        # Search only the known validation and repository reference folders.
+        folders=[Path(c["index"]).parent,Path(c["index"]).parent.parent,
+                 REPO/"pruebasgpt",REPO/"pruebasgpt/referencias",Path.home()/"Desktop"]
+        candidates=[]
+        for d in folders:
+            if d.is_dir():
+                candidates.extend(d.glob("*.zip"));candidates.extend(d.glob("*manifest*.json"))
+                candidates.extend(d.glob("external-osu-sources*.json"))
+        c["manifest"]=find_exact(candidates,b.get("manifest_sha256"))
+        c["reform_catalog"]=find_exact(candidates,b.get("reform_sha256"))
+        for d in folders:
+            for candidate in [d,*([x for x in d.iterdir() if x.is_dir()] if d.is_dir() else [])]:
+                if (candidate/"reference-manifest.json").is_file() and b.get("references") and all(
+                    (candidate/(i+".osu")).is_file() for i in b["references"]):
+                    c["verified_references"]=str(candidate.resolve());break
+            if c["verified_references"]:break
+    c["baseline"]=b;c["schema"]=1
+    if not c["root"]:
+        roots=detect_roots();c["root"]=roots[0] if len(roots)==1 else ""
+    if not c["profile"]:
+        ps=profiles(c["root"]);c["profile"]=ps[0] if len(ps)==1 else ""
+    atomic_json(path,c)
+    return c
+
+def settings(db):
+    c=read_json(config_path(db))
+    if not isinstance(c,dict) or c.get("schema")!=1:raise ValueError("Desktop settings not initialized")
+    return c
+
+def normalize_changes(old,args):
+    if not isinstance(args,dict):raise ValueError("Settings must be an object")
+    c=dict(old)
+    for k,v in args.items():
+        if k in PATH_FIELDS:
+            if not isinstance(v,str) or len(v)>4096 or "\0" in v:raise ValueError("Invalid path: "+k)
+            if v.strip() and not Path(v.strip()).expanduser().is_absolute():raise ValueError("Use an absolute path: "+k)
+            c[k]=str(Path(v.strip()).expanduser().resolve()) if v.strip() else ""
+        elif k in BOOL_FIELDS:
+            if type(v) is not bool:raise ValueError("Invalid toggle: "+k)
+            c[k]=v
+        elif k=="cache_mib":
+            if type(v) is not int or not 50<=v<=2048:raise ValueError("Cache limit must be 50–2048 MiB")
+            c[k]=v
+        elif k=="workers":
+            if type(v) is not int or not 1<=v<=4:raise ValueError("Workers must be 1–4")
+            c[k]=v
+        elif k=="source_dirs":
+            if not isinstance(v,list) or len(v)>32 or any(not isinstance(p,str) or len(p)>4096 or not Path(p).is_absolute() for p in v):raise ValueError("Invalid extra source directories")
+            c[k]=[str(Path(p).resolve()) for p in v]
+        elif k=="reform_sha256":
+            if not isinstance(v,str) or (v and re.fullmatch("[0-9a-fA-F]{64}",v) is None):raise ValueError("Invalid trusted SHA256")
+            c[k]=v.lower()
+        else:raise ValueError("Unknown settings field: "+k)
+    return c
+
+def blockers(c,db,*,strict=False):
+    problems=[];b=c.get("baseline") or {}
+    def exists(k,directory=False):
+        p=Path(c[k]) if c.get(k) else None
+        if p is None or not (p.is_dir() if directory else p.is_file()):
+            problems.append("Missing "+k.replace("_"," "));return None
+        return p.resolve()
+    root=exists("root",True);profile=exists("profile");engine=exists("engine");upstream=exists("upstream",True)
+    if root and not (root/"Cache/cache.db").is_file():problems.append("Native Cache/cache.db missing")
+    if root and not (root/"Songs").is_dir():problems.append("Songs directory missing")
+    if root and profile and not profile.is_relative_to((root/"Save/LocalProfiles").resolve()):
+        problems.append("Select a profile inside this Etterna installation")
+    if profile and profile.name not in ("Etterna.xml","Etterna.xml.gz"):problems.append("Select Etterna.xml or Etterna.xml.gz")
+    if not shutil.which("node"):problems.append("Node not available")
+    if not shutil.which("git"):problems.append("Git not available for pinned upstream validation")
+    for k in ("index","state"):
+        if not c.get(k):problems.append("Missing "+k+" path")
+    if c.get("index") and c.get("state"):
+        outputs=[Path(c[k]).resolve() for k in ("index","state")]+[Path(db).resolve()]
+        if len(set(outputs))!=3:problems.append("Inventory, state and desktop DB must be separate")
+        if any(p.is_relative_to(q) for p in outputs for q in (root,upstream) if q):problems.append("Tracker databases must be outside protected installations")
+    reform=exists("reform_catalog") if b.get("reform_required") or c.get("reform_catalog") else None
+    if (reform or b.get("reform_required")) and not re.fullmatch("[0-9a-f]{64}",c.get("reform_sha256","")):problems.append("Trusted Reform catalog SHA256 required")
+    refs=exists("verified_references",True) if b.get("registry_required") or c.get("verified_references") else None
+    manifest=exists("manifest") if b.get("manifest_sha256") or c.get("manifest") else None
+    theory=exists("theory") if b.get("theoretical") or c.get("theory") else None
+    if b.get("verified_practice") and not c.get("verified_practice"):problems.append("Preserve the previously evaluated public practice references")
+    for p in c.get("source_dirs",[]):
+        if not Path(p).is_dir():problems.append("Missing extra source directory: "+p)
+    if strict:
+        from .incremental_store import file_hash
+        def check(p,sha,label):
+            if p and sha:
+                try:
+                    if file_hash(p)!=sha:problems.append(label+" differs from validated publication")
+                except (OSError,ValueError) as e:problems.append(label+": "+str(e))
+        check(engine,b.get("engine_sha256"),"Dan engine")
+        check(manifest,b.get("manifest_sha256"),"Source manifest")
+        check(reform,c.get("reform_sha256"),"Reform catalog")
+        if b.get("reform_sha256") and c.get("reform_sha256")!=b["reform_sha256"]:problems.append("Reform catalog differs from validated publication")
+        if theory and b.get("theoretical"):
+            check(theory,b["theoretical"][1],"Theoretical engine")
+            check(theory.with_suffix(theory.suffix+".json"),b["theoretical"][2],"Theoretical engine manifest")
+        if refs:
+            for ident,sha in b.get("references",{}).items():
+                check(refs/(ident+".osu"),sha,"Registry reference "+ident)
+    return problems
+
+def profile_token(c):
+    try:
+        p=Path(c["profile"]);s=p.stat()
+        return (str(p.resolve()),s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+    except (OSError,ValueError,KeyError):return None
+
+def needs_update(c,db):
+    from .incremental_store import file_hash
+    pub=published(db)
+    if not pub:return True
+    if pub.get("native_profile") and Path(pub["native_profile"]).resolve()!=Path(c["profile"]).resolve():return True
+    if pub.get("native_root") and Path(pub["native_root"]).resolve()!=Path(c["root"]).resolve():return True
+    return file_hash(Path(c["profile"]))!=pub.get("profile_sha256")
+
+def command_for(c,output):
+    cmd=[sys.executable,"-u","-m","tracker.incremental"]
+    for k in ("root","profile","index","state","engine","upstream"):cmd.extend(["--"+k,c[k]])
+    cmd.extend(["--output",str(output),"--workers",str(c["workers"]),"--discovery","pack","--reuse-groups","--reuse-scores","--reuse-diagnostics"])
+    if c["fast_metadata"]:cmd.append("--fast-metadata")
+    for k in ("manifest","reform_catalog","reform_sha256","verified_references"):
+        if c.get(k) and (k!="reform_sha256" or c.get("reform_catalog")):cmd.extend(["--"+k.replace("_","-"),c[k]])
+    if c["verified_practice"]:cmd.append("--verified-practice")
+    for p in c["source_dirs"]:cmd.extend(["--source-dir",p])
+    return cmd
+
+def hidden_flags():return {"creationflags":0x08000000} if os.name=="nt" else {}
+
+def perform(db,trigger):
+    db=Path(db)
+    with exclusive(update_lock(db)):
+        c=settings(db)
+        status={"state":"running","stage":"Checking configuration","trigger":trigger,"started":now(),"done":None,"total":None}
+        def emit(**kw):
+            status.update(kw);atomic_json(status_path(db),status)
+        emit()
+        try:
+            problems=blockers(c,db,strict=True)
+            if problems:raise ValueError("; ".join(problems))
+            for k in ("index","state"):Path(c[k]).parent.mkdir(parents=True,exist_ok=True)
+            reports=db.parent/"updates";reports.mkdir(parents=True,exist_ok=True)
+            ident=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:8]
+            output=reports/(ident+".json");log=reports/(ident+".log")
+            env=dict(os.environ,PYTHONIOENCODING="utf-8")
+            env.pop("MANIAHUB_THEORETICAL_RATE_ENGINE",None)
+            if c.get("theory"):env["MANIAHUB_THEORETICAL_RATE_ENGINE"]=c["theory"]
+            emit(stage="Importing and validating scores",log=str(log))
+            tail=[]
+            with log.open("w",encoding="utf-8") as stream:
+                with subprocess.Popen(command_for(c,output),cwd=REPO,env=env,stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",**hidden_flags()) as process:
+                    for line in process.stdout:
+                        stream.write(line);stream.flush();tail.append(line.strip());tail=tail[-8:]
+                        m=re.search(r"Profile: (\d+)/(\d+) scores",line)
+                        if m:emit(stage="Processing scores",done=int(m[1]),total=int(m[2]))
+                        elif line.startswith("Variants:"):emit(stage="Auditing course references",done=None,total=None)
+                    if process.wait()!=0:raise RuntimeError("Incremental update failed: "+" ".join(tail)[-2000:])
+            from .desktop_api import load,prepare
+            report=load(output);b=c.get("baseline") or {}
+            if b.get("reform_required") and report.get("reform_audit") is None:raise ValueError("Required Reform audit absent")
+            if b.get("registry_required"):
+                audit=report.get("mania_hub_audit") or {}
+                actual={str(r["beatmap_id"]):r.get("reference_sha256") for r in audit.get("reference_catalog",[])}
+                if not audit or any(actual.get(k)!=v for k,v in b.get("references",{}).items()):raise ValueError("Required registry reference coverage differs")
+            emit(stage="Preparing and publishing desktop data",done=None,total=None)
+            result=prepare(Path(c["root"]),Path(c["profile"]),Path(c["index"]),output,db)
+            c["last_report"]=str(output)
+            # Preserve baseline requirements; add newly configured audits on
+            # first successful publication, rather than silently dropping them.
+            fresh=baseline(report)
+            for k in ("reform_required","registry_required","verified_practice"):
+                fresh[k]=bool(b.get(k) or fresh.get(k))
+            c["baseline"]=fresh
+            atomic_json(config_path(db),c)
+            emit(state="success",stage="Updated",finished=now(),delta=report.get("incremental",{}).get("delta"),plays=result["plays"],publication=result["profile_sha256"])
+        except Exception as e:
+            emit(state="error",stage="Update failed; previous desktop publication retained",error=str(e)[:4000],finished=now())
+            return 1
+    return 0
+
+class Controller:
+    def __init__(self,db):
+        self.db=Path(db);self.stop=threading.Event();self.guard=threading.RLock()
+        self.child=None;self.last_token=None;self.stable=0;self.attempted=None;self.initial=True
+        self.thread=threading.Thread(target=self.watch,daemon=True);self.thread.start()
+    def busy(self):return bool(self.child and self.child.poll() is None) or is_busy(self.db)
+    def start(self,trigger):
+        with self.guard:
+            if self.busy():return {"accepted":False,"reason":"Update already running"}
+            c=settings(self.db);problems=blockers(c,self.db)
+            if problems:
+                atomic_json(status_path(self.db),{"state":"blocked","stage":"Configuration required","error":"; ".join(problems),"finished":now()})
+                return {"accepted":False,"reason":"; ".join(problems)}
+            self.attempted=profile_token(c)
+            # Independent update child owns the OS lock for the entire
+            # pipeline. If the UI exits, it may finish its atomic publication.
+            self.child=subprocess.Popen([sys.executable,"-u","-m","tracker.desktop_runtime","update","--db",str(self.db),"--trigger",trigger],
+                cwd=REPO,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**hidden_flags())
+            return {"accepted":True}
+    def watch(self):
+        while not self.stop.is_set():
+            try:
+                with self.guard:
+                    c=settings(self.db);token=profile_token(c)
+                    if token!=self.last_token:self.last_token=token;self.stable=0
+                    else:self.stable+=1
+                    if token and self.stable>=2 and not self.busy() and self.attempted!=token:
+                        enabled=c["update_on_startup"] if self.initial else c["auto_update"]
+                        self.initial=False
+                        if enabled:
+                            self.attempted=token
+                            if not blockers(c,self.db) and needs_update(c,self.db):self.start("automatic")
+            except (OSError,ValueError,RuntimeError,sqlite3.Error):pass
+            self.stop.wait(5)
+    def dispatch(self,action,args):
+        with self.guard:
+            if action=="status":
+                c=settings(self.db);busy=self.busy();s=read_json(status_path(self.db),{"state":"idle","stage":"Ready"})
+                if busy:s=dict(s,state="running",stage=s.get("stage") if s.get("state")=="running" else "Starting update")
+                elif s.get("state")=="running":s=dict(s,state="error",stage="Interrupted update; retry",error="Previous update did not finish")
+                return {"update":s,"published":published(self.db),"busy":busy,"blockers":blockers(c,self.db),
+                        "preferences":{k:c[k] for k in BOOL_FIELDS+("cache_mib",)}}
+            if action=="settings":return {k:v for k,v in settings(self.db).items() if k!="baseline"}
+            if action=="discover":
+                root=args.get("root","")
+                if not isinstance(root,str) or len(root)>4096:raise ValueError("Invalid root")
+                return {"roots":detect_roots(root),"profiles":profiles(root)}
+            if action=="save":
+                if self.busy():raise ValueError("Settings cannot change during an update")
+                with exclusive(update_lock(self.db)):
+                    c=normalize_changes(settings(self.db),args);atomic_json(config_path(self.db),c)
+                self.attempted=None;self.initial=False
+                return {"saved":True,"blockers":blockers(c,self.db)}
+            if action=="update":return self.start("manual")
+            raise ValueError("Unknown runtime action")
+
+def serve(db):
+    db=Path(db)
+    with exclusive(db.parent/"desktop-controller.lock"):
+        controller=Controller(db)
+        try:
+            for line in sys.stdin:
+                try:
+                    if len(line)>65536:raise ValueError("Request too large")
+                    req=json.loads(line);args=req.get("args",{})
+                    if not isinstance(args,dict):raise ValueError("Invalid arguments")
+                    result={"ok":True,"data":controller.dispatch(req["command"],args)}
+                except (OSError,ValueError,RuntimeError,KeyError,TypeError,sqlite3.Error) as e:result={"ok":False,"error":str(e)}
+                print(json.dumps(result,ensure_ascii=True,allow_nan=False),flush=True)
+        finally:controller.stop.set()
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("command",choices=("serve","update"));p.add_argument("--db",type=Path,required=True)
+    p.add_argument("--trigger",choices=("manual","automatic"),default="manual")
+    a=p.parse_args()
+    if a.command=="serve":serve(a.db);return 0
+    return perform(a.db,a.trigger)
+if __name__=="__main__":raise SystemExit(main())

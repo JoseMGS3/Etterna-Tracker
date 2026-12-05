@@ -40,3 +40,11 @@ export const getClears=()=>invoke<Clears>("desktop_query",{command:"clears",args
 export interface Contribution {score_key:string;date_time:string;before:number;after:number;gain:number;play:Play|null}
 export interface Contributions {mode:"dan"|"native";axis:string;start:string;end:string;before:number|null;after:number|null;positive_count:number;negative_count:number;unrated_transitions:number;items:Contribution[];policy:string}
 export const getContributions=(mode:"dan"|"native",axis:string,start:string,end:string)=>invoke<Contributions>("desktop_query",{command:"contributions",args:{mode,axis,start,end}});
+
+export interface DesktopSettings {root:string;profile:string;index:string;state:string;engine:string;upstream:string;manifest:string;reform_catalog:string;reform_sha256:string;verified_references:string;theory:string;source_dirs:string[];auto_update:boolean;update_on_startup:boolean;thumbnails:boolean;backgrounds:boolean;minimize_to_tray:boolean;verified_practice:boolean;fast_metadata:boolean;cache_mib:number;workers:number;last_report?:string}
+export interface RuntimeStatus {busy:boolean;blockers:string[];published:{name:string;published_at:string;profile_sha256:string;native_profile?:string;plays:number}|null;preferences:Pick<DesktopSettings,"thumbnails"|"backgrounds"|"auto_update"|"update_on_startup"|"minimize_to_tray"|"cache_mib">;update:{state:string;stage:string;done?:number|null;total?:number|null;error?:string;delta?:Record<string,number>;finished?:string;log?:string}}
+export const runtimeStatus=()=>invoke<RuntimeStatus>("desktop_runtime",{command:"status",args:{}});
+export const runtimeSettings=()=>invoke<DesktopSettings>("desktop_runtime",{command:"settings",args:{}});
+export const discoverEtterna=(root:string)=>invoke<{roots:string[];profiles:string[]}>("desktop_runtime",{command:"discover",args:{root}});
+export const saveSettings=(args:Partial<DesktopSettings>)=>invoke<{saved:boolean;blockers:string[]}>("desktop_runtime",{command:"save",args});
+export const updateProfile=()=>invoke<{accepted:boolean;reason?:string}>("desktop_runtime",{command:"update",args:{}});

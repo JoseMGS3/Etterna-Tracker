@@ -28,28 +28,39 @@ def main():
     def run(cmd,cwd=repo):
         print(">",subprocess.list2cmdline([str(x) for x in cmd]),flush=True)
         subprocess.run([str(x) for x in cmd],cwd=cwd,env=env,check=True)
-    # Upgrade presentation data only when needed; keep the prior database on failure.
-    upgrade=False
+    if str(repo) not in sys.path:sys.path.insert(0,str(repo))
+    from tracker.desktop_runtime import bootstrap, published
+    report=a.report or a.index.parent/"reports/profile-fast.json"
+    if not report.is_file() and a.report is None:
+        name="ManiaHub_Fase5J_Validacion_20261205_005908_870815.zip"
+        for option in (repo/"pruebasgpt/referencias"/name,repo/"pruebasgpt"/name,home/"Desktop"/name):
+            if option.is_file():report=option;break
+    seed={"root":str(root) if root.is_dir() else "","profile":str(profile) if profile.is_file() else "",
+          "index":str(a.index.resolve()) if a.index.is_file() else "",
+          "state":str((a.index.parent/"state.db").resolve()) if (a.index.parent/"state.db").is_file() else ""}
+    c=bootstrap(db,seed,report if report.is_file() else None)
+    # Existing revision 7 is compatible; old source metadata is migrated only
+    # from the matching seed publication. New settings never relabel old data.
     if db.is_file():
-        with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as conn:
-            row=conn.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
-            upgrade=not row or json.loads(row[0]).get("ui_revision")!=7
-        conn.close()
-    if not db.is_file() or a.refresh or a.prepare_only or upgrade:
-        report=a.report or a.index.parent/"reports/profile-fast.json"
-        if not report.is_file() and a.report is None:
-            name="ManiaHub_Fase5J_Validacion_20261205_005908_870815.zip"
-            for option in (repo/"pruebasgpt/referencias"/name,repo/"pruebasgpt"/name,home/"Desktop"/name):
-                if option.is_file():report=option;break
-        run([sys.executable,"-m","tracker.desktop_api","prepare","--root",root,"--profile",profile,
-             "--index",a.index,"--report",report,"--db",db])
-    else:
-        print("Reusing last published desktop read model:",db,flush=True)
-    # Do not print private avatar bytes or profile metadata into the terminal.
-    with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as conn:
-        summary=json.loads(conn.execute("SELECT value FROM meta WHERE key='profile'").fetchone()[0])
-    conn.close()
-    print("Published plays:",summary["plays"],"| Native MSD coverage:",summary["metadata_coverage"],flush=True)
+        pub=published(db)
+        if pub and not pub.get("native_root") and report.is_file() and seed["root"]:
+            from tracker.desktop_api import load
+            previous=load(report)
+            if previous.get("incremental",{}).get("profile_sha256")==pub.get("profile_sha256"):
+                with sqlite3.connect(db) as conn:
+                    data=json.loads(conn.execute("SELECT value FROM meta WHERE key='profile'").fetchone()[0])
+                    data.update(native_root=seed["root"],native_profile=seed["profile"] or None)
+                    conn.execute("UPDATE meta SET value=? WHERE key='profile'",(json.dumps(data,ensure_ascii=True),))
+    if a.refresh or a.prepare_only or (not db.is_file() and report.is_file() and seed["profile"] and seed["index"]):
+        try:
+            run([sys.executable,"-m","tracker.desktop_api","prepare","--root",root,"--profile",profile,
+                 "--index",a.index,"--report",report,"--db",db])
+        except subprocess.CalledProcessError:
+            if a.refresh or a.prepare_only:raise
+            print("Initial publication unavailable; configure and update inside Tracker.",flush=True)
+    pub=published(db)
+    if pub:print("Published plays:",pub["plays"],flush=True)
+    else:print("No publication yet; use Settings and Reload.",flush=True)
     if a.prepare_only:return
     try:
         import PIL

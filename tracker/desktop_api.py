@@ -234,7 +234,7 @@ def prepare(root,profile,index,report_path,db_path):
     library=library_rows(root,native,msd_at_rate)
     library_ids={r[0] for r in library}
     summary.update(activity(data),avatar=avatar_data(root,guid),avatar_guid=guid,ui_revision=7,insights=insights(data),library_count=len(library))
-    summary.update(schema="desktop-profile-v1",published_at=expected["published_at"],
+    summary.update(schema="desktop-profile-v1",native_root=str(root),native_profile=str(profile),published_at=expected["published_at"],
                    freshness="last_published_not_revalidated",profile_sha256=sha,plays=len(rows),
                    selected_scores=aggregation["summary"]["selected_scores"],final_ratings=expected["final_ratings"],
                    calculated_ratings=expected["calculated_ratings"],native_rating_source="saved Etterna GeneralData (not recalculated)",
@@ -243,6 +243,8 @@ def prepare(root,profile,index,report_path,db_path):
              "native":native_history(scores,native,summary["ratings"])}
     credentials=clears_view(report,data,expected['final_ratings'],expected['published_at'])
     contribution_data=contribution_inputs(aggregation,scores,native,history)
+    if file_hash(profile)!=sha or read_view(index,profile)!=dict(expected,freshness="last_published_not_revalidated"):
+        raise ValueError("Profile publication changed before desktop commit")
     db_path.parent.mkdir(parents=True,exist_ok=True)
     with closing(sqlite3.connect(db_path,timeout=10)) as db:
         app=db.execute("PRAGMA application_id").fetchone()[0];version=db.execute("PRAGMA user_version").fetchone()[0]
@@ -307,7 +309,7 @@ def dispatch(path,command,args):
             data=json.loads(row[0])
             # Current avatar can change independently of the published score data.
             import os
-            native_root=os.environ.get("ETTERNA_TRACKER_NATIVE_ROOT")
+            native_root=data.get("native_root") or os.environ.get("ETTERNA_TRACKER_NATIVE_ROOT")
             if native_root and data.get("avatar_guid"):
                 data["avatar"]=avatar_data(Path(native_root),data["avatar_guid"])
             return data
@@ -330,7 +332,13 @@ def dispatch(path,command,args):
             import os
             cid=chart_id(args)
             row=db.execute("SELECT source FROM library WHERE chart_id=?",(cid,)).fetchone()
-            return artwork(os.environ.get("ETTERNA_TRACKER_NATIVE_ROOT"),Path(path).resolve().parent/"chart-art-v1",row[0],args.get("size")) if row else None
+            from .desktop_runtime import config_path,read_json
+            profile=db.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
+            root=json.loads(profile[0]).get("native_root") if profile else None
+            prefs=read_json(config_path(path),{}) or {}
+            size=args.get("size")
+            if size=="small" and not prefs.get("thumbnails",True) or size=="large" and not prefs.get("backgrounds",True):return None
+            return artwork(root or os.environ.get("ETTERNA_TRACKER_NATIVE_ROOT"),Path(path).resolve().parent/"chart-art-v1",row[0],size,cache_limit=prefs.get("cache_mib",250)*1024*1024) if row else None
         if command=="score":
             key=args.get("score_key")
             if not isinstance(key,str) or len(key)>200:raise ValueError("Invalid ScoreKey")
