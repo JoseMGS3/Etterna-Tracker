@@ -335,7 +335,7 @@ def validate_native(score,trial,root,*,noteskins=()):
     return timeline,before
 
 
-def rejudge(path,index,shape,entry,trial,score,timeline,judge):
+def rejudge(path,index,shape,entry,trial,score,timeline,judge,*,root=None):
     """Independent course judgment, at the downloaded reference OD.
     Existing Phase 3 simulations are never modified or substituted.
     """
@@ -348,10 +348,32 @@ def rejudge(path,index,shape,entry,trial,score,timeline,judge):
     selected=None if index=="single" else next(c for c in data["charts"] if c["index"]==int(index))
     notes=loader.normalize_chart_notes(data,selected,tap_marker=None)
     chart={"path":str(path),"file_sha256":trial["file_sha256"],"format":shape.format,
-           "chart_index":None if selected is None else int(index),"notes":notes,"original_od":shape.od}
-    geometry=full_geometry(chart)
+           "chart_index":None if selected is None else int(index),"notes":notes,"original_od":shape.od,
+           "chart_key":trial["chart_key"]}
+    # Reuse only recoveries already proved in the frozen ordinary record.
+    # The downloaded reference is still compared to the raw file geometry,
+    # not the native cache's quantized playback clock.
+    if "cached_osu_timing" in trial:
+        from .replay_cached_timing import prepare_cached_geometry,verify_cached_replay
+        if root is None or shape.format!="osu": raise ValueError("cached source requires Etterna root")
+        prior=trial["cached_osu_timing"]
+        geometry,proof=prepare_cached_geometry(root,chart,
+            source_rows=prior.get("row_clock_recovery")=="osu_cache_source_rows_source_clock_v1")
+        clock,evidence=verify_cached_replay(timeline,geometry,proof)
+        if evidence!=prior: raise ValueError("cached geometry evidence differs from phase3")
+    else:
+        geometry=full_geometry(chart)
+        clock=clock_residuals(timeline,geometry.anchors,mine_rows=geometry.mines,lift_rows=geometry.lifts)
     if canonical_notes(geometry.notes)!=canonical_notes(shape.notes): raise ValueError("judge geometry differs")
-    if inspect_timeline(timeline,4)["backwards_events"]:
+    if "input_edge_recovery" in trial:
+        from .replay_edges import recover_isolated_edges
+        validate_full_markers(timeline,geometry)
+        timeline,evidence=recover_isolated_edges(timeline,geometry.notes)
+        if evidence!=trial["input_edge_recovery"]:
+            raise ValueError("edge recovery evidence differs from phase3")
+        projected_clock=clock_residuals(timeline,geometry.anchors,mine_rows=geometry.mines,lift_rows=geometry.lifts)
+        if projected_clock!=clock: raise ValueError("edge recovery changed clock evidence")
+    elif inspect_timeline(timeline,4)["backwards_events"]:
         timeline=canonicalize_cross_lane_order(timeline)
     validate_full_markers(timeline,geometry)
     clock=clock_residuals(timeline,geometry.anchors,mine_rows=geometry.mines,lift_rows=geometry.lifts)
@@ -414,7 +436,7 @@ def evaluate(report,root,profile,roots,refs,judge):
                 if relation is None:
                     pending.append({"score_key":key,"beatmap_id":e["beatmap_id"],"reason":"OD/HP mismatch"});continue
                 try:
-                    sim,clock=rejudge(path,index,shape,e,t,score,timeline,judge)
+                    sim,clock=rejudge(path,index,shape,e,t,score,timeline,judge,root=root)
                     metric="accuracy_v1_percent" if e["side"]=="rc" else "accuracy_v2_percent"
                     acc=sim[metric]/100
                     c=credit(e,acc)
