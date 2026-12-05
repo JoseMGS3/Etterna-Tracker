@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-from .incremental_store import Store,digest,file_hash,stat_token,changes
+from .incremental_store import Store,digest,file_hash,stat_token,changes,canonical_path,io_path
 from .incremental_index import discover,scan,native_hints,namespace
 from .__main__ import import_profile
 from .charts import build_index
@@ -32,7 +32,7 @@ def timed(fn,*args,**kwargs):
     return fn(*args,**kwargs),round(time.perf_counter()-start,6)
 
 def optional_hash(p):
-    return file_hash(p) if p.is_file() else None
+    return file_hash(p) if io_path(p).is_file() else None
 
 def dependencies(a):
     # Global cache changes conservatively invalidate checkpoints. Raw
@@ -52,12 +52,14 @@ def dependencies(a):
             "manifest":optional_hash(a.manifest) if a.manifest else None}
 
 def group_signatures(report,root):
+    root=canonical_path(root)
+    save=canonical_path(root/"Save",strict=False)
     grouped=defaultdict(list)
     for p in report["scores"]:grouped[p["chart_key"]].append(p)
     # Hash actual replay/source bytes once in this audit, not once per score.
     hashes={}
     def check(p):
-        p=Path(p).resolve()
+        p=canonical_path(p,strict=False)
         if p not in hashes:hashes[p]=optional_hash(p)
         return hashes[p]
     keys={};rows={};sources={}
@@ -80,10 +82,10 @@ def group_signatures(report,root):
             inputs={}
             for name in ("Replays","ReplaysV2","InputData"):
                 p=root/"Save"/name/sk
-                if not p.resolve().is_relative_to(root/"Save"):raise ValueError("replay outside Save")
+                if not canonical_path(p,strict=False).is_relative_to(save):raise ValueError("replay outside Save")
                 inputs[name]=check(p)
             compressed=root/"Save/InputData"/(sk+"z")
-            if not compressed.resolve().is_relative_to(root/"Save"):raise ValueError("compressed replay outside Save")
+            if not canonical_path(compressed,strict=False).is_relative_to(save):raise ValueError("compressed replay outside Save")
             inputs["InputDataCompressed"]=check(compressed)
             rows[sk]=(digest([play,inputs]),{"chart_key":ck,"inputs":inputs})
         keys[ck]=digest([plays,chart,candidates,report.get("chart_issues",{}).get(ck,[]),
