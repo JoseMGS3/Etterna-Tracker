@@ -26,6 +26,18 @@ COURSE_ABOVE=((0,0),(.015,.11),(.02,.31),(.035,.45))
 COURSE_BELOW=((0,-.26),(.5,-.29),(1,-.5))
 EPS=1e-9
 
+# Documented, independently fixed rates in the hosted Reform V1 songlist,
+# https://cdn.emik.dev/archive/dan/songlist.txt (V1 2ND, lines 198–238).
+# These are local original-chart equivalence candidates, not claims about
+# Mania Hub's private registry. No fitted speed ratios, no cuts.
+REFORM_V1_RATE_REFERENCES={
+    4969889:(1.15,"speed","8","Trickstarz"),
+    4961236:(1.10,"tech","10","Rave 7"),
+    4961234:(1.10,"tech","alpha","Odoru Mizushibuki"),
+    4961182:(1.30,"jack","delta","Aquaris"),
+}
+REFORM_SONGLIST_URL="https://cdn.emik.dev/archive/dan/songlist.txt"
+
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -153,6 +165,43 @@ def source_shape(path,index):
     shape=Shape(tuple((c,h,t if kind=="hold" else None) for c,h,t,kind in objects),None,None,data["format"])
     canonical_notes(shape.notes)
     return shape
+
+
+def documented_rate_equivalence(source,reference,entry):
+    """Compare every endpoint with a *fixed* independently documented rate.
+
+    A common offset must exist such that all converted endpoints can round
+    to the reference integer millisecond. This is a necessary, deliberately
+    strict compatibility check, not proof of a historical converter.
+    Never promote an approximate/rate match to upstream registry credit.
+    """
+    spec=REFORM_V1_RATE_REFERENCES.get(entry["beatmap_id"])
+    if spec is None or entry.get("kind")!="practice": return None
+    rate,skill,level,title=spec
+    if (entry.get("side"),entry.get("skillset"),entry.get("level"))!=("rc",skill,level):
+        return None
+    if title.casefold() not in entry.get("name","").casefold(): return None
+    if reference.format!="osu" or len(source.notes)!=len(reference.notes): return None
+    # Canonical validation rejects duplicate/collapsed notes and invalid holds.
+    canonical_notes(source.notes);canonical_notes(reference.notes)
+    a=sorted(source.notes,key=lambda n:(n[0],n[1]))
+    b=sorted(reference.notes,key=lambda n:(n[0],n[1]))
+    offsets=[]
+    for (c,h,t),(cc,hh,tt) in zip(a,b):
+        if c!=cc or (t is None)!=(tt is None): return None
+        offsets.append(hh-h/rate)
+        if t is not None: offsets.append(tt-t/rate)
+    lo=max(offsets)-.5
+    hi=min(offsets)+.5
+    if lo>hi+1e-7: return None
+    offset=(lo+hi)/2
+    return {"policy":"reform_v1_documented_rate_rounding_compatibility_v1",
+            "required_original_rate":rate,"reference_title":title,
+            "source_url":REFORM_SONGLIST_URL,"reform_version":"V1",
+            "global_offset_interval_ms":[lo,hi],
+            "max_endpoint_residual_ms":max(abs(x-offset) for x in offsets),
+            "endpoint_count":len(offsets),
+            "rounding_compatible":True,"upstream_registry_verified":False}
 
 
 def matches(source,reference,entry):
@@ -407,6 +456,12 @@ def evaluate(report,root,profile,roots,refs,judge):
               and t.get("credit_eligible") is not False and finite(t.get("rate")) and 1<=t["rate"]<2.5}
     found,scan=find_sources(roots,{t.get("file_sha256") for t in eligible.values()})
     shapes={};results=[];pending=[];counts=Counter()
+    # Only four independently documented V1 conversions; index by note count.
+    rate_refs=defaultdict(list)
+    for mapped_refs in refs.values():
+        for e,ref in mapped_refs:
+            if e["beatmap_id"] in REFORM_V1_RATE_REFERENCES:
+                rate_refs[len(ref.notes)].append((e,ref))
     for key,t in eligible.items():
         try:
             validate_trial(t)
@@ -418,21 +473,36 @@ def evaluate(report,root,profile,roots,refs,judge):
                 if sha(path.read_bytes())!=t["file_sha256"]: raise ValueError("source hash changed")
                 shape=source_shape(path,index)
                 if sha(path.read_bytes())!=t["file_sha256"]: raise ValueError("source changed during parse")
-                shapes[variant]=(path,index,shape,refs.get(fingerprint(shape,with_od=False),[]))
+                mapped=[(e,ref,None) for e,ref in refs.get(fingerprint(shape,with_od=False),[])]
+                # Do not disturb existing exact matches. A chart which is
+                # already a reference must not be sped up twice.
+                if not mapped:
+                    for e,ref in rate_refs.get(len(shape.notes),[]):
+                        proof=documented_rate_equivalence(shape,ref,e)
+                        if proof is not None: mapped.append((e,ref,proof))
+                shapes[variant]=(path,index,shape,mapped)
             path,index,shape,mapped=shapes[variant]
             if not mapped: counts["no_reference_geometry_match"]+=1;continue
             score=by_key[key]
             timeline,replay_sha=validate_native(score,t,root,noteskins=noteskins)
             if len(shape.notes)!=t["note_count"]: raise ValueError("source inventory differs from phase3")
             if t.get("source_mines") or t.get("source_rolls"): raise ValueError("special chart notes")
-            compatible=[(e,ref) for e,ref in mapped if matches(shape,ref,e) is not None]
-            identities={(e["side"],e["kind"],e.get("skillset"),e["level"],e["reference_od"]) for e,ref in compatible}
+            compatible=[(e,ref,p) for e,ref,p in mapped
+                        if p is not None or matches(shape,ref,e) is not None]
+            identities={(e["side"],e["kind"],e.get("skillset"),e["level"],e["reference_od"]) for e,ref,p in compatible}
             if len(identities)>1:
                 pending.append({"score_key":key,"reason":"conflicting registry identities",
-                                "beatmap_ids":[e["beatmap_id"] for e,ref in compatible]})
+                                "beatmap_ids":[e["beatmap_id"] for e,ref,p in compatible]})
                 continue
-            for e,ref in mapped:
-                relation=matches(shape,ref,e)
+            for e,ref,rate_proof in mapped:
+                if rate_proof is not None:
+                    if t["rate"]+EPS<rate_proof["required_original_rate"]:
+                        counts["below_documented_reform_rate"]+=1;continue
+                    if shape.format=="osu" and shape.hp<ref.hp:
+                        pending.append({"score_key":key,"beatmap_id":e["beatmap_id"],"reason":"OD/HP mismatch"});continue
+                    relation="documented_rate_rounding_compatible"
+                else:
+                    relation=matches(shape,ref,e)
                 if relation is None:
                     pending.append({"score_key":key,"beatmap_id":e["beatmap_id"],"reason":"OD/HP mismatch"});continue
                 try:
@@ -441,11 +511,14 @@ def evaluate(report,root,profile,roots,refs,judge):
                     acc=sim[metric]/100
                     c=credit(e,acc)
                     if c is None: counts["below_course_window"]+=1;continue
-                    scope=("unconfirmed_catalog_candidate" if e["registration"] not in REGISTERED else
+                    scope=("local_reform_rate_candidate" if rate_proof is not None else
+                           "unconfirmed_catalog_candidate" if e["registration"] not in REGISTERED else
                            "local_etterna_equivalent" if relation=="local_simfile_geometry" else "registered_osu_geometry")
-                    if scope=="unconfirmed_catalog_candidate":
+                    if scope in ("unconfirmed_catalog_candidate","local_reform_rate_candidate"):
                         c["status"]="candidate_clear" if c["status"]=="verified_clear" else "candidate_near_clear"
-                    results.append(dict(c,verified_registry_credential=(scope!="unconfirmed_catalog_candidate" and c["status"]=="verified_clear"),
+                    extra=({"rate_equivalence":rate_proof,
+                            "relative_rate":t["rate"]/rate_proof["required_original_rate"]} if rate_proof is not None else {})
+                    results.append(dict(c,**extra,verified_registry_credential=(scope not in ("unconfirmed_catalog_candidate","local_reform_rate_candidate") and c["status"]=="verified_clear"),
                         ordinary_simulation_reproduced=True,score_key=key,chart_key=t["chart_key"],variant_key=variant,
                         played_rate=t["rate"],ordinary_od=t["od"],reference_od=e["reference_od"],
                         reference_hp=e["reference_hp"],native_hp=shape.hp,source_sha256=t["file_sha256"],
