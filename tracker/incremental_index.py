@@ -148,9 +148,13 @@ def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=
     audit={"policy":"incremental_osu_candidates_v1","targets":len(targets),"scans":[],"errors":[]}
     if not targets:return {},audit
     songs=(Path(root)/"Songs").resolve()
-    packs={songs/s.pack for s in scores if s.chart_key in targets and s.pack and Path(s.pack).name==s.pack
-           and s.pack not in (".","..") and "/" not in s.pack and chr(92) not in s.pack}
-    scopes=[p.resolve() for p in sorted(packs) if p.is_dir() and p.resolve().is_relative_to(songs)]
+    target_packs=defaultdict(set)
+    for s in scores:
+        if (s.chart_key in targets and s.pack and Path(s.pack).name==s.pack and
+            s.pack not in (".","..") and "/" not in s.pack and chr(92) not in s.pack):
+            p=songs/s.pack
+            if p.is_dir() and p.resolve().is_relative_to(songs):target_packs[s.chart_key].add(p.resolve())
+    scopes=sorted({p for packs in target_packs.values() for p in packs})
     if deep:scopes.extend([songs,*map(Path,extra_roots)])
     ns=index_namespace();hints=native_hints(index)
     for base in dict.fromkeys(scopes):
@@ -160,7 +164,8 @@ def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=
         for p in store.lookup(key):
             try:
                 if stop():raise KeyboardInterrupt()
-                if not any(p.is_relative_to(s.resolve()) for s in scopes):continue
+                allowed=scopes if deep else target_packs[key]
+                if not any(p.is_relative_to(s.resolve()) for s in allowed):continue
                 if p.suffix.casefold()!=".osu":continue
                 if sum(x.is_file() for x in p.parent.iterdir() if x.suffix.casefold()==".osu")!=1:continue
                 raw=p.read_bytes();text=raw.decode("utf-8-sig")
@@ -171,7 +176,7 @@ def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=
                 import hashlib
                 if c["file_sha256"]!=hashlib.sha256(raw).hexdigest():raise ValueError("candidate changed")
                 c.update(key_source=KEY_POLICY,key_independently_verified=True,
-                         discovery_lift_modes=matches[key],discovery_pack=p.parent.parent.name)
+                         discovery_lift_modes=matches[key],discovery_pack=(p.relative_to(songs).parts[0] if p.is_relative_to(songs) else p.parent.parent.name))
                 found[key].append(c)
             except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as exc:
                 audit["errors"].append({"key":key,"path":str(p),"reason":str(exc)})
