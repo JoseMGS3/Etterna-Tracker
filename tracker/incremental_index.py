@@ -30,7 +30,7 @@ def index_namespace():
     files.extend(sorted((base/"vendor").rglob("*.py")))
     return digest([(str(p.relative_to(base)),file_hash(p)) for p in files])
 
-def walk(root,errors):
+def walk(root,errors,*,directory_tokens=None):
     # No reparse points/symlink traversal; os.walk reports inaccessible dirs.
     def error(e):errors.append(str(e))
     visited=set()
@@ -40,6 +40,7 @@ def walk(root,errors):
             if real in visited or not real.is_relative_to(root):
                 dirs[:]=[];continue
             visited.add(real)
+            if directory_tokens is not None:directory_tokens[str(real)]=stat_token(real)
         except OSError as exc:
             errors.append(str(exc));dirs[:]=[];continue
         safe=[]
@@ -82,7 +83,7 @@ def parse_file(p,token,isolated):
     if stat_token(p)!=token or file_hash(p)!=sha:raise ValueError("source changed during indexing")
     return sha,payload
 
-def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=None,canonical_hints_ready=False):
+def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=None,canonical_hints_ready=False,quick=False):
     if not 1<=workers<=4:raise ValueError("index workers must be 1..4")
     start=time.perf_counter();root=canonical_path(root);ns=ns or index_namespace()
     if not io_path(root).is_dir():raise ValueError("scan root must be directory")
@@ -92,6 +93,37 @@ def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=No
         for path,keys in native.items():
             canonical_hints[str(canonical_path(path,strict=False))].update(keys)
         native=canonical_hints
+    # Optional metadata proof for a previously complete root. It includes
+    # every visited directory, not merely the directory containing a match.
+    import json
+    proof_key=digest(["inventory_scope_v1",str(root),ns,None if native is None else
+        [(p,sorted(keys)) for p,keys in sorted(native.items()) if Path(p).is_relative_to(root)]])
+    def root_rows():
+        return list(store.db.execute("SELECT f.path,f.token,f.sha,f.namespace,f.payload FROM files f JOIN roots r ON r.path=f.path WHERE r.root=? ORDER BY f.path",(str(root),)))
+    if quick and not strict:
+        previous=store.get("inventory_scope",proof_key)
+        if previous:
+            try:
+                rows=root_rows()
+                unchanged=digest(rows)==previous["rows_digest"]
+                if unchanged:
+                    for p,tok in previous["directories"]:
+                        if stop():raise KeyboardInterrupt()
+                        if list(stat_token(Path(p)))!=tok:unchanged=False;break
+                if unchanged:
+                    for p,tok,*_ in rows:
+                        if stop():raise KeyboardInterrupt()
+                        if list(stat_token(Path(p)))!=json.loads(tok):unchanged=False;break
+                if unchanged:
+                    counts=dict(previous["counts"])
+                    counts["files_read"]=0
+                    counts["metadata_hits"]=len(rows)
+                    counts["quick_scope_reused"]=1
+                    return {"root":str(root),"counts":counts,"errors":[],"complete":True,
+                            "seconds":round(time.perf_counter()-start,6)}
+            except (OSError,ValueError,KeyError,TypeError):
+                pass
+    directory_tokens={}
     def process(items,pool):
         tasks=[]
         for p in items:
@@ -133,7 +165,7 @@ def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=No
     with store.job("inventory"),ThreadPoolExecutor(max_workers=workers) as pool:
         if stop():raise KeyboardInterrupt()
         batch=[]
-        for p in walk(root,errors):
+        for p in walk(root,errors,directory_tokens=directory_tokens if quick else None):
             if stop():raise KeyboardInterrupt()
             batch.append(p)
             if len(batch)>=64:process(batch,pool);batch=[]
@@ -142,6 +174,13 @@ def scan(store,root,*,native=None,workers=2,strict=False,stop=lambda:False,ns=No
         # Permission and race errors do not prove absence.
         if not errors:
             with store.db:store.finish_root(root,seen)
+            if quick:
+                try:
+                    rows=root_rows()
+                    if all(stat_token(Path(p))==tok for p,tok in directory_tokens.items()) and all(list(stat_token(Path(p)))==json.loads(tok) for p,tok,*_ in rows):
+                        store.put("inventory_scope",proof_key,{"rows_digest":digest(rows),"directories":sorted(directory_tokens.items()),"counts":dict(stats)})
+                    else:errors.append("inventory changed during scan")
+                except OSError as exc:errors.append(str(exc))
     return {"root":str(root),"counts":dict(stats),"errors":errors,"complete":not errors,
             "seconds":round(time.perf_counter()-start,6)}
 
@@ -153,7 +192,7 @@ def native_hints(index):
                 out[str(canonical_path(e.path,strict=False))].add(key)
     return out
 
-def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=False,workers=2,stop=lambda:False):
+def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=False,workers=2,stop=lambda:False,quick=False):
     """Native cache remains authoritative for existing keys.
     Exhaust each selected scope; do not stop at the first matching variant.
     """
@@ -177,7 +216,7 @@ def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=
             scopes.append(p)
     ns=index_namespace();hints=native_hints(index)
     for base in dict.fromkeys(scopes):
-        audit["scans"].append(scan(store,base,native=hints,workers=workers,stop=stop,ns=ns,canonical_hints_ready=True))
+        audit["scans"].append(scan(store,base,native=hints,workers=workers,stop=stop,ns=ns,canonical_hints_ready=True,quick=quick))
     found=defaultdict(list)
     audit["sm_candidates_unconfirmed"]=[]
     for key in sorted(targets):
