@@ -9,6 +9,7 @@ import argparse
 from collections import defaultdict, Counter
 from dataclasses import dataclass
 import hashlib
+from html.parser import HTMLParser
 import json
 import math
 from pathlib import Path
@@ -167,7 +168,50 @@ def matches(source,reference,entry):
     return "local_simfile_geometry"
 
 
-def index_references(directory,*,download=False):
+class _BeatmapSetJSON(HTMLParser):
+    """Read only the official page's embedded beatmapset JSON."""
+    def __init__(self):
+        super().__init__();self.active=False;self.parts=[];self.count=0
+    def handle_starttag(self,tag,attrs):
+        if tag=="script" and dict(attrs).get("id")=="json-beatmapset":
+            self.active=True;self.count+=1
+    def handle_endtag(self,tag):
+        if tag=="script": self.active=False
+    def handle_data(self,data):
+        if self.active:self.parts.append(data)
+
+
+def public_practice_candidates(raw,set_id,skill):
+    parser=_BeatmapSetJSON();parser.feed(raw.decode("utf-8-sig"))
+    if parser.count!=1: raise ValueError("official beatmapset JSON unavailable")
+    data=json.loads("".join(parser.parts))
+    if data.get("id")!=set_id or not isinstance(data.get("beatmaps"),list):
+        raise ValueError("beatmapset identity differs")
+    entries=[]
+    for chart in data["beatmaps"]:
+        if (chart.get("beatmapset_id")!=set_id or chart.get("mode")!="mania" or chart.get("cs")!=4
+                or type(chart.get("id")) is not int or chart["id"]<=0): continue
+        version=chart.get("version","")
+        m=re.search(r"~\s*(1st|2nd|3rd|[4-9]th|10th|alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa)\s*~",
+                    version,re.I)
+        if not m: continue
+        level=re.sub(r"(?:st|nd|rd|th)$","",m.group(1).lower()) if m.group(1)[0].isdigit() else m.group(1).lower()
+        entries.append({"beatmap_id":chart["id"],"side":"rc","kind":"practice","skillset":skill,
+                        "level":level,"name":version,"registration":"public_pack_candidate",
+                        "beatmapset_id":set_id,"pack_metadata_sha256":sha(raw)})
+    return entries
+
+
+def fetch_osu(url):
+    req=urllib.request.Request(url,headers={"User-Agent":"Etterna-Tracker/verified-clear-audit"})
+    with urllib.request.urlopen(req,timeout=20) as response:
+        if not response.geturl().startswith("https://osu.ppy.sh/"): raise ValueError("unexpected redirect")
+        data=response.read(16*1024*1024+1)
+    if len(data)>16*1024*1024: raise ValueError("official response too large")
+    return data
+
+
+def index_references(directory,*,download=False,discover_practice=False):
     """Only pinned catalog IDs, only canonical osu HTTPS endpoint.
     First download locks the content hash; subsequent runs never overwrite.
     Existing local files need explicit import provenance, never silently trusted.
@@ -179,18 +223,30 @@ def index_references(directory,*,download=False):
     manifest=json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
     if not isinstance(manifest,dict): raise ValueError("invalid reference manifest")
     refs=defaultdict(list);errors={};loaded=[]
-    for e in catalog["entries"]:
+    entries={e["beatmap_id"]:e for e in catalog["entries"]}
+    if discover_practice:
+        for skill,set_id in catalog["practice_packsets"].items():
+            try:
+                p=directory/f"pack-{set_id}.html"
+                if p.exists(): raw=p.read_bytes()
+                else:
+                    if not download: raise ValueError("public pack metadata not downloaded")
+                    raw=fetch_osu(f"https://osu.ppy.sh/beatmapsets/{set_id}")
+                    # Parse before preserving a cache response.
+                    public_practice_candidates(raw,set_id,skill)
+                    with p.open("xb") as f:f.write(raw)
+                for e in public_practice_candidates(raw,set_id,skill):
+                    entries.setdefault(e["beatmap_id"],e)
+            except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as exc:
+                errors[f"pack:{set_id}"]=str(exc)
+    for e in entries.values():
         bid=str(e["beatmap_id"]);path=directory/(bid+".osu")
         try:
             if bid not in manifest:
                 if path.exists(): raise ValueError("untracked reference file; no canonical download provenance")
                 if not download: raise ValueError("reference not downloaded")
                 url="https://osu.ppy.sh/osu/"+bid
-                req=urllib.request.Request(url,headers={"User-Agent":"Etterna-Tracker/verified-clear-audit"})
-                with urllib.request.urlopen(req,timeout=20) as response:
-                    if not response.geturl().startswith("https://osu.ppy.sh/"): raise ValueError("unexpected redirect")
-                    data=response.read(16*1024*1024+1)
-                if len(data)>16*1024*1024: raise ValueError("reference too large")
+                data=fetch_osu(url)
                 shape=osu_shape(data)
                 if shape.beatmap_id!=int(bid): raise ValueError("canonical BeatmapID differs")
                 with path.open("xb") as f: f.write(data)
@@ -380,12 +436,13 @@ def main():
     p.add_argument("--upstream",type=Path,required=True)
     p.add_argument("--source-dir",type=Path,action="append")
     p.add_argument("--download",action="store_true")
+    p.add_argument("--discover-practice",action="store_true",help="include public pack candidates, never registry credentials")
     p.add_argument("--output",type=Path,required=True)
     a=p.parse_args()
     report,digest=load_report(a.report)
     roots=a.source_dir or [a.root/"Songs"]
     if any(not x.is_dir() for x in roots): p.error("invalid source directory")
-    refs,loaded,errors=index_references(a.references,download=a.download)
+    refs,loaded,errors=index_references(a.references,download=a.download,discover_practice=a.discover_practice)
     from .replay_judge import ReplayJudge
     if refs:
         with ReplayJudge(a.upstream) as judge:
