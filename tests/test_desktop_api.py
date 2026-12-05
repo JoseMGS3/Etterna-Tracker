@@ -240,5 +240,6 @@ class DesktopReadModelTests(unittest.TestCase):
         self.assertEqual(next(g for g in view["registry"]["groups"] if g["category"]=="rice" and g["level"]=="beta")["status"],"candidate_clear")
         self.assertEqual(view["final"],final)
         self.assertFalse(view["registry"]["catalog_complete"])
+        self.assertEqual([g["level"] for g in view["registry"]["groups"] if g["category"]=="ln"],[str(i) for i in range(1,18)])
 
 if __name__=="__main__":unittest.main()

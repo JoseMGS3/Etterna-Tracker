@@ -7,6 +7,10 @@ from .verified_clears import CATALOG, REGISTERED, credit
 from .player_dan import label
 
 CATEGORIES=("rice","ln",*SKILLS)
+LN_LEVELS=tuple(str(i) for i in range(1,18))
+
+def level_order(cat,level):
+    return (LN_LEVELS if cat=="ln" else LEVELS).index(level)
 
 def finite(v):
     return v if type(v) in (float,int) and math.isfinite(v) else None
@@ -20,7 +24,7 @@ def category(row):
 
 def course_level(row):
     level=row.get("registered_level",row.get("level"))
-    return level if level in LEVELS else None
+    return level if level in (LN_LEVELS if category(row)=="ln" else LEVELS) else None
 
 def attempt(row,scope,plays):
     key=row.get("score_key")
@@ -65,7 +69,7 @@ def sort_key(row):
 
 def groups_view(groups):
     out=[]
-    for (cat,level),g in sorted(groups.items(),key=lambda kv:(CATEGORIES.index(kv[0][0]),LEVELS.index(kv[0][1]))):
+    for (cat,level),g in sorted(groups.items(),key=lambda kv:(CATEGORIES.index(kv[0][0]),level_order(*kv[0]))):
         rows=sorted(g["attempts"],key=sort_key)
         status=rows[0]["status"] if rows else "no_evidence"
         out.append({"category":cat,"level":level,"status":status,"attempts":rows,
@@ -161,8 +165,8 @@ def registry_view(audit,plays):
     for cat in CATEGORIES:
         passed=[g for g in result if g["category"]==cat and g["status"]=="verified_clear"]
         near=[g for g in result if g["category"]==cat and g["status"]=="near_clear"]
-        highest=max(passed,key=lambda g:LEVELS.index(g["level"]),default=None)
-        higher=max((g for g in near if highest is None or LEVELS.index(g["level"])>LEVELS.index(highest["level"])),key=lambda g:LEVELS.index(g["level"]),default=None)
+        highest=max(passed,key=lambda g:level_order(cat,g["level"]),default=None)
+        higher=max((g for g in near if highest is None or level_order(cat,g["level"])>level_order(cat,highest["level"])),key=lambda g:level_order(cat,g["level"]),default=None)
         headline[cat]={"highest_clear":highest["level"] if highest else None,"higher_near_clear":higher["level"] if higher else None}
     errors=a.get("reference_errors") or {}
     return {"evaluated":audit is not None and a.get("status")!="reference_data_unavailable",
