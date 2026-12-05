@@ -96,6 +96,27 @@ class VerifiedClearTests(unittest.TestCase):
             self.assertEqual(rejected_modifier_tokens(profile,header),["Bojosedit"])
             self.assertFalse(mods_allowed("Skinjosetterna",noteskins=skins))
 
+    def test_documented_rate_compatibility_never_fits_rate(self):
+        from tracker.verified_clears import documented_rate_equivalence
+        e=dict(beatmap_id=4969889,kind="practice",side="rc",
+               skillset="speed",level="8",name="[4K] Trickstarz ~ 8th ~")
+        original=chart([(0,230,None),(1,575,920),(2,1150,None)])
+        converted=chart([(0,300,None),(1,600,900),(2,1100,None)])
+        proof=documented_rate_equivalence(original,converted,e)
+        self.assertEqual(proof["required_original_rate"],1.15)
+        self.assertFalse(proof["upstream_registry_verified"])
+        self.assertEqual(proof["endpoint_count"],4)
+        self.assertIsNone(documented_rate_equivalence(
+            original,chart([(0,300,None),(1,600,902),(2,1100,None)]),e))
+        self.assertIsNone(documented_rate_equivalence(
+            original,chart([(0,300,None),(2,600,900),(2,1100,None)]),e))
+        self.assertIsNone(documented_rate_equivalence(
+            original,chart([(0,300,None),(1,600,None),(2,1100,None)]),e))
+        self.assertIsNone(documented_rate_equivalence(
+            original,converted,dict(e,level="9")))
+        self.assertIsNone(documented_rate_equivalence(
+            original,converted,dict(e,beatmap_id=999)))
+
     def test_public_pack_discovery_is_candidate_only(self):
         payload={"id":2320002,"beatmaps":[
             {"id":1,"beatmapset_id":2320002,"mode":"mania","cs":4,
