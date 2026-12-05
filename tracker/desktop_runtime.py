@@ -319,6 +319,7 @@ def perform(db,trigger):
                         stream.write(line);stream.flush();tail.append(line.strip());tail=tail[-8:]
                         m=re.search(r"Profile: (\d+)/(\d+) scores",line)
                         if m:emit(stage="Processing scores",done=int(m[1]),total=int(m[2]))
+                        elif line.startswith("Stage: "):emit(stage=line.strip()[7:],done=None,total=None)
                         elif line.startswith("Variants:"):emit(stage="Auditing course references",done=None,total=None)
                     if process.wait()!=0:raise RuntimeError("Incremental update failed: "+" ".join(tail)[-2000:])
             from .desktop_api import load,prepare

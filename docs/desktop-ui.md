@@ -409,3 +409,8 @@ Migration guard: a previous desktop publication without matching seed report
 requires explicit selection of that report and its matching inventory before
 updates are enabled. Shared inventory/state caches also have independent
 runtime locks. Do not run the standalone incremental CLI concurrently.
+
+The incremental CLI emits explicit stage labels for Dan aggregation,
+credential audit and backend publication (logging only). Development
+launcher uses legacy paths only as migration hints and --refresh uses
+the configured last report by default.

@@ -209,7 +209,9 @@ def run(a):
         from .player_dan import aggregate
         from .profile_view import make_view
         from .incremental_credentials import evaluate_credentials
+        print("Stage: Aggregating Dan ratings",flush=True)
         aggregation,metrics["aggregation_seconds"]=timed(aggregate,result)
+        print("Stage: Auditing course references",flush=True)
         (reform,registry),metrics["credential_seconds"]=timed(evaluate_credentials,a,result,store)
         if file_hash(a.profile)!=profile_before or dependencies(a)!=global_dep:
             raise ValueError("profile or dependencies changed during credential evaluation")
@@ -219,6 +221,7 @@ def run(a):
         if registry is not None:result["mania_hub_audit"]=registry
         result["performance"].update(metrics)
         result["performance"]["elapsed_seconds_before_write"]=round(time.perf_counter()-start,6)
+        print("Stage: Publishing validated backend report",flush=True)
         # Publish complete output first; retain checkpoint rows if cancelled.
         temp=a.output.with_name(a.output.name+".tmp")
         with temp.open("x",encoding="utf-8") as f:json.dump(result,f,ensure_ascii=True,allow_nan=False,separators=(",",":"))
