@@ -13,7 +13,7 @@ const label=(s:string)=>names[s]??s;
 export function ProgressionPage({revision,onOpen}:{revision:number;onOpen:(p:Play)=>void}){
  const [data,setData]=useState<Progression|null>(null),[error,setError]=useState(""),[mode,setMode]=useState<"dan"|"native">("dan"),[range,setRange]=useState(0),[selected,setSelected]=useState<string[]>(["rice","ln"]),[hover,setHover]=useState<number|null>(null),[fixed,setFixed]=useState<number|null>(null),[interval,setInterval]=useState<[number,number]|null>(null),[preview,setPreview]=useState<[number,number]|null>(null),[rankAxis,setRankAxis]=useState("rice"),[contributions,setContributions]=useState<Contributions|null>(null),[contributionError,setContributionError]=useState("");
  const drag=useRef<{pointer:number;start:number;x:number;moved:boolean}|null>(null);
- function clearSelection(){drag.current=null;setHover(null);setFixed(null);setInterval(null);setPreview(null);setPlayError("")}
+ function clearSelection(){drag.current=null;setHover(null);setFixed(null);setInterval(null);setPreview(null);setContributionError("")}
  useEffect(()=>{let active=true;setError("");clearSelection();getProgression().then(d=>{if(active)setData(d)},e=>{if(active)setError(String(e))});return()=>{active=false}},[revision]);
  const all=data?.[mode].points??[];
  const axes=mode==="dan"?danAxes:[...skills];
@@ -28,8 +28,8 @@ export function ProgressionPage({revision,onOpen}:{revision:number;onOpen:(p:Pla
   if(!rankStart||!rankEnd)return;
   let active=true;setContributions(null);setContributionError("");
   // Only committed selections trigger requests, never hover/drag preview.
-  getContributions(mode,rankMetric,rankStart,rankEnd).then(x=>{if(active)setContributions(x)},e=>{if(active)setContributionError(String(e))});
-  return()=>{active=false};
+  const timer=window.setTimeout(()=>getContributions(mode,rankMetric,rankStart,rankEnd).then(x=>{if(active)setContributions(x)},e=>{if(active)setContributionError(String(e))}),180);
+  return()=>{active=false;window.clearTimeout(timer)};
  },[mode,rankMetric,rankStart,rankEnd,revision]);
  const ranked=contributions?.mode===mode&&contributions.axis===rankMetric&&contributions.start===rankStart&&contributions.end===rankEnd?contributions:null;
  const values=points.flatMap(p=>selected.map(k=>p.ratings[k])).filter((v):v is number=>v!=null&&Number.isFinite(v));
@@ -37,7 +37,7 @@ export function ProgressionPage({revision,onOpen}:{revision:number;onOpen:(p:Pla
  const left=47,right=790,top=14,bottom=230,first=points.length?day(points[0].date):0,last=points.length?day(points[points.length-1].date):first;
  const X=(p:HistoryPoint)=>left+(right-left)*(last===first?.5:(day(p.date)-first)/(last-first)),Y=(v:number)=>bottom-(bottom-top)*(v-min)/(max-min);
  const color=(k:string)=>palette[axes.indexOf(k)%palette.length];
- function changeMode(m:"dan"|"native"){setMode(m);setSelected(m==="dan"?["rice","ln"]:["Overall"]);clearSelection()}
+ function changeMode(m:"dan"|"native"){setMode(m);setSelected(m==="dan"?["rice","ln"]:["Overall"]);setRankAxis(m==="dan"?"rice":"Overall");clearSelection()}
  function toggle(k:string){setSelected(old=>old.includes(k)?old.length===1?old:old.filter(x=>x!==k):[...old,k])}
  function line(k:string){let d="",prev=false;for(const p of points){const v=p.ratings[k];if(v==null){prev=false;continue}d+=(prev?" L":" M")+X(p).toFixed(2)+" "+Y(v).toFixed(2);prev=true}return d}
  function nearest(x:number){if(!points.length)return null;const target=first+(Math.max(left,Math.min(right,x))-left)/(right-left)*(last-first);let low=0,high=points.length-1;while(low<high){const mid=(low+high)>>1;if(day(points[mid].date)<target)low=mid+1;else high=mid}return low>0&&Math.abs(day(points[low-1].date)-target)<=Math.abs(day(points[low].date)-target)?low-1:low}
