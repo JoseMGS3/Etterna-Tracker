@@ -88,11 +88,20 @@ def rejection_details(r,audit):
     out=[]
     def add(value):
         if isinstance(value,str) and value and value not in out:out.append(value[:500])
-    for k in ("reason","native_validity_policy","input_sequence_status","chart_status","partial_simulation_unavailable",
+    if r.get("native_validity_policy")=="explicit_false":add("Etterna marked this score invalid")
+    if r.get("status")=="diagnostic_simulated":
+        if r.get("diagnostic_dan1_floor"):add("Diagnostic Dan 1 floor; not eligible for credit")
+        if r.get("diagnostic_source_recovery"):add("Diagnostic source recovery; not eligible for credit")
+        if r.get("native_validity_policy")!="explicit_false":add("Diagnostic simulation only; full rating not validated")
+    for k in ("reason","input_sequence_status","chart_status","partial_simulation_unavailable",
               "source_candidate_failure","diagnostic_source_failure","variant_trial_failure"):
         add(r.get(k))
     mods=r.get("invalid_modifiers")
     if mods:add("Incompatible modifiers: "+", ".join(map(str,mods)) if isinstance(mods,list) else "Incompatible modifiers: "+str(mods))
-    for v in (audit.get("rejections") or {}).values():add(v)
+    for v in (audit.get("rejections") or {}).values():
+        if v=="below_bar":add("Below the minimum Dan credit accuracy")
+        elif v=="low_od":add("OD below the eligible Dan range")
+        elif isinstance(v,str) and v.startswith("excluded_status:") and out:continue
+        else:add(v)
     if not out:add(str(r.get("status") or "Unknown reason"))
     return out[:12]
