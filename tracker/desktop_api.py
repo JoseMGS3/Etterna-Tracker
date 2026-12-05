@@ -19,6 +19,7 @@ from .desktop_presentation import activity, avatar_data, grade_for, j4_accuracy,
 from .desktop_insights import insights, judgment_counts
 from .desktop_progression import dan_history, native_history
 from .desktop_clears import clears_view
+from .desktop_contributions import contribution_inputs, contributions
 from .desktop_charts import LIBRARY_SCHEMA, library_identity, library_rows, library_query, history_query, chart_id, artwork
 
 APP=0x45545549
@@ -232,7 +233,7 @@ def prepare(root,profile,index,report_path,db_path):
     guid=general.findtext("Guid") if general is not None else None
     library=library_rows(root,native,msd_at_rate)
     library_ids={r[0] for r in library}
-    summary.update(activity(data),avatar=avatar_data(root,guid),avatar_guid=guid,ui_revision=6,insights=insights(data),library_count=len(library))
+    summary.update(activity(data),avatar=avatar_data(root,guid),avatar_guid=guid,ui_revision=7,insights=insights(data),library_count=len(library))
     summary.update(schema="desktop-profile-v1",published_at=expected["published_at"],
                    freshness="last_published_not_revalidated",profile_sha256=sha,plays=len(rows),
                    selected_scores=aggregation["summary"]["selected_scores"],final_ratings=expected["final_ratings"],
@@ -241,6 +242,7 @@ def prepare(root,profile,index,report_path,db_path):
     history={"dan":dan_history(aggregation,expected["final_ratings"]),
              "native":native_history(scores,native,summary["ratings"])}
     credentials=clears_view(report,data,expected['final_ratings'],expected['published_at'])
+    contribution_data=contribution_inputs(aggregation,scores,native,history)
     db_path.parent.mkdir(parents=True,exist_ok=True)
     with closing(sqlite3.connect(db_path,timeout=10)) as db:
         app=db.execute("PRAGMA application_id").fetchone()[0];version=db.execute("PRAGMA user_version").fetchone()[0]
@@ -260,6 +262,7 @@ def prepare(root,profile,index,report_path,db_path):
             db.execute("INSERT INTO meta VALUES('profile',?)",(dumps(summary),))
             db.execute("INSERT INTO meta VALUES('progression',?)",(dumps(history),))
             db.execute("INSERT INTO meta VALUES('clears',?)",(dumps(credentials),))
+            db.execute("INSERT INTO meta VALUES('contribution_inputs',?)",(dumps(contribution_data),))
     return {"plays":len(rows),"metadata_coverage":summary["metadata_coverage"],"profile_sha256":sha,"seconds":round(time.perf_counter()-start,3)}
 
 def query_plays(db,args):
@@ -312,6 +315,14 @@ def dispatch(path,command,args):
             row=db.execute("SELECT value FROM meta WHERE key=?",(command,)).fetchone()
             if row is None:raise ValueError("Presentation not published; prepare desktop cache")
             return json.loads(row[0])
+        if command=="contributions":
+            row=db.execute("SELECT value FROM meta WHERE key='contribution_inputs'").fetchone()
+            if row is None:raise ValueError("Contribution inputs not published; prepare desktop cache")
+            result=contributions(json.loads(row[0]),args.get("mode"),args.get("axis"),args.get("start"),args.get("end"))
+            for item in result["items"]:
+                score=db.execute("SELECT payload FROM plays WHERE score_key=?",(item["score_key"],)).fetchone()
+                item["play"]=json.loads(score[0]) if score else None
+            return result
         if command=="plays":return query_plays(db,args)
         if command=="charts":return library_query(db,args)
         if command=="history":return history_query(db,args)
@@ -343,7 +354,7 @@ def main():
     for name in ("root","profile","index","report","db"):p.add_argument("--"+name,type=Path,required=True)
     p=sub.add_parser("serve");p.add_argument("--db",type=Path,required=True)
     p=sub.add_parser("query");p.add_argument("--db",type=Path,required=True)
-    p.add_argument("command",choices=("profile","plays","score","charts","history","artwork","progression","clears"));p.add_argument("--args",default="{}")
+    p.add_argument("command",choices=("profile","plays","score","charts","history","artwork","progression","clears","contributions"));p.add_argument("--args",default="{}")
     a=parser.parse_args()
     if a.cmd=="prepare":print(dumps(prepare(a.root,a.profile,a.index,a.report,a.db)))
     elif a.cmd=="serve":serve(a.db)

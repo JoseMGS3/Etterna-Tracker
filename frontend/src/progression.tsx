@@ -1,7 +1,8 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import type {PointerEvent} from "react";
-import {getProgression,getScore,skills} from "./api";
-import type {HistoryPoint,Play,Progression} from "./api";
+import {getProgression,getContributions,skills} from "./api";
+import {ChartArt} from "./chart-art";
+import type {HistoryPoint,Play,Progression,Contributions} from "./api";
 import {DanBadge,msdColor} from "./presentation";
 const danAxes=["rice","ln","jack","tech","speed","stamina"];
 const names:Record<string,string>={rice:"Regular",ln:"LN",jack:"Jack",tech:"Tech",speed:"Speed",stamina:"Stamina"};
@@ -10,9 +11,9 @@ const fmt=(v:number|null|undefined)=>v==null?"—":v.toFixed(2);
 const day=(s:string)=>Date.parse(s+"T00:00:00Z")/86400000;
 const label=(s:string)=>names[s]??s;
 export function ProgressionPage({revision,onOpen}:{revision:number;onOpen:(p:Play)=>void}){
- const [data,setData]=useState<Progression|null>(null),[error,setError]=useState(""),[mode,setMode]=useState<"dan"|"native">("dan"),[range,setRange]=useState(0),[selected,setSelected]=useState<string[]>(["rice","ln"]),[hover,setHover]=useState<number|null>(null),[fixed,setFixed]=useState<number|null>(null),[interval,setInterval]=useState<[number,number]|null>(null),[preview,setPreview]=useState<[number,number]|null>(null),[showCount,setShowCount]=useState(30),[playError,setPlayError]=useState("");
+ const [data,setData]=useState<Progression|null>(null),[error,setError]=useState(""),[mode,setMode]=useState<"dan"|"native">("dan"),[range,setRange]=useState(0),[selected,setSelected]=useState<string[]>(["rice","ln"]),[hover,setHover]=useState<number|null>(null),[fixed,setFixed]=useState<number|null>(null),[interval,setInterval]=useState<[number,number]|null>(null),[preview,setPreview]=useState<[number,number]|null>(null),[rankAxis,setRankAxis]=useState("rice"),[contributions,setContributions]=useState<Contributions|null>(null),[contributionError,setContributionError]=useState("");
  const drag=useRef<{pointer:number;start:number;x:number;moved:boolean}|null>(null);
- function clearSelection(){drag.current=null;setHover(null);setFixed(null);setInterval(null);setPreview(null);setShowCount(30);setPlayError("")}
+ function clearSelection(){drag.current=null;setHover(null);setFixed(null);setInterval(null);setPreview(null);setPlayError("")}
  useEffect(()=>{let active=true;setError("");clearSelection();getProgression().then(d=>{if(active)setData(d)},e=>{if(active)setError(String(e))});return()=>{active=false}},[revision]);
  const all=data?.[mode].points??[];
  const axes=mode==="dan"?danAxes:[...skills];
@@ -20,7 +21,17 @@ export function ProgressionPage({revision,onOpen}:{revision:number;onOpen:(p:Pla
  const bounds=preview??interval;
  const ix=bounds?.[1]??fixed??hover??points.length-1,point=points[Math.max(0,Math.min(ix,points.length-1))];
  const startPoint=bounds?points[bounds[0]]:null;
- const events=useMemo(()=>bounds?points.slice(bounds[0]+1,bounds[1]+1).flatMap(p=>p.changes.map(c=>({...c,date:p.date}))):point?.changes.map(c=>({...c,date:point.date}))??[],[points,bounds,point]);
+ const rankMetric=selected.includes(rankAxis)?rankAxis:selected[0];
+ const rankEnd=points[interval?.[1]??fixed??points.length-1]?.date;
+ const rankStart=points[interval?.[0]??fixed??points.length-1]?.date;
+ useEffect(()=>{
+  if(!rankStart||!rankEnd)return;
+  let active=true;setContributions(null);setContributionError("");
+  // Only committed selections trigger requests, never hover/drag preview.
+  getContributions(mode,rankMetric,rankStart,rankEnd).then(x=>{if(active)setContributions(x)},e=>{if(active)setContributionError(String(e))});
+  return()=>{active=false};
+ },[mode,rankMetric,rankStart,rankEnd,revision]);
+ const ranked=contributions?.mode===mode&&contributions.axis===rankMetric&&contributions.start===rankStart&&contributions.end===rankEnd?contributions:null;
  const values=points.flatMap(p=>selected.map(k=>p.ratings[k])).filter((v):v is number=>v!=null&&Number.isFinite(v));
  const min=values.length?Math.max(0,Math.floor(Math.min(...values)-.3)):0,max=values.length?Math.max(min+1,Math.ceil(Math.max(...values)+.3)):1;
  const left=47,right=790,top=14,bottom=230,first=points.length?day(points[0].date):0,last=points.length?day(points[points.length-1].date):first;
@@ -55,7 +66,7 @@ export function ProgressionPage({revision,onOpen}:{revision:number;onOpen:(p:Pla
   const i=pointerIndex(e)??d.start;
   drag.current=null;
   if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
-  setPreview(null);setHover(null);setShowCount(30);setPlayError("");
+  setPreview(null);setHover(null);
   if((d.moved||Math.abs(e.clientX-d.x)>=5)&&i!==d.start){setInterval([Math.min(d.start,i),Math.max(d.start,i)]);setFixed(null)}
   else{setInterval(null);setFixed(i)}
  }
@@ -66,10 +77,10 @@ export function ProgressionPage({revision,onOpen}:{revision:number;onOpen:(p:Pla
   const j=i<0?points.length-1:i;
   if(j<0||!Number.isFinite(t))return;
   const other=end?(interval?.[0]??fixed??j):(interval?.[1]??fixed??j);
-  setHover(null);setPreview(null);setShowCount(30);
+  setHover(null);setPreview(null);
   if(j===other){setInterval(null);setFixed(j)}else{setInterval([Math.min(j,other),Math.max(j,other)]);setFixed(null)}
  }
- async function open(key:string){setPlayError("");try{onOpen(await getScore(key))}catch(e){setPlayError(String(e))}}
+
  if(error)return <section className="panel error">{error}</section>;
  if(!data)return <section className="panel">Loading progression…</section>;
  const current=mode==="dan"?data.dan.current:data.native.current;
@@ -86,9 +97,14 @@ export function ProgressionPage({revision,onOpen}:{revision:number;onOpen:(p:Pla
  {point&&<><line x1={X(point)} x2={X(point)} y1={top} y2={bottom} stroke="#ffffff50" strokeDasharray="4 3"/>{selected.map(k=>point.ratings[k]==null?null:<circle key={k} cx={X(point)} cy={Y(point.ratings[k]!)} r={4} fill={color(k)} stroke="#28222e" strokeWidth={1.5}/>)}</>}
  </svg><input aria-label="Historical date" className="progress-slider" type="range" min={0} max={Math.max(0,points.length-1)} value={points.indexOf(point)} onChange={e=>{clearSelection();setFixed(Number(e.target.value))}}/>
  <div className="progress-selection-tools"><small>Click a date or drag across the chart to compare two dates.</small><label>From <input type="date" aria-label="Selection start" min={points[0].date} max={points[points.length-1].date} value={startPoint?.date??point?.date??""} onChange={e=>chooseDate(e.target.value,false)}/></label><label>To <input type="date" aria-label="Selection end" min={points[0].date} max={points[points.length-1].date} value={point?.date??""} onChange={e=>chooseDate(e.target.value,true)}/></label><button disabled={fixed==null&&interval==null&&!preview} onClick={clearSelection}>Clear selection</button></div></>}
- {point&&<div className="progress-readout"><div><b>{startPoint&&startPoint.date!==point.date?startPoint.date+" → "+point.date:point.date}</b><small>{startPoint?"End-of-day comparison":fixed!=null?"Selected date":"End of recorded day"}</small><small title={mode==="dan"?"Unique selected chart-family contributions across Regular and LN, before the rating window":"Native-style selected personal bests"}>{startPoint?startPoint.selected+" → ":""}{point.selected} {mode==="dan"?"eligible chart contributions":"selected PBs"}</small></div>{selected.map(k=>{const v=point.ratings[k],old=(startPoint??changed)?.ratings[k];return <div key={k}><small>{label(k)}</small><b style={{color:color(k)}}>{startPoint?fmt(old)+" → ":""}{fmt(v)}</b>{point.labels?.[k]&&<small>{point.labels[k]}</small>}{v!=null&&old!=null&&(startPoint||v!==old)&&<small className={v>old?"progress-gain":v<old?"progress-loss":""}>{v>old?"+":""}{(v-old).toFixed(2)}{startPoint?" in period":""}</small>}</div>})}</div>}
+ {point&&<div className="progress-readout"><div><b>{startPoint&&startPoint.date!==point.date?startPoint.date+" → "+point.date:point.date}</b><small>{startPoint?"End-of-day comparison":fixed!=null?"Selected date":"End of recorded day"}</small></div>{selected.map(k=>{const v=point.ratings[k],old=(startPoint??changed)?.ratings[k];return <div key={k}><small>{label(k)}</small><b style={{color:color(k)}}>{startPoint?fmt(old)+" → ":""}{fmt(v)}</b>{point.labels?.[k]&&<small>{point.labels[k]}</small>}{v!=null&&old!=null&&(startPoint||v!==old)&&<small className={v>old?"progress-gain":v<old?"progress-loss":""}>{v>old?"+":""}{(v-old).toFixed(2)}{startPoint?" in period":""}</small>}</div>})}</div>}
  <p className="muted foot">{mode==="dan"?("End-of-day reconstruction from validated ordinary clears. Verified course floors are shown in current cards only, not applied to past dates. "+data.dan.undated+" undated side clears excluded. "+(data.dan.terminal_matches_current?"Terminal calculated rating matches publication.":"Terminal comparison unavailable or differs.")):("Estimated end-of-day native-style SSR aggregation; not recorded historical profile snapshots. SSR version "+(data.native.calc_version??"unknown")+" inferred from latest eligible score; reference formula 527. "+data.native.undated+" undated records excluded. "+(data.native.terminal_matches_current?"Terminal values agree within 0.015.":"Terminal values may differ from saved profile ratings."))}</p>
  </section>
- {point&&<section className="panel progress-changes"><h2>{startPoint?startPoint.date+" → "+point.date:point.date} · {mode==="dan"?"New / improved Dan contributions":"New selected PBs"}</h2><p className="muted foot">{startPoint?"Changes after the start day's closing rating through the end day, inclusive. ":"Changes on the selected day. "}These are newly selected or replacement scores, not individually attributed rating gains or verified courses.</p>{playError&&<p className="error">{playError}</p>}{events.length===0?<p className="muted">No new selected scores in this selection.</p>:<><p className="muted foot">{events.length} selection changes</p>{events.slice(0,showCount).map((c,i)=><button key={c.date+":"+c.score_key+":"+i} className="progress-score-link" onClick={()=>void open(c.score_key)}><span>{c.side?c.side==="rc"?"Regular":"LN":"PB"}</span><span>{c.replaces_score_key?"Improved previous best":"New selected score"}</span>{startPoint&&<small>{c.date}</small>}<small>{c.score_key.slice(0,12)}…</small><span>›</span></button>)}{events.length>showCount&&<button onClick={()=>setShowCount(x=>x+30)}>Show more ({events.length-showCount})</button>}</>}</section>}
+ {rankEnd&&<section className="panel progress-changes"><div className="progress-toolbar"><h2>Top 10 {mode==="dan"?"Dan":"MSD"} contributions</h2><select aria-label="Contribution metric" value={rankMetric} onChange={e=>setRankAxis(e.target.value)}>{selected.map(k=><option key={k} value={k}>{label(k)}</option>)}</select></div>
+ <p className="muted foot">{rankStart===rankEnd?rankEnd:rankStart+" → "+rankEnd} · {label(rankMetric)} · Positive marginal rating gains, not individual score ratings. {rankStart===rankEnd?"Selected day.":"After start day close through end day."} {mode==="native"?"Estimated from reconstructed native rating.":""}</p>
+ {contributionError?<p className="error">{contributionError}</p>:!ranked?<p className="muted">Calculating contributions…</p>:<>
+ {ranked.items.length===0?<p className="muted">No measurable positive rating gains in this selection.</p>:ranked.items.map((r,i)=><button key={r.score_key+":"+i} disabled={!r.play} className="progress-top-row" onClick={()=>{if(r.play)onOpen(r.play)}}><span className="progress-rank">#{i+1}</span><ChartArt id={r.play?.art_id??r.play?.library_id} size="small" className="chart-icon"/><span className="song-info"><b>{r.play?.title??"Score"}</b><small>{[r.date_time.slice(0,10),r.play?fmt(r.play.rate)+"x":null,r.play?.wife==null?null:fmt(r.play.wife*100)+"% Wife J4"].filter(Boolean).join(" · ")}</small><small>{fmt(r.before)} → {fmt(r.after)}</small></span><span className="progress-top-gain"><strong>+{fmt(r.gain)}</strong><small>{label(rankMetric)} {mode==="dan"?"Dan":"rating"}</small></span><span aria-hidden="true">›</span></button>)}
+ <p className="muted foot">{ranked.positive_count} positive changes · {ranked.negative_count} decreases{ranked.unrated_transitions?" · "+ranked.unrated_transitions+" unrated/rated transitions excluded":""}. Same-time scores use deterministic order; contributions are order-dependent and need not sum to the net change.</p></>}
+ </section>}
  </>;
 }

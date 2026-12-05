@@ -36,3 +36,7 @@ export interface ClearGroup {category:string;level:string;status:string;attempts
 export interface ClearSection {evaluated:boolean;catalog_complete:boolean;groups:ClearGroup[];pending:ClearAttempt[];issues:string[];headline:Record<string,{highest_clear:string|null;higher_near_clear:string|null}>;unique_clear_scores?:number;clear_credentials?:number}
 export interface Clears {reform:ClearSection;registry:ClearSection;final:Record<string,Rating>;published_at:string}
 export const getClears=()=>invoke<Clears>("desktop_query",{command:"clears",args:{}});
+
+export interface Contribution {score_key:string;date_time:string;before:number;after:number;gain:number;play:Play|null}
+export interface Contributions {mode:"dan"|"native";axis:string;start:string;end:string;before:number|null;after:number|null;positive_count:number;negative_count:number;unrated_transitions:number;items:Contribution[];policy:string}
+export const getContributions=(mode:"dan"|"native",axis:string,start:string,end:string)=>invoke<Contributions>("desktop_query",{command:"contributions",args:{mode,axis,start,end}});

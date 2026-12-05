@@ -62,7 +62,7 @@ function App(){
   const [query,setQuery]=useState(""),[offset,setOffset]=useState(0),[page,setPage]=useState<Page|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState("");
   const [detail,setDetail]=useState<Play|null>(null),[detailError,setDetailError]=useState("");
   const [screen,setScreen]=useState<"stats"|"charts"|"progression"|"clears">("stats"),[chart,setChart]=useState<Chart|null>(null),[detailContext,setDetailContext]=useState<DetailContext>({tab:"tracked",skill:"Overall",side:"rc"});
-  useEffect(()=>{let active=true;setProfileError("");getProfile().then(x=>{if(active){if(x.ui_revision!==6){setProfileError("Desktop cache needs preparation: run desktop_dev.py --refresh.");setProfile(null)}else setProfile(x)}},e=>{if(active)setProfileError(errorText(e))});return()=>{active=false}},[revision]);
+  useEffect(()=>{let active=true;setProfileError("");getProfile().then(x=>{if(active){if(x.ui_revision!==7){setProfileError("Desktop cache needs preparation: run desktop_dev.py --refresh.");setProfile(null)}else setProfile(x)}},e=>{if(active)setProfileError(errorText(e))});return()=>{active=false}},[revision]);
   useEffect(()=>{let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,limit:30,offset}).then(x=>{if(active)setPage(x)},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id)}},[tab,sort,direction,skill,side,query,offset,revision]);
   function changeTab(next:Tab){setTab(next);setSort(sorts[next][0]);setDirection("desc");setQuery("");setOffset(0)}
   function selectSkill(s:Skill){changeTab("rated");setSkill(s);setSort("ssr")}

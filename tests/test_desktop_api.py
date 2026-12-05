@@ -71,7 +71,9 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(result["plays"],1)
             view=dispatch(path,"profile",{})
             self.assertEqual(view["name"],"Test player")
-            self.assertEqual(view["ui_revision"],6)
+            self.assertEqual(view["ui_revision"],7)
+            top=dispatch(path,"contributions",{"mode":"dan","axis":"rice","start":"2026-01-01","end":"2026-01-01"})
+            self.assertEqual(top["items"],[])
             credentials=dispatch(path,"clears",{})
             self.assertFalse(credentials["reform"]["evaluated"])
             self.assertFalse(credentials["registry"]["evaluated"])
@@ -241,5 +243,36 @@ class DesktopReadModelTests(unittest.TestCase):
         self.assertEqual(view["final"],final)
         self.assertFalse(view["registry"]["catalog_complete"])
         self.assertEqual([g["level"] for g in view["registry"]["groups"] if g["category"]=="ln"],[str(i) for i in range(1,18)])
+
+    def test_top_contributions(self):
+        from tracker.desktop_contributions import contributions
+        from tracker.desktop_progression import native_history
+        from tracker.ssr import SKILLSETS
+        from types import SimpleNamespace
+        def clear(key,chart,day,value,side="rc"):
+            return {"score_key":key,"chart_key":chart,"family_key":chart,"side":side,"rate":1.,
+                    "date_time":day+" 10:00:00","credited_dan":value,"tiles":["jack"]}
+        rows=[clear(str(i),str(i),"2026-01-01",10) for i in range(4)]
+        rows += [clear("better","0","2026-01-02",14),clear("worse","1","2026-01-02",9),
+                 clear("ln","L","2026-01-02",15,"ln"),clear("later","2","2026-01-03",18)]
+        inputs={"dan":rows,"native":[],"calc_version":527}
+        v=contributions(inputs,"dan","rice","2026-01-01","2026-01-02")
+        self.assertEqual(v["items"],[{"score_key":"better","date_time":"2026-01-02 10:00:00","before":10.,"after":11.,"gain":1.}])
+        self.assertEqual(contributions(inputs,"dan","ln","2026-01-02","2026-01-02")["items"],[])
+        self.assertEqual(contributions(inputs,"dan","jack","2026-01-02","2026-01-02")["items"][0]["score_key"],"better")
+        self.assertEqual(contributions(inputs,"dan","rice","2026-01-01","2026-01-01")["unrated_transitions"],1)
+        def score(key,chart,day,value,acc):
+            return {"score_key":key,"chart_key":chart,"date_time":day+" 10:00:00","rate":1.,"calc_version":527,
+                    "ssr_norm_percent":acc,"stored_ssrs":{k:value for k in SKILLSETS},"valid":True,
+                    "no_chord_cohesion":True,"grade":"Tier10"}
+        native=[score("a","A","2026-01-01",20,.95),score("b","A","2026-01-02",25,.99),score("c","B","2026-01-03",23,.96)]
+        inputs["native"]=native
+        expected=native_history([SimpleNamespace(**r) for r in native],{"A":[],"B":[]},{k:None for k in SKILLSETS})
+        v=contributions(inputs,"native","Overall","2026-01-01","2026-01-03")
+        self.assertEqual(v["after"],expected["points"][-1]["ratings"]["Overall"])
+        self.assertEqual(v["before"],expected["points"][0]["ratings"]["Overall"])
+        self.assertEqual(v["items"][0]["score_key"],"b")
+        self.assertTrue(all(r["gain"]>0 for r in v["items"]))
+        with self.assertRaises(ValueError):contributions(inputs,"native","rice","2026-01-01","2026-01-03")
 
 if __name__=="__main__":unittest.main()

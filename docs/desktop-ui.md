@@ -360,3 +360,22 @@ Point events cover that day. Rename selected side clears to eligible chart
 contributions and selected clear changes to new/improved Dan contributions;
 these are family winners before the rating window, not official course clears
 or attribution of rating gains. Frontend-only change, no cache revision.
+
+### Progression top ten contributions (revision 7)
+
+Replace selection counts/change list with the ten highest positive marginal
+gains for the chosen visible axis. Clicking a date compares incorporation
+of scores on that day; an interval includes scores after start-day close
+through end-day close. The default is the latest recorded day. Hover and
+drag preview do not issue calculation requests. Persist compact dated Dan
+candidates (with existing family identity) and native PB competitors,
+including invalid/other-version competitors, separately from history.
+On request build the preceding selection, then apply each score in the
+same chronological/tie order as the existing historical reconstruction.
+Recompute the selected axis using aggregate_side or native_aggregate and
+chart_selection. Rank positive two-decimal increments, exclude undefined
+rating transitions, retain before/after values. This is order-dependent,
+not a Shapley allocation, not individual raw credit and not an assertion
+of historical native snapshots. Opening scores reuses existing detail.
+No replay reprocessing or scoring-policy changes. Long interval latency
+and profile-specific endpoint agreement need local acceptance.
