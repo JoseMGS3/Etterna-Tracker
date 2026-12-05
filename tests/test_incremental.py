@@ -1,0 +1,102 @@
+import json
+import sqlite3
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from tracker.incremental_store import Store,digest,changes,file_hash,stat_token
+from tracker.incremental_index import scan,indexed_sources
+from tracker.incremental import group_signatures,stable_group
+
+KEY="X"+"a"*40
+
+def fake_parser(p,token,isolated):
+    return file_hash(p),{"native_keys":{KEY:[False]} if p.suffix==".osu" and isolated else {},
+                         "format":p.suffix[1:],"difficulties":[]}
+
+class IncrementalTests(unittest.TestCase):
+    def test_unrelated_database_not_modified(self):
+        with TemporaryDirectory() as d:
+            path=Path(d)/"other.db"
+            with sqlite3.connect(path) as db:db.execute("CREATE TABLE unrelated(x)")
+            before=file_hash(path)
+            with self.assertRaises(ValueError):
+                with Store(path):pass
+            self.assertEqual(file_hash(path),before)
+
+    def test_cold_warm_changed_removed_and_alias(self):
+        with TemporaryDirectory() as d:
+            root=Path(d)/"Songs";root.mkdir()
+            osu=root/"a.osu";osu.write_text("one")
+            sm=root/"b.sm";sm.write_text("two")
+            with Store(Path(d)/"index.db") as s,patch("tracker.incremental_index.parse_file",side_effect=fake_parser) as parse:
+                a=scan(s,root,native={str(sm):{KEY}},ns="n")
+                self.assertEqual(a["counts"]["files_read"],2)
+                self.assertEqual(s.lookup(KEY),[osu,sm])
+                b=scan(s,root,native={str(sm):{KEY}},ns="n")
+                self.assertEqual(b["counts"]["metadata_hits"],2)
+                self.assertEqual(parse.call_count,2)
+                sm.write_text("changed contents")
+                c=scan(s,root,native={str(sm):{KEY}},ns="n")
+                self.assertEqual(c["counts"]["files_read"],1)
+                self.assertEqual(c["counts"]["metadata_hits"],1)
+                osu.unlink()
+                d1=scan(s,root,native={str(sm):{KEY}},ns="n")
+                self.assertTrue(d1["complete"])
+                self.assertEqual(s.lookup(KEY),[sm])
+                e=scan(s,root,native={},ns="parser_changed")
+                self.assertEqual(e["counts"]["files_read"],1)
+                self.assertEqual(s.lookup(KEY),[])
+                f=scan(s,root,native={},ns="parser_changed",strict=True)
+                self.assertEqual(f["counts"]["files_read"],1)
+
+    def test_cancel_does_not_remove_unseen(self):
+        with TemporaryDirectory() as d:
+            root=Path(d)/"Songs";root.mkdir()
+            p=root/"a.osu";p.write_text("x")
+            with Store(Path(d)/"index.db") as s,patch("tracker.incremental_index.parse_file",side_effect=fake_parser):
+                scan(s,root,ns="n")
+                p.unlink()
+                with self.assertRaises(KeyboardInterrupt):scan(s,root,ns="n",stop=lambda:True)
+                # Empty folder may finish before a per-file stop; ensure
+                # cancellation is checked before starting even an empty scan.
+                self.assertEqual(s.lookup(KEY),[p])
+                self.assertEqual(s.db.execute("SELECT status FROM jobs ORDER BY id DESC LIMIT 1").fetchone()[0],"cancelled")
+
+    def test_snapshot_delta_and_atomic_replace(self):
+        with TemporaryDirectory() as d:
+            with Store(Path(d)/"index.db") as s:
+                old={"a":("a",{"x":1}),"b":("b",{}),"c":("c",{})}
+                new={"a":("a",{"x":1}),"b":("new",{}),"d":("d",{})}
+                s.replace_snapshot("profile",old)
+                self.assertEqual(changes(s.previous("profile"),new),
+                    {"added":["d"],"removed":["c"],"changed":["b"],"unchanged":["a"]})
+                s.replace_snapshot("profile",new)
+                self.assertEqual(s.previous("profile"),new)
+                self.assertEqual(s.previous("other"),{})
+
+    def test_group_signatures_track_rate_replay_arrival_and_source(self):
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            for name in ("Replays","ReplaysV2","InputData"):(root/"Save"/name).mkdir(parents=True)
+            chart=root/"song.osu";chart.write_text("abc")
+            play={"score_key":"S1","chart_key":KEY,"rate":1.}
+            report={"scores":[play],"charts":{KEY:{"path":str(chart),"file_sha256":file_hash(chart)}}}
+            _,a,_=group_signatures(report,root)
+            (root/"Save/InputData/S1z").write_bytes(b"new replay")
+            _,b,_=group_signatures(report,root)
+            self.assertNotEqual(a,b)
+            report["scores"].append(dict(play,score_key="S2",rate=1.2))
+            _,c,_=group_signatures(report,root)
+            self.assertNotEqual(b,c)
+            chart.write_text("changed")
+            with self.assertRaises(ValueError):group_signatures(report,root)
+
+    def test_only_complete_ordinary_groups_reusable(self):
+        good={"status":"simulated","simulation":{"status":"simulated"},"player_dan_credit":None}
+        self.assertTrue(stable_group({"a":good}))
+        for bad in ("pending","failed","simulated_ambiguous_variant","diagnostic_simulated"):
+            self.assertFalse(stable_group({"a":good,"b":dict(good,status=bad)}))
+        self.assertFalse(stable_group({"a":dict(good,credit_eligible=False)}))
+
+if __name__=="__main__":unittest.main()
