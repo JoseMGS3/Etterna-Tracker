@@ -22,6 +22,7 @@ from .desktop_clears import clears_view
 from .desktop_contributions import contribution_inputs, contributions
 from .desktop_charts import LIBRARY_SCHEMA, library_identity, library_rows, library_query, history_query, chart_id, artwork
 from .desktop_judgments import native_summary as native_judgment_summary, detail as judgment_detail
+from .desktop_publish import publish
 
 APP=0x45545549
 VERSION=1
@@ -238,13 +239,18 @@ def prepare(root,profile,index,report_path,db_path,*,profile_snapshot=None):
     if compose(aggregation["ratings"],report.get("reform_audit"),report.get("mania_hub_audit"))!=expected["final_ratings"]:
         raise ValueError("Published credential floor differs")
     summary=native_summary(profile);native=cache_metadata(root)
+    timings={};t=time.perf_counter()
     rows=list(make_rows(scores,report,aggregation,root,native))
+    timings["desktop_rows_seconds"]=round(time.perf_counter()-t,3)
     if file_hash(profile)!=sha or read_view(index,identity)!=dict(expected,freshness="last_published_not_revalidated"):
         raise ValueError("Profile publication changed during preparation")
     data=[d for _,_,d in rows]
     general=_load_xml(profile,[]).find("GeneralData")
     guid=general.findtext("Guid") if general is not None else None
+    t=time.perf_counter()
     library=library_rows(root,native,msd_at_rate)
+    timings["desktop_library_seconds"]=round(time.perf_counter()-t,3)
+    t=time.perf_counter()
     library_ids={r[0] for r in library}
     summary.update(activity(data),avatar=avatar_data(root,guid),avatar_guid=guid,ui_revision=7,insights=insights(data),library_count=len(library))
     summary.update(schema="desktop-profile-v1",native_root=str(root),native_profile=str(identity),published_at=expected["published_at"],
@@ -256,9 +262,16 @@ def prepare(root,profile,index,report_path,db_path,*,profile_snapshot=None):
              "native":native_history(scores,native,summary["ratings"])}
     credentials=clears_view(report,data,expected['final_ratings'],expected['published_at'])
     contribution_data=contribution_inputs(aggregation,scores,native,history)
+    timings["desktop_stats_seconds"]=round(time.perf_counter()-t,3)
     if file_hash(profile)!=sha or read_view(index,identity)!=dict(expected,freshness="last_published_not_revalidated"):
         raise ValueError("Profile publication changed before desktop commit")
     check_native_dependencies()
+    desired={"plays":[r for r,_,_ in rows],
+             "skill_scores":[s for _,skills,_ in rows for s in skills],
+             "library":library,
+             "play_charts":[(d["score_key"],d["library_id"]) for d in data if d.get("library_id") in library_ids],
+             "meta":[("profile",dumps(summary)),("progression",dumps(history)),("clears",dumps(credentials)),("contribution_inputs",dumps(contribution_data))]}
+    t=time.perf_counter()
     db_path.parent.mkdir(parents=True,exist_ok=True)
     with closing(sqlite3.connect(db_path,timeout=10)) as db:
         app=db.execute("PRAGMA application_id").fetchone()[0];version=db.execute("PRAGMA user_version").fetchone()[0]
@@ -268,18 +281,16 @@ def prepare(root,profile,index,report_path,db_path,*,profile_snapshot=None):
             db.executescript(SCHEMA);db.execute(f"PRAGMA application_id={APP}");db.execute(f"PRAGMA user_version={VERSION}")
         db.execute("PRAGMA journal_mode=WAL");db.execute("PRAGMA foreign_keys=ON")
         with db:
+            db.execute("BEGIN IMMEDIATE")
             for statement in LIBRARY_SCHEMA:db.execute(statement)
-            db.execute("DELETE FROM play_charts");db.execute("DELETE FROM library")
-            db.execute("DELETE FROM skill_scores");db.execute("DELETE FROM plays");db.execute("DELETE FROM meta")
-            db.executemany("INSERT INTO plays VALUES("+",".join("?" for _ in range(22))+")",[r for r,_,_ in rows])
-            db.executemany("INSERT INTO skill_scores VALUES(?,?,?)",[s for _,skills,_ in rows for s in skills])
-            db.executemany("INSERT INTO library VALUES(?,?,?,?,?,?,?,?,?)",library)
-            db.executemany("INSERT INTO play_charts VALUES(?,?)",[(d["score_key"],d["library_id"]) for d in data if d.get("library_id") in library_ids])
-            db.execute("INSERT INTO meta VALUES('profile',?)",(dumps(summary),))
-            db.execute("INSERT INTO meta VALUES('progression',?)",(dumps(history),))
-            db.execute("INSERT INTO meta VALUES('clears',?)",(dumps(credentials),))
-            db.execute("INSERT INTO meta VALUES('contribution_inputs',?)",(dumps(contribution_data),))
-    return {"plays":len(rows),"metadata_coverage":summary["metadata_coverage"],"profile_sha256":sha,"seconds":round(time.perf_counter()-start,3)}
+            delta=publish(db,desired)
+            if file_hash(profile)!=sha or read_view(index,identity)!=dict(expected,freshness="last_published_not_revalidated"):
+                raise ValueError("Profile publication changed before desktop commit")
+            check_native_dependencies()
+    timings["desktop_sqlite_seconds"]=round(time.perf_counter()-t,3)
+    for table in ("plays","library"):
+        for kind,n in delta[table].items():timings["desktop_"+table+"_"+kind]=n
+    return {"plays":len(rows),"metadata_coverage":summary["metadata_coverage"],"profile_sha256":sha,"seconds":round(time.perf_counter()-start,3),"timings":timings,"publication_delta":delta}
 
 def query_plays(db,args):
     tab=args.get("tab","tracked")

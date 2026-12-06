@@ -102,7 +102,8 @@ class DesktopReadModelTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Profile changed"):
                 prepare(root,profile,index,source,path)
             self.assertEqual(dispatch(path,"profile",{}),view)
-            prepare(root,profile,index,source,path,profile_snapshot=snapshot)
+            again=prepare(root,profile,index,source,path,profile_snapshot=snapshot)
+            self.assertEqual(again["publication_delta"]["plays"],{"added":0,"changed":0,"removed":0,"unchanged":1})
             self.assertEqual(dispatch(path,"profile",{}),view)
             snapshot.write_text("<Stats/>",encoding="utf-8")
             with self.assertRaisesRegex(ValueError,"Profile changed"):

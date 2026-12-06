@@ -485,3 +485,14 @@ Source bytes are still rehashed before lookup. Matching variants, invalid
 sources and pending attempts are never skipped by this cache. Strict/force
 runs bypass the new negative cache. No credential or rating is cached here.
 The two no_match_hits counters count source-variant lookups, not scores.
+
+### 6L.2 — differential desktop publication
+
+The complete validated read model is still recomputed. SQLite compares exact
+rows by primary key, inserts/updates only changed rows, and removes obsolete
+rows inside one immediate transaction with foreign keys enabled. Global
+selection changes can update old scores, so backend score deltas are not
+used to skip presentation rows. No schema migration or rating change.
+Timings separate row preparation, library, statistics and SQLite publication;
+play/library delta counts expose unchanged versus written rows. This reduces
+writes, not necessarily preparation CPU time. Existing UI databases are supported.
