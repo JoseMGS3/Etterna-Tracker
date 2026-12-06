@@ -8,6 +8,7 @@ import sqlite3
 from contextlib import closing
 from .incremental_store import APP_ID,VERSION,canonical_path
 from .player_dan import label
+from .verified_clears import local_practice_status
 
 CATEGORIES=("rice","ln","jack","tech","speed","stamina")
 
@@ -21,6 +22,10 @@ def compose(ratings,reform=None,registry=None):
         category="rice" if row.get("kind")=="course" else row.get("skillset")
         if category in evidence:evidence[category].append(("reform",row))
     for row in (registry or {}).get("all_qualifying_attempts",[]):
+        if row.get("status")=="local_practice_clear" and local_practice_status(row)=="local_practice_clear":
+            category=row.get("skillset")
+            if category in evidence:evidence[category].append(("reform_public_practice",row))
+            continue
         if (row.get("status")!="verified_clear" or row.get("verified_registry_credential") is not True
             or row.get("ordinary_simulation_reproduced") is not True or row.get("player_dan_credit") is not None):continue
         category=("ln" if row.get("side")=="ln" else "rice") if row.get("kind")=="course" else row.get("skillset")

@@ -3,7 +3,7 @@ from collections import defaultdict
 import json
 import math
 from .reform_credentials import unify, LEVELS, SKILLS, CLEAR, NEAR
-from .verified_clears import CATALOG, REGISTERED, credit
+from .verified_clears import CATALOG, REGISTERED, credit, local_practice_status, LOCAL_PRACTICE_SCOPES
 from .player_dan import label
 
 CATEGORIES=("rice","ln",*SKILLS)
@@ -47,6 +47,9 @@ def registry_valid(row):
     # Display credit only if the same evidence conditions remain true.
     if row.get("ordinary_simulation_reproduced") is not True or row.get("player_dan_credit") is not None:
         return False
+    if row.get("credential_scope") in LOCAL_PRACTICE_SCOPES:
+        expected=local_practice_status(row)
+        return expected is not None and expected==row.get("status")
     if row.get("status") not in ("verified_clear","near_clear","candidate_clear","candidate_near_clear"):
         return False
     acc=finite(row.get("accuracy"))
@@ -61,7 +64,7 @@ def registry_valid(row):
     return row["status"]==status and (row.get("verified_registry_credential") is True)==(status=="verified_clear")
 
 def sort_key(row):
-    priority={CLEAR:0,"verified_clear":0,NEAR:1,"near_clear":1,"candidate_clear":2,"candidate_near_clear":3,
+    priority={CLEAR:0,"verified_clear":0,"local_practice_clear":0,NEAR:1,"near_clear":1,"local_practice_near_clear":1,"candidate_clear":2,"candidate_near_clear":3,
               "pending":4,"awaiting_rejudge":4,"below_credit_window":5,"below_required_rate":5,
               "timing_diagnostic_only":5,"OD_HP_mismatch":5,"historical_reference_only":5}
     return (priority.get(row.get("status"),6),-(row.get("credit") or 0),-(row.get("accuracy") or 0),
@@ -163,8 +166,8 @@ def registry_view(audit,plays):
     result=groups_view(groups)
     headline={}
     for cat in CATEGORIES:
-        passed=[g for g in result if g["category"]==cat and g["status"]=="verified_clear"]
-        near=[g for g in result if g["category"]==cat and g["status"]=="near_clear"]
+        passed=[g for g in result if g["category"]==cat and g["status"] in ("verified_clear","local_practice_clear")]
+        near=[g for g in result if g["category"]==cat and g["status"] in ("near_clear","local_practice_near_clear")]
         highest=max(passed,key=lambda g:level_order(cat,g["level"]),default=None)
         higher=max((g for g in near if highest is None or level_order(cat,g["level"])>level_order(cat,highest["level"])),key=lambda g:level_order(cat,g["level"]),default=None)
         headline[cat]={"highest_clear":highest["level"] if highest else None,"higher_near_clear":higher["level"] if higher else None}
@@ -172,8 +175,8 @@ def registry_view(audit,plays):
     return {"evaluated":audit is not None and a.get("status")!="reference_data_unavailable",
             "catalog_complete":False,"groups":result,"pending":pending,"headline":headline,
             "issues":issues+[str(k)+": "+str(v) for k,v in errors.items()],
-            "clear_credentials":sum(g["status"]=="verified_clear" for g in result),
-            "unique_clear_scores":len({r["score_key"] for g in result for r in g["attempts"] if r["registry_verified"]})}
+            "clear_credentials":sum(g["status"] in ("verified_clear","local_practice_clear") for g in result),
+            "unique_clear_scores":len({r["score_key"] for g in result for r in g["attempts"] if r["registry_verified"] or r["status"]=="local_practice_clear"})}
 
 def clears_view(report,rows,final,published_at):
     plays={p["score_key"]:p for p in rows}

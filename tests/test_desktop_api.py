@@ -256,6 +256,32 @@ class DesktopReadModelTests(unittest.TestCase):
         self.assertFalse(view["registry"]["catalog_complete"])
         self.assertEqual([g["level"] for g in view["registry"]["groups"] if g["category"]=="ln"],[str(i) for i in range(1,18)])
 
+    def test_public_practice_local_floor_is_separate_from_registry(self):
+        from tracker.verified_clears import credit,local_practice_status,LOCAL_PRACTICE_SCOPE
+        from tracker.profile_view import compose
+        from tracker.desktop_clears import clears_view
+        entry={"kind":"practice","side":"rc","level":"alpha"}
+        row=dict(credit(entry,.98),kind="practice",side="rc",skillset="speed",
+            registration="public_pack_candidate",beatmap_id=4969879,
+            status="local_practice_clear",credential_scope=LOCAL_PRACTICE_SCOPE,
+            ordinary_simulation_reproduced=True,player_dan_credit=None,
+            verified_registry_credential=False,played_rate=1.0,
+            identity_relation="local_simfile_geometry",score_key="S1")
+        self.assertEqual(local_practice_status(row),"local_practice_clear")
+        hub={"all_qualifying_attempts":[row]}
+        final=compose({"rc":None,"ln":None},registry=hub)
+        self.assertEqual(final["speed"]["final_raw"],11)
+        self.assertEqual(final["speed"]["final_source"],"reform_public_practice")
+        self.assertIsNone(final["rice"]["final_raw"])
+        view=clears_view({"mania_hub_audit":hub},[],final,"2026-12-05")
+        g=next(g for g in view["registry"]["groups"] if g["category"]=="speed" and g["level"]=="alpha")
+        self.assertEqual(g["status"],"local_practice_clear")
+        self.assertFalse(g["best"]["registry_verified"])
+        for invalid in (dict(row,registration="unknown"),dict(row,beatmap_id=999),
+                        dict(row,ordinary_simulation_reproduced=False),
+                        dict(row,accuracy=.95),dict(row,played_rate=.9)):
+            self.assertIsNone(compose({"rc":None,"ln":None},registry={"all_qualifying_attempts":[invalid]})["speed"]["final_raw"])
+
     def test_top_contributions(self):
         from tracker.desktop_contributions import contributions
         from tracker.desktop_progression import native_history
