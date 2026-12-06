@@ -78,6 +78,27 @@ class IncrementalTests(unittest.TestCase):
                 io_path(parent).rmdir()
                 io_path(parent.parent).rmdir()
 
+    def test_quick_credential_inventory_revalidates_scope_and_source(self):
+        with TemporaryDirectory() as d:
+            work=Path(d);root=canonical_path(work)/"Songs";root.mkdir()
+            p=root/"a.sm";p.write_text("first")
+            with Store(work/"index.db") as s,patch("tracker.incremental_index.parse_file",side_effect=fake_parser):
+                sha=file_hash(p)
+                cold,a=indexed_sources(s,[root],{sha},quick=True)
+                warm,b=indexed_sources(s,[root],{sha},quick=True)
+                self.assertEqual(cold,warm)
+                self.assertEqual(b["inventory_scans"][0]["counts"]["quick_scope_reused"],1)
+                # A new source and an in-place modification invalidate the scope.
+                p.write_text("changed source")
+                q=root/"b.sm";q.write_text("new source")
+                hashes={file_hash(p),file_hash(q)}
+                changed,c=indexed_sources(s,[root],hashes,quick=True)
+                self.assertEqual(set(changed),hashes)
+                self.assertNotIn(sha,changed)
+                self.assertEqual(c["inventory_scans"][0]["counts"].get("quick_scope_reused",0),0)
+                strict,_=indexed_sources(s,[root],hashes,strict=True,quick=True)
+                self.assertEqual(changed,strict)
+
     def test_cancel_does_not_remove_unseen(self):
         with TemporaryDirectory() as d:
             root=canonical_path(Path(d))/"Songs";root.mkdir()

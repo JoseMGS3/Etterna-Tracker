@@ -465,3 +465,13 @@ an interrupted process may leave a private temporary directory. A capture race
 retries after stabilization. Successful updates report stage timings and reuse
 counts in the update strip for the 6L benchmark. The first update after code
 changes may invalidate existing whole-score checkpoints; compare warm runs.
+
+### 6L.2 — first credential audit optimization
+
+When Fast metadata is enabled and --force is absent, Reform and registry
+source lookup use the existing complete-scope inventory proof (all recorded
+file and directory tokens). Changed scopes fall back to the normal scan;
+selected source bytes are still rehashed and reference/geometry/replay gates
+are unchanged. Strict mode retains full directory scanning. Update metrics
+now include separate reform_seconds and registry_seconds (subtotals of
+credential_seconds). Compare warm runs; the first run seeds scope proofs.

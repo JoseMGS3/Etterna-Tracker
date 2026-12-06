@@ -263,13 +263,13 @@ def discover(store,root,scores,index,*,normalizer=normalize,extra_roots=(),deep=
     return dict(found),audit
 
 
-def indexed_sources(store,roots,wanted,*,workers=2,strict=False):
+def indexed_sources(store,roots,wanted,*,workers=2,strict=False,quick=False):
     """Reform source lookup: rehash selected content before returning it."""
     found={};audits=[]
     ns=index_namespace()
     for root in roots:
         root=Path(root).resolve(strict=True)
-        audit=scan(store,root,workers=workers,strict=strict,ns=ns)
+        audit=scan(store,root,workers=workers,strict=strict,ns=ns,quick=quick and not strict)
         audits.append(audit)
         if not audit["complete"]:raise ValueError("incomplete Reform inventory")
         # Restrict by inventory membership and deterministic root/path order.

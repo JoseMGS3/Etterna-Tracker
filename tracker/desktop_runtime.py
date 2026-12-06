@@ -373,7 +373,7 @@ def perform(db,trigger):
             try:atomic_json(config_path(db),c)
             except OSError as e:warning="Desktop data published, but settings metadata could not be saved: "+str(e)
             perf=report.get("performance",{})
-            timings={k:perf[k] for k in ("import_seconds","signature_seconds","pilot_seconds","aggregation_seconds","credential_seconds","scores_reused","groups_total","groups_reused") if k in perf}
+            timings={k:perf[k] for k in ("import_seconds","signature_seconds","pilot_seconds","aggregation_seconds","credential_seconds","reform_seconds","registry_seconds","scores_reused","groups_total","groups_reused") if k in perf}
             timings.update(snapshot_seconds=snapshot_seconds,desktop_seconds=result["seconds"],total_seconds=round(time.perf_counter()-started,3))
             emit(state="success",stage="Updated",finished=now(),delta=report.get("incremental",{}).get("delta"),plays=result["plays"],publication=result["profile_sha256"],warning=warning,timings=timings)
         except Exception as e:

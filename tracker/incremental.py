@@ -220,7 +220,7 @@ def run(a):
         print("Stage: Aggregating Dan ratings",flush=True)
         aggregation,metrics["aggregation_seconds"]=timed(aggregate,result)
         print("Stage: Auditing course references",flush=True)
-        (reform,registry),metrics["credential_seconds"]=timed(evaluate_credentials,a,result,store)
+        (reform,registry),metrics["credential_seconds"]=timed(evaluate_credentials,a,result,store,timings=metrics)
         if file_hash(a.profile)!=profile_before or dependencies(a)!=global_dep:
             raise ValueError("profile or dependencies changed during credential evaluation")
         if proof is not None:proof.verify()
