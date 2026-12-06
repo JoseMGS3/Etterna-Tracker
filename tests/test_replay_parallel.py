@@ -5,12 +5,25 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tracker.replay_parallel import worker_count, partition_report, execute_profile
+from tracker.replay_parallel import worker_count, partition_report, execute_profile, ReplaySession
 from tracker.dan import DanStateCache
 from tracker.replay_judge import ReplayJudge, CachedReplayJudge
 
 
 class ReplayParallelTests(unittest.TestCase):
+    def test_serial_session_reuses_worker_and_closes(self):
+        from unittest.mock import Mock
+        with patch("tracker.replay_parallel._Worker") as factory:
+            worker=factory.return_value
+            worker.run.return_value=({"a":{}},{"hits":{},"misses":{}})
+            with ReplaySession("engine","upstream","node",None,workers=1) as session:
+                self.assertEqual(list(session.run([{}],"root",0,False,{"a"},True))[0][0],{"a":{}})
+                list(session.run([{}],"root",0,False,{"a"},True))
+                self.assertEqual(session.batches,2)
+                factory.assert_called_once()
+                worker.close.assert_not_called()
+            worker.close.assert_called_once()
+
     def test_worker_count(self):
         with patch("tracker.replay_parallel.os.cpu_count", return_value=16):
             self.assertEqual(worker_count("auto"), 4)
@@ -58,6 +71,11 @@ class ReplayParallelTests(unittest.TestCase):
             serial.pop("performance")
             self.assertEqual(serial, parallel)
             self.assertEqual(list(serial["scores"]), list(parallel["scores"]))
+            with ReplaySession(*args[2:],workers=2) as session:
+                first=execute_profile(*args,workers=2,full=True,session=session,selected_keys={"s1","s3"})
+                second=execute_profile(*args,workers=2,full=True,session=session,selected_keys={"s2"})
+                self.assertEqual(session.batches,2)
+                self.assertEqual(first["scores"]|second["scores"],serial["scores"])
 
     @unittest.skipUnless(os.environ.get("ETTERNA_REPLAY_REFERENCE"),
                          "pinned upstream checkout not configured")

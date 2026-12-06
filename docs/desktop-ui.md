@@ -551,3 +551,13 @@ The independent inventory namespace and engine request cache are untouched.
 Expect a one-time checkpoint/credential matching cache rebuild on upgrading;
 subsequent presentation-only changes do not invalidate these namespaces.
 This is not yet independent invalidation of every calculation subsystem.
+
+### 6L.3.2 — persistent replay workers
+
+A single lazy ReplaySession owns the spawn pool (or serial engine pair) for
+all dirty batches in an incremental update. Every worker owns its own engine
+pair and SQLite connection. Per-batch cache counters are deltas, not cumulative.
+Chunk input validation, deterministic ordering and publication checks remain.
+The session closes before final validation and credential audits; no idle
+workers are kept between updates. Real engine parity needs a configured pinned
+reference checkout in addition to the mock lifetime tests.

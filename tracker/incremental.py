@@ -25,7 +25,7 @@ from .charts import build_index
 from .profile import discover_profiles
 from .dan import DanStateCache,default_dan_engine
 from .replay_judge import UPSTREAM_REV
-from .replay_parallel import worker_count,execute_profile
+from .replay_parallel import worker_count,execute_profile,ReplaySession
 from .replay_rice_pilot import summarize_results
 from .replay_geometry import osu_lifts_disabled
 from .incremental_fast import FileProof,reusable,independent_context,score_context
@@ -169,29 +169,31 @@ def run(a):
         pilot_start=time.perf_counter()
         # Bounded chunks give cancellation checkpoints. Each chunk keeps
         # every played rate/score of a ChartKey together for tie resolution.
-        for i in range(0,len(dirty),a.batch_groups):
-            batch=dirty[i:i+a.batch_groups]
-            selected={p["score_key"] for ck in batch for p in groups[ck] if p["score_key"] not in results}
-            part=execute_profile(report,a.root,a.engine,a.upstream,a.node,a.state,
-                         workers=a.workers,selected_keys=selected,full=True,replay_cache=not a.no_replay_cache)
-            if set(part["scores"])!=selected:raise ValueError("incomplete replay chunk")
-            results.update(part["scores"]);evaluated_keys.update(selected)
-            for k,v in part["performance"]["cache_hits"].items():stats[k]+=v
-            for k,v in part["performance"]["cache_misses"].items():misses[k]+=v
-            # Check all external/global dependencies and input bytes before
-            # checkpointing; avoid storing results if Etterna is writing.
-            if file_hash(a.profile)!=profile_before or (proof is None and dependencies(a)!=global_dep):
-                raise ValueError("profile or execution dependencies changed during run")
-            _,current,_=group_signatures({"scores":[p for ck in batch for p in groups[ck]],
-                   "charts":report["charts"],"replay_candidates":report.get("replay_candidates",{}),
-                   "chart_issues":report.get("chart_issues",{})},a.root,proof=proof)
-            for ck in batch:
-                if current[ck]!=keys[ck]:raise ValueError("group inputs changed during replay")
-                rows={p["score_key"]:results[p["score_key"]] for p in groups[ck]}
-                if proof is None:
-                    if stable_group(rows):store.put("validated_group",digest([global_dep,keys[ck]]),rows)
-                # Experimental checkpoints publish only after final dependency validation.
-            print(f"Profile: {len(results)}/{len(report['scores'])} scores",flush=True)
+        with ReplaySession(a.engine,a.upstream,a.node,a.state,workers=a.workers,replay_cache=not a.no_replay_cache) as session:
+            for i in range(0,len(dirty),a.batch_groups):
+                batch=dirty[i:i+a.batch_groups]
+                selected={p["score_key"] for ck in batch for p in groups[ck] if p["score_key"] not in results}
+                part=execute_profile(report,a.root,a.engine,a.upstream,a.node,a.state,
+                             workers=a.workers,selected_keys=selected,full=True,replay_cache=not a.no_replay_cache,session=session)
+                if set(part["scores"])!=selected:raise ValueError("incomplete replay chunk")
+                results.update(part["scores"]);evaluated_keys.update(selected)
+                for k,v in part["performance"]["cache_hits"].items():stats[k]+=v
+                for k,v in part["performance"]["cache_misses"].items():misses[k]+=v
+                # Check all external/global dependencies and input bytes before
+                # checkpointing; avoid storing results if Etterna is writing.
+                if file_hash(a.profile)!=profile_before or (proof is None and dependencies(a)!=global_dep):
+                    raise ValueError("profile or execution dependencies changed during run")
+                _,current,_=group_signatures({"scores":[p for ck in batch for p in groups[ck]],
+                       "charts":report["charts"],"replay_candidates":report.get("replay_candidates",{}),
+                       "chart_issues":report.get("chart_issues",{})},a.root,proof=proof)
+                for ck in batch:
+                    if current[ck]!=keys[ck]:raise ValueError("group inputs changed during replay")
+                    rows={p["score_key"]:results[p["score_key"]] for p in groups[ck]}
+                    if proof is None:
+                        if stable_group(rows):store.put("validated_group",digest([global_dep,keys[ck]]),rows)
+                    # Experimental checkpoints publish only after final dependency validation.
+                print(f"Profile: {len(results)}/{len(report['scores'])} scores",flush=True)
+        metrics["replay_batches"]=session.batches
         metrics["pilot_seconds"]=round(time.perf_counter()-pilot_start,6)
         metrics["evaluated_statuses"]=dict(Counter(results[k].get("status","unknown") for k in results if k in evaluated_keys))
         validation_start=time.perf_counter()
