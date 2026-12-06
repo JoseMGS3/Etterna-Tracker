@@ -64,7 +64,22 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(page(limit=1,offset=1)["total"],3)
             self.assertEqual(keys(page(query="same")),["d","f","b"])
             self.assertEqual(query_plays(db,{"tab":"tracked","sort":"date"})["total"],7)
-            self.assertEqual(query_plays(db,{"tab":"top","sort":"dan"})["total"],7)
+            self.assertEqual(query_plays(db,{"tab":"top","sort":"dan"})["total"],4)
+            # Rated ranks by the selected SSR, not by date or direction.
+            # Give a different winner from the overall SSR in X1 at 1x.
+            for key,ssr in [("a",30.),("b",28.),("c",26.),("d",25.),("e",23.),("f",24.)]:
+                db.execute("INSERT INTO skill_scores VALUES(?,?,?)",("Overall",key,ssr))
+            def rated(**kw):return query_plays(db,dict(tab="rated",**kw))
+            self.assertEqual(keys(rated(sort="ssr")),["a","c","f"])
+            self.assertEqual(keys(rated(sort="date")),["c","f","a"])
+            self.assertEqual(keys(rated(sort="ssr",direction="asc")),["f","c","a"])
+            self.assertEqual(rated(sort="date")["total"],3)
+            self.assertEqual(keys(rated(sort="ssr",limit=1,offset=1)),["c"])
+            db.execute("UPDATE plays SET dan=20 WHERE score_key='a'")
+            db.execute("UPDATE plays SET dan=19 WHERE score_key='b'")
+            dan=query_plays(db,{"tab":"top","sort":"dan"})
+            self.assertEqual(keys(dan)[0],"a")
+            self.assertEqual(len(keys(dan)),4)
 
     def test_preparation_and_publication(self):
         from tracker.desktop_api import prepare

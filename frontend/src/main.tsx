@@ -12,10 +12,11 @@ import {ProgressionPage} from "./progression";
 import {ClearsPage} from "./clears";
 import {DanBadge,msdColor,danColors} from "./presentation";
 import {InsightCards} from "./insights";
+import {sorts,playFilters,readFilters,writeFilters,PLAY_KEY} from "./list-filters";
+import type {PlayFilters} from "./list-filters";
 import "./styles.css";
 
 const tabs: Array<[Tab,string]>=[["tracked","Tracked"],["top","Top plays"],["rated","Rated plays"],["dan","Dan plays"],["unrated","Unrated"]];
-const sorts: Record<Tab,Sort[]>={tracked:["date","msd","dan","wife"],top:["ssr","dan"],rated:["date","ssr"],dan:["date","dan"],unrated:["date"]};
 const sortLabels:Record<Sort,string>={date:"Date",msd:"MSD",dan:"Contributed Dan",wife:"Wife accuracy (J4)",ssr:"SSR"};
 const colors=["#8f6bd8","#6f87d8","#b06bc0","#ad6b5d","#c66f84","#c59a5c","#83a86f"];
 const fmt=(n:number|null|undefined,d=2)=>n==null?"—":n.toFixed(d);
@@ -65,15 +66,20 @@ function App(){
   async function pollRuntime(){try{const x=await runtimeStatus();const stamp=x.published?.published_at??null;if(publication.current!==stamp){publication.current=stamp;setRevision(n=>n+1)}setRuntime(x);setRuntimeError("")}catch(e){setRuntimeError(errorText(e))}}
   useEffect(()=>{let active=true,busy=false;async function poll(){if(!active||busy)return;busy=true;try{await pollRuntime()}finally{busy=false}}void poll();const t=window.setInterval(()=>void poll(),2000);return()=>{active=false;window.clearInterval(t)}},[]);
   async function reload(){try{const result=await updateProfile();if(!result.accepted)setRuntimeError(result.reason??"Update unavailable");await pollRuntime()}catch(e){setRuntimeError(errorText(e))}}
-  const [tab,setTab]=useState<Tab>("tracked"),[sort,setSort]=useState<Sort>("date"),[direction,setDirection]=useState<"asc"|"desc">("desc"),[skill,setSkill]=useState<Skill>("Overall"),[side,setSide]=useState<Side>("rc");
-  const [query,setQuery]=useState(""),[offset,setOffset]=useState(0),[page,setPage]=useState<Page|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState("");
+  const [tab,setTab]=useState<Tab>("tracked"),[filters,setFilters]=useState(()=>playFilters(readFilters(PLAY_KEY)));
+  const {sort,direction,skill,side,query}=filters[tab];
+  const [offset,setOffset]=useState(0),[page,setPage]=useState<Page|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState("");
+  useEffect(()=>writeFilters(PLAY_KEY,filters),[filters]);
+  function updateFilter(patch:Partial<PlayFilters>,target:Tab=tab){
+    setFilters(old=>({...old,[target]:{...old[target],...patch}}));setOffset(0);
+  }
   const [detail,setDetail]=useState<Play|null>(null),[detailError,setDetailError]=useState("");
   const [screen,setScreen]=useState<"stats"|"charts"|"progression"|"clears"|"settings">("stats"),[chart,setChart]=useState<Chart|null>(null),[detailContext,setDetailContext]=useState<DetailContext>({tab:"tracked",skill:"Overall",side:"rc"});
   useEffect(()=>{let active=true;setProfileError("");getProfile().then(x=>{if(active){if(x.ui_revision!==7){setProfileError("Desktop data needs preparation. Use Settings and Reload.");setProfile(null)}else setProfile(x)}},e=>{if(active)setProfileError(errorText(e))});return()=>{active=false}},[revision]);
   useEffect(()=>{let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,limit:30,offset}).then(x=>{if(active)setPage(x)},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id)}},[tab,sort,direction,skill,side,query,offset,revision]);
-  function changeTab(next:Tab){setTab(next);setSort(sorts[next][0]);setDirection("desc");setQuery("");setOffset(0)}
-  function selectSkill(s:Skill){changeTab("rated");setSkill(s);setSort("ssr")}
-  function selectSide(s:Side){changeTab("dan");setSide(s);setSort("dan")}
+  function changeTab(next:Tab){setTab(next);setOffset(0)}
+  function selectSkill(s:Skill){changeTab("rated");updateFilter({skill:s,sort:"ssr"},"rated")}
+  function selectSide(s:Side){changeTab("dan");updateFilter({side:s,sort:"dan"},"dan")}
   async function openScore(p:Play,context:DetailContext={tab,skill,side}){setChart(null);setDetailContext(context);setDetailError("");setDetail(p);try{const next=await getScore(p.score_key);setDetail(old=>old?.score_key===p.score_key?next:old)}catch(e){setDetailError(errorText(e))}}
   function openChart(c:Chart){setDetail(null);setDetailError("");setChart(c);setDetailContext({tab:"tracked",skill:"Overall",side:"rc"})}
   return <><header className="nav"><div className="brand"><span className="logo">▥</span>Etterna-Tracker</div><button className={screen==="stats"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("stats")}>my stats</button><button className={screen==="charts"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("charts")}>charts</button><button className={screen==="progression"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("progression")}>progression</button><button className={screen==="clears"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("clears")}>clears</button><button className={screen==="settings"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("settings")} aria-label="Settings">⚙</button><button disabled={runtime?.busy} onClick={()=>void reload()} title="Check and update local profile">{runtime?.busy?"Updating…":"↻ Reload"}</button></header><UpdateStrip status={runtime} error={runtimeError}/>
@@ -81,15 +87,15 @@ function App(){
     {profileError?<section className="panel error">{profileError}<p>Configure your installation in Settings, then Reload.</p></section>:!profile?<section className="panel">Loading local profile…</section>:<section className="profile"><div className="avatar">{profile.avatar?<img src={profile.avatar} alt="Etterna profile avatar"/>:"▥"}</div><div className="profile-name"><h2>{profile.name}</h2><small>Etterna · 4K · local profile</small></div><div className="header-stat"><b>{count(profile.plays)}</b><small>plays</small></div><div className="header-stat"><b>{count(profile.active_days)}</b><small>active days</small></div><div className="header-stat"><b>{count(profile.selected_scores)}</b><small>Dan clears</small></div><div className="profile-footer"><div className="header-stat" title={profile.best_day??"No dated plays"}><b>{count(profile.best_day_plays??0)}</b><small>Best day · {profile.best_day??"—"}</small></div><div className="header-stat" title={[profile.streak_start,profile.streak_end].filter(Boolean).join(" – ")}><b>{count(profile.longest_streak??0)}d</b><small>Longest streak</small></div></div></section>}
     <div className="layout"><section className="feed"><div className="tabs" role="tablist" aria-label="Plays">{tabs.map(([id,label])=><button key={id} role="tab" aria-selected={tab===id} className={tab===id?"active":""} onClick={()=>changeTab(id)}>{label}</button>)}</div>
     <div className="controls">
-      {tab!=="top"&&<input aria-label="Search plays" value={query} maxLength={300} onChange={e=>{setQuery(e.target.value);setOffset(0)}} placeholder="Search map, charter or artist…"/>}
-      {tab==="rated"&&<select aria-label="Skillset" value={skill} onChange={e=>{setSkill(e.target.value as Skill);setOffset(0)}}>{skills.map(s=><option key={s}>{s}</option>)}</select>}
-      {tab==="dan"&&<select aria-label="Dan family" value={side} onChange={e=>{setSide(e.target.value as Side);setOffset(0)}}><option value="rc">Regular (Rice)</option><option value="ln">LN</option></select>}
-      <select aria-label="Sort by" value={sort} onChange={e=>{setSort(e.target.value as Sort);setOffset(0)}}>{sorts[tab].map(s=><option key={s} value={s}>{sortLabels[s]}</option>)}</select>
-      <button aria-label="Reverse sort order" onClick={()=>{setDirection(x=>x==="asc"?"desc":"asc");setOffset(0)}}>{direction==="desc"?"↓":"↑"}</button>
+      {tab!=="top"&&<input aria-label="Search plays" value={query} maxLength={300} onChange={e=>{updateFilter({query:e.target.value})}} placeholder="Search map, charter or artist…"/>}
+      {tab==="rated"&&<select aria-label="Skillset" value={skill} onChange={e=>{updateFilter({skill:e.target.value as Skill})}}>{skills.map(s=><option key={s}>{s}</option>)}</select>}
+      {tab==="dan"&&<select aria-label="Dan family" value={side} onChange={e=>{updateFilter({side:e.target.value as Side})}}><option value="rc">Regular (Rice)</option><option value="ln">LN</option></select>}
+      <select aria-label="Sort by" value={sort} onChange={e=>{updateFilter({sort:e.target.value as Sort})}}>{sorts[tab].map(s=><option key={s} value={s}>{sortLabels[s]}</option>)}</select>
+      <button aria-label="Reverse sort order" onClick={()=>{updateFilter({direction:direction==="asc"?"desc":"asc"})}}>{direction==="desc"?"↓":"↑"}</button>
     </div>
     <div className="muted results" aria-live="polite">{loading?"Loading…":error?error:page?count(page.total)+" plays":""}</div>
     {!loading&&!error&&page?.items.length===0&&<section className="panel muted">No matching plays.</section>}
-    {tab==="top"&&sort==="ssr"&&<small className="muted">Best Overall SSR per chart and rate.</small>}
+    {(tab==="top"||tab==="rated")&&<small className="muted">{tab==="rated"?`Best ${skill} SSR`:sort==="dan"?"Best contributed Dan":"Best Overall SSR"} per chart and rate.</small>}
     <div className="score-list">{page?.items.map(play=><ScoreRow key={play.score_key} play={play} tab={tab} skill={skill} side={side} sort={sort} onOpen={()=>void openScore(play)}/>)}</div>
     {page&&<div className="pagination"><button disabled={offset===0} onClick={()=>setOffset(x=>Math.max(0,x-page.limit))}>‹ Previous</button><span>{Math.floor(offset/page.limit)+1} / {Math.max(1,Math.ceil(page.total/page.limit))}</span><button disabled={offset+page.limit>=page.total} onClick={()=>setOffset(x=>x+page.limit)}>Next ›</button></div>}
     </section><aside>{profile&&<RatingPanel profile={profile} selectSkill={selectSkill} selectSide={selectSide}/>}{profile?.insights&&<InsightCards data={profile.insights} total={profile.plays}/>}</aside></div>

@@ -588,3 +588,12 @@ response/clock validation guard accidental corruption. Recovery paths requiring
 cached OSU timing or input edge recovery are deliberately excluded. Strict
 mode and standalone audits do not use this cache. No eligibility, credential
 status or rating is cached here; current credit rules run normally.
+
+### Top/rated plays and saved list filters
+
+Top SSR, Top Dan and Rated plays select one best row per exact ChartKey/rate
+before pagination. Rated chooses best selected skill SSR even when displayed
+by date. Tracked, Dan plays and history retain all scores. Each play tab and
+the chart library persist validated search, sort direction and applicable
+filters in local webview storage. Pagination resets to the first page when
+switching tabs or filters; no score or calculation cache is modified.
