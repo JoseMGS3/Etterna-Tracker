@@ -9,8 +9,8 @@ import {ChartDetail} from "./chart-detail";
 import type {DetailContext,DetailTab} from "./chart-detail";
 import {ChartLibrary} from "./chart-library";
 import {RegularRating} from "./regular-rating";
-import {DebugConsole} from "./debug-console";
-import {debugLog,scoreDebug} from "./debug-log";
+import {DebugBridge,useDebugEnabled} from "./debug-console";
+import {debugLog,scoreDebug,playerUnratedReason} from "./debug-log";
 import {ProgressionPage} from "./progression";
 import {ClearsPage} from "./clears";
 import {DanBadge,msdColor,danColors,RateBadge} from "./presentation";
@@ -40,6 +40,7 @@ function RatingPanel({profile,selectSkill,selectSide}:{profile:Profile;selectSki
 }
 
 function ScoreRow({play,tab,skill,side,sort,onOpen}:{play:Play;tab:Tab;skill:Skill;side:Side;sort:Sort;onOpen:()=>void}) {
+  const debug=useDebugEnabled();
   const ssr=tab==="rated"?play.ssrs[skill]:play.ssr;
   const danSide:Side=tab==="dan"?side:(play.ln!=null&&(play.rc==null||play.ln>play.rc)?"ln":"rc");
   const dan=play[danSide],label=play.dan_labels?.[danSide];
@@ -50,10 +51,10 @@ function ScoreRow({play,tab,skill,side,sort,onOpen}:{play:Play;tab:Tab;skill:Ski
   return <button className="score-row" onClick={onOpen}>
     <ChartArt id={play.art_id??play.library_id} size="small" className="chart-icon"/>
     <div className="song-info"><b title={play.title}>{play.title}</b>
-      <span>{[play.artist,play.charter&&"by "+play.charter,play.difficulty].filter(Boolean).join(" · ")||play.pack||play.chart_key}</span>
-      <small>{play.date_time??"Unknown date"} · <RateBadge rate={play.rate}/> · {play.status.replaceAll("_"," ")}</small>
+      <span>{[play.artist,play.charter&&"by "+play.charter,play.difficulty].filter(Boolean).join(" · ")||play.pack||(debug?play.chart_key:"Unknown chart")}</span>
+      <small>{play.date_time??"Unknown date"} · <RateBadge rate={play.rate}/>{debug&&<> · {play.status.replaceAll("_"," ")}</>}</small>
       {tab==="dan"&&<div className="dan-tags">{tiles.length?tiles.map(t=><span key={t} style={{color:danColors[t]??"inherit"}}>{t.toUpperCase()}</span>):<span>Skillset unavailable</span>}</div>}
-      {tab==="unrated"&&<div className="unrated-reason" title={(play.unrated_reasons??[]).join(" · ")}>{(play.unrated_reasons?.length?play.unrated_reasons:[play.reason??play.status]).join(" · ")}</div>}
+      {tab==="unrated"&&<div className="unrated-reason" title={debug?(play.unrated_reasons??[]).join(" · "):undefined}>{debug?(play.unrated_reasons?.length?play.unrated_reasons:[play.reason??play.status]).join(" · "):playerUnratedReason(play.unrated_reasons)}</div>}
     </div>
     <div className="score-metrics"><div className={"primary-metric metric-"+main}>{metrics[main]}</div>
       <div className="secondary-metrics">{(["wife","msd","ssr","dan"] as const).filter(k=>k!==main).map(k=><div key={k}>{metrics[k]}</div>)}</div>
@@ -130,7 +131,7 @@ function App(){
     <footer>{profile&&<span title={`Last published local snapshot. ${count(profile.metadata_coverage)} of ${count(profile.plays)} plays have native MSD metadata.`}>Last updated {new Date(profile.published_at).toLocaleString()} · Local snapshot</span>}</footer></>}</main>
     {regularOpen&&<RegularRating active={!detail&&!chart} revision={revision} onClose={()=>setRegularOpen(false)} onBrowse={()=>{setRegularOpen(false);browseSide("rc")}} onOpen={p=>void openScore(p,{tab:"dan",skill:"Overall",side:"rc"})}/>}
     {(detail||chart)&&<ChartDetail key={detailContext.tab+":"+(detail?.score_key??chart?.chart_id)+":"+detailHistory.length} initialTab={detailTab} play={detail} chart={chart} context={detailContext} player={profile?.name} error={detailError} onClose={closeDetails} onBack={backDetails} onSelect={selectHistoryScore}/> }</ArtPreferences.Provider>
-    <DebugConsole/>
+    <DebugBridge/>
   </>
 }
 createRoot(document.getElementById("root")!).render(<App/>);

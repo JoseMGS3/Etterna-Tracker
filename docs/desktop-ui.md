@@ -618,13 +618,18 @@ view so Back restores the Scores tab. X or clicking outside the score details
 closes the complete detail flow. The parent native dialog is closed while the
 child is shown (not left in the browser top layer). No rating/cache changes.
 
-### Debug console
+### Debug mode / Windows developer console
 
-Settings > Preferences > Debug mode opens a local, non-modal development
-console immediately. Its toggle persists in webview storage separately from
-backend settings (no Save or Reload). The bounded in-memory log records
-selected chart/score IDs, published status, category and audit, navigation,
-query latency, actual Dan plot mode when reconstructed, and changed update
-status/timings. Successful artwork requests and raw image/replay data are
-not logged. Copy, clear, minimize or disable the console; disabling clears
-its log. No shell execution, telemetry or computation policy changes.
+Settings > Preferences > Debug mode opens a separate native Windows console
+and reveals developer-only UI fields immediately (no Save or Reload). The
+toggle persists in webview storage; the console closes on disabling, manual
+window close (detected on the next check), or Tracker exit. The console is a
+dedicated Python child with a fixed diagnostic script and piped input, not a
+shell, updater, or simulation worker. No arbitrary commands can be passed.
+The bounded frontend log and child queue record selected chart/score IDs,
+published status, category and audit, navigation, query latency, Dan plot
+mode and changed update status/timings. Successful artwork and raw replay
+data are not logged. Score status, identifiers, internal audit details and
+update timing details are hidden in normal mode; game metrics and functional
+error messages remain visible. No rating or accreditation policy changes.
+Native console appearance and lifecycle require Windows validation.

@@ -184,13 +184,5 @@ aside{align-self:start;min-width:0}
 span.rate-badge,.song-info span.rate-badge{display:inline-block;vertical-align:baseline;white-space:nowrap;line-height:1.35;padding:1px 5px;border-radius:4px;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--rate-color);background:color-mix(in srgb,var(--rate-color) 11%,var(--b5));border:1px solid color-mix(in srgb,var(--rate-color) 32%,transparent)}
 
 /* Non-modal diagnostic console above ordinary score overlays. */
-.debug-console{position:fixed;z-index:60;right:12px;bottom:12px;width:min(510px,calc(100vw - 24px));height:min(42vh,440px);min-height:160px;display:flex;flex-direction:column;gap:0;background:#171219;border:1px solid #75546b;border-radius:9px;box-shadow:0 6px 25px #0009;color:#eae0e8;font:12px/1.4 ui-monospace,Consolas,monospace;overflow:hidden}
-.debug-console.collapsed{height:auto;min-height:0;width:min(330px,calc(100vw - 24px))}
-.debug-head,.debug-actions{display:flex;align-items:center;gap:7px;padding:7px 9px;background:#30232d;flex-wrap:wrap}
-.debug-head strong{color:var(--pink-light)}.debug-head small{margin-right:auto;color:var(--muted)}
-.debug-console button{font-size:11px;padding:3px 7px}
-.debug-actions label{display:flex;align-items:center;gap:4px;margin-right:auto}
-.debug-body{flex:1;min-height:0;overflow:auto;padding:6px 10px;user-select:text}
-.debug-entry{padding:6px 0;border-bottom:1px solid #ffffff16}.debug-entry time{color:#a9a0ad}.debug-entry b{color:#9ed0b3}.debug-entry.error b{color:#ff8989}
-.debug-entry pre{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:#dfd2e1}
-.debug-note{padding:4px 8px;color:var(--muted);font-size:10px}
+
+.developer-details{margin:12px 0;padding:10px;border:1px solid var(--border,#66505f);border-radius:6px;font:12px/1.5 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}.developer-details pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}

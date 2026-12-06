@@ -3,6 +3,7 @@ import {getClears,getScore} from "./api";
 import type {ClearAttempt,ClearGroup,Clears,Play} from "./api";
 import {DanBadge,RateBadge} from "./presentation";
 import {ChartArt} from "./chart-art";
+import {useDebugEnabled} from "./debug-console";
 const names:Record<string,string>={rice:"Regular",ln:"LN",jack:"Jack",tech:"Tech",speed:"Speed",stamina:"Stamina"};
 const statuses:Record<string,string>={local_practice_clear:"Local practice clear",local_practice_near_clear:"Local practice near clear",local_archive_clear:"Local archive clear",local_archive_near_clear:"Near clear",verified_clear:"Verified clear",near_clear:"Near clear",candidate_clear:"Candidate clear",candidate_near_clear:"Candidate near clear",pending:"Pending",awaiting_rejudge:"Awaiting rejudge",below_credit_window:"Below credit window",below_required_rate:"Below required rate",timing_diagnostic_only:"Timing diagnostic only",OD_HP_mismatch:"OD / HP mismatch",historical_reference_only:"Historical reference only",no_evidence:"No qualifying evidence"};
 const pass=(s:string)=>s==="local_archive_clear"||s==="verified_clear"||s==="local_practice_clear";
@@ -12,9 +13,10 @@ const fmt=(x:number|null|undefined,d=2)=>x==null?"—":x.toFixed(d);
 const pct=(x:number|null|undefined)=>x==null?"—":fmt(x*100)+"%";
 const levelName=(l:string|null|undefined)=>!l?"—":/^\d+$/.test(l)?l+({1:"st",2:"nd",3:"rd"}[Number(l) as 1|2|3]??"th"):l[0].toUpperCase()+l.slice(1);
 function Attempt({a,onOpen}:{a:ClearAttempt;onOpen:(key:string)=>void}){
- return <article className="clear-attempt"><div className="clear-attempt-head"><ChartArt id={a.art_id} size="small" className="chart-icon"/><div className="song-info"><b>{a.title??a.name??"Score evidence"}</b><span>{[a.version?"Reform "+a.version:null,a.date_time].filter(Boolean).join(" · ")||a.reference_id}{a.rate!=null&&<> · <RateBadge rate={a.rate}/></>}</span><small>{a.scope?.replaceAll("_"," ")??"Published audit"}</small></div><div className="clear-attempt-result"><strong>{pct(a.accuracy)}</strong><small className={tone(a.status)}>{status(a.status)}</small></div></div>
+ const debug=useDebugEnabled();
+ return <article className="clear-attempt"><div className="clear-attempt-head"><ChartArt id={a.art_id} size="small" className="chart-icon"/><div className="song-info"><b>{a.title??a.name??"Score evidence"}</b><span>{[a.version?"Reform "+a.version:null,a.date_time].filter(Boolean).join(" · ")||(debug?a.reference_id:"Course attempt")}{a.rate!=null&&<> · <RateBadge rate={a.rate}/></>}</span>{debug&&<small>{a.scope?.replaceAll("_"," ")??"Published audit"}</small>}</div><div className="clear-attempt-result"><strong>{pct(a.accuracy)}</strong><small className={tone(a.status)}>{status(a.status)}</small></div></div>
  <dl className="clear-data"><div><dt>Course credit</dt><dd>{fmt(a.credit)}</dd></div><div><dt>Pass bar</dt><dd>{pct(a.bar)}</dd></div><div><dt>Reference OD / HP</dt><dd>{fmt(a.reference_od)} / {fmt(a.reference_hp)}</dd></div><div><dt>Scoring</dt><dd>{a.currency==="stable"?"V1":a.currency==="v2"?"V2":"—"}</dd></div><div><dt>Required rate</dt><dd>{a.required_rate==null?"—":fmt(a.required_rate)+"x"}</dd></div><div><dt>Relative rate</dt><dd>{a.relative_rate==null?"—":fmt(a.relative_rate)+"x"}</dd></div></dl>
- {a.reason&&<p className="muted foot">{a.reason}</p>}<div className="clear-attempt-foot"><small title={a.reference_id}>Reference {a.reference_id||"—"}</small>{a.score_available&&a.score_key&&<button onClick={()=>onOpen(a.score_key!)}>Open score ›</button>}</div></article>
+ {debug&&a.reason&&<p className="muted foot">{a.reason}</p>}<div className="clear-attempt-foot">{debug&&<small title={a.reference_id}>Reference {a.reference_id||"—"}</small>}{a.score_available&&a.score_key&&<button onClick={()=>onOpen(a.score_key!)}>Open score ›</button>}</div></article>
 }
 function Group({g,scope,onOpen}:{g:ClearGroup;scope:"reform"|"registry";onOpen:(key:string)=>void}){
  const [expanded,setExpanded]=useState(false),[limit,setLimit]=useState(10);

@@ -6,7 +6,8 @@ import type {Chart,Page,Play,Skill,Side,Tab,JudgmentDetail} from "./api";
 import {msdColor,RateBadge} from "./presentation";
 import {DanCreditRail} from "./dan-credit-rail";
 import {ChartArt} from "./chart-art";
-import {debugLog} from "./debug-log";
+import {debugLog,playerUnratedReason} from "./debug-log";
+import {useDebugEnabled} from "./debug-console";
 const fmt=(x:number|null|undefined,d=2)=>x==null?"—":x.toFixed(d);
 const acc=(x:number|null|undefined)=>x==null?"—":fmt(x*100)+"%";
 const count=(x:number|null|undefined)=>x==null?"—":x.toLocaleString("en-US");
@@ -26,6 +27,7 @@ function History({id,onSelect}:{id?:string|null;onSelect:(p:Play)=>void}){
  return <><div className="controls"><select aria-label="History sort" value={sort} onChange={e=>{setSort(e.target.value);setOffset(0)}}>{["date","wife","ssr","dan","msd"].map(s=><option key={s}>{s}</option>)}</select></div>{error?<p className="error">{error}</p>:!page?<p>Loading…</p>:<><p className="muted">{page.total} verified linked plays</p>{page.items.map(p=><button className="history-row" key={p.score_key} onClick={()=>onSelect(p)}><span>{p.date_time??"—"}</span><RateBadge rate={p.rate}/><b>{acc(p.wife)}</b><span>SSR {fmt(p.ssr)}</span></button>)}<div className="pagination"><button disabled={!offset} onClick={()=>setOffset(x=>Math.max(0,x-20))}>Previous</button><button disabled={offset+20>=page.total} onClick={()=>setOffset(x=>x+20)}>Next</button></div></>}</>
 }
 export function ChartDetail({play,chart,context,player,onClose,onBack,onSelect,error,initialTab}:{play?:Play|null;chart?:Chart|null;context:DetailContext;player?:string;onClose:()=>void;onBack:()=>void;onSelect:(p:Play)=>void;error?:string;initialTab?:DetailTab}){
+ const debug=useDebugEnabled();
  const [tab,setTab]=useState<DetailTab>(initialTab??(play?"score":"map"));
  const [plotMode,setPlotMode]=useState<"native"|"dan">("native");
  useEffect(()=>setPlotMode("native"),[play?.score_key]);
@@ -56,9 +58,10 @@ export function ChartDetail({play,chart,context,player,onClose,onBack,onSelect,e
     <div className="tabs judgment-mode"><button className={plotMode==="native"?"active":""} onClick={()=>setPlotMode("native")}>Etterna Native</button><button className={plotMode==="dan"?"active":""} onClick={()=>setPlotMode("dan")}>Dan Simulation</button></div>
     {plotMode==="native"?(judgmentData&&<NativeJudgmentPlot key={play.score_key} data={judgmentData}/>):<DanJudgmentPlot key={play.score_key} play={play} initialSide={context.side}/>}
     <div className="detail-bottom"><Stat label="Max combo" value={play.max_combo==null?"—":count(play.max_combo)+"x"}/><div className="detail-stat"><div><RateBadge rate={play.rate}/></div><small>Rate</small></div><Stat label="Dan accuracy V1" value={play.accuracy_v1==null?"—":fmt(play.accuracy_v1)+"%"}/><Stat label="Dan accuracy V2" value={play.accuracy_v2==null?"—":fmt(play.accuracy_v2)+"%"}/></div>
-    <p className="muted foot">{play.modifiers||"No recorded modifiers"} · {play.status.replaceAll("_"," ")}</p>{play.unrated_reasons?.length?<p className="error foot">{play.unrated_reasons.join(" · ")}</p>:null}
+    <p className="muted foot">{play.modifiers||"No recorded modifiers"}{debug&&<> · {play.status.replaceAll("_"," ")}</>}</p>{play.unrated_reasons?.length?<p className="muted foot">{debug?play.unrated_reasons.join(" · "):playerUnratedReason(play.unrated_reasons)}</p>:null}
    </div>{context.tab==="rated"&&<div className="detail-side"><div className="skill-detail-head"><div><small>SKILL RATING</small><div>{context.skill}</div></div><strong style={{color:msdColor(ssr)}}>{fmt(ssr)}</strong></div><Bars values={play.ssrs} selected={context.skill}/></div>}{context.tab==="dan"&&<div className="detail-side"><DanCreditRail key={play.score_key+":"+context.side} play={play} side={context.side}/></div>}</div>}
-   {tab==="map"&&<><div className="detail-bottom"><Stat label="Pack" value={source.pack??"—"}/><Stat label="Difficulty" value={source.difficulty??"—"}/><Stat label={play?"MSD at played rate":"MSD at 1.00x"} value={fmt(source.msd)}/><Stat label="Notes" value={count(play?.note_count)}/><Stat label="Holds" value={count(play?.holds)}/><Stat label="OD (simulation)" value={fmt(play?.od)}/><Stat label="Played duration" value={play?.played_seconds==null?"—":fmt(play.played_seconds,1)+" s"}/><Stat label="Chart Dan (Regular)" value={fmt(play?.dan_detail?.rc?.raw)}/><Stat label="Chart Dan (LN)" value={fmt(play?.dan_detail?.ln?.raw)}/></div><h3>Chart skillsets · MSD</h3><Bars values={source.msds}/><p className="muted foot">ChartKey: {source.chart_key}</p></>}
+   {tab==="map"&&<><div className="detail-bottom"><Stat label="Pack" value={source.pack??"—"}/><Stat label="Difficulty" value={source.difficulty??"—"}/><Stat label={play?"MSD at played rate":"MSD at 1.00x"} value={fmt(source.msd)}/><Stat label="Notes" value={count(play?.note_count)}/><Stat label="Holds" value={count(play?.holds)}/><Stat label="OD (simulation)" value={fmt(play?.od)}/><Stat label="Played duration" value={play?.played_seconds==null?"—":fmt(play.played_seconds,1)+" s"}/><Stat label="Chart Dan (Regular)" value={fmt(play?.dan_detail?.rc?.raw)}/><Stat label="Chart Dan (LN)" value={fmt(play?.dan_detail?.ln?.raw)}/></div><h3>Chart skillsets · MSD</h3><Bars values={source.msds}/></>}
+   {debug&&<details className="developer-details" open><summary>Developer information</summary><div>ChartKey: {source.chart_key}</div>{play&&<><div>ScoreKey: {play.score_key}</div><div>VariantKey: {play.variant_key??"—"}</div><div>LibraryID: {play.library_id??"—"}</div><div>Status: {play.status}</div><div>Reason: {play.reason??"—"}</div><div>Selected sides: {play.selected_sides.join(", ")||"—"}</div><div>Raw Dan: {fmt(play.raw_dan)}</div><details><summary>Dan audit</summary><pre>{JSON.stringify(play.dan_audit,null,2)}</pre></details></>}{chart&&<div>LibraryID: {chart.chart_id}</div>}</details>}
    {tab==="scores"&&<History key={id??"unknown"} id={id} onSelect={onSelect}/>}
   </div>
  </section></div>

@@ -1,18 +1,21 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import {getDanJudgments} from "./api";
 import type {DanJudgmentDetail,DanEvent,Play,Side} from "./api";
+import {useDebugEnabled} from "./debug-console";
 const names=["MAX","300","200","100","50","Miss"],colors=["#a3e0e9","#f3d064","#9bdd67","#659ce3","#b3a0d3","#e65f76"];
 const f=(x:number|null|undefined,d=2)=>x==null?"—":x.toFixed(d);
 import {W,H,L,R,T,B,plotW,plotH,timeBounds,xAt,yAt,marker,timeAt} from "./dan-plot-geometry";
 export function DanJudgmentPlot({play,initialSide}:{play:Play;initialSide:Side}){
+ const debug=useDebugEnabled();
  const sides=(["rc","ln"] as const).filter(s=>play.side_judgments?.[s]?.length);
  const [side,setSide]=useState<Side>(sides.includes(initialSide)?initialSide:sides[0]??"rc");
  const [data,setData]=useState<DanJudgmentDetail|null>(null),[error,setError]=useState("");
  useEffect(()=>{let active=true;setData(null);setError("");if(sides.includes(side))getDanJudgments(play.score_key,side).then(d=>{if(active)setData(d)},e=>{if(active)setError(String(e))});return()=>{active=false}},[play.score_key,side]);
  return <section className="judgment-plot"><div className="judgment-plot-head"><h3>Dan simulation · {side==="rc"?"ScoreV1":"ScoreV2"}</h3>{sides.length>1&&<select aria-label="Dan side" value={side} onChange={e=>setSide(e.target.value as Side)}>{sides.map(s=><option key={s} value={s}>{s==="rc"?"Regular":"LN"}</option>)}</select>}</div>
- {!sides.length?<p className="muted">No published Dan simulation.</p>:error?<p className="error">{error}</p>:!data?<p className="muted">Reconstructing published judgments…</p>:!data.complete?<p className="muted">{data.reason}</p>:<Trace key={side} data={data}/>}</section>
+ {!sides.length?<p className="muted">No published Dan simulation.</p>:error?<p className="error">{error}</p>:!data?<p className="muted">Reconstructing published judgments…</p>:!data.complete?<p className="muted">{debug?data.reason:"Dan judgments unavailable."}</p>:<Trace key={side} data={data}/>}</section>
 }
 function Trace({data}:{data:DanJudgmentDetail}){
+ const debug=useDebugEnabled();
  const events=data.events??[],[lo,hi]=useMemo(()=>timeBounds(events),[events]);
  const [range,setRange]=useState<[number,number]>([lo,hi]),[drag,setDrag]=useState<[number,number]|null>(null),[lane,setLane]=useState("all"),[onlyMiss,setOnlyMiss]=useState(false),[focus,setFocus]=useState<DanEvent|null>(null);
  const anchor=useRef<number|null>(null),canvas=useRef<HTMLCanvasElement>(null);
@@ -42,5 +45,5 @@ function Trace({data}:{data:DanJudgmentDetail}){
  <div className="judgment-plot-counts">{[["Accuracy V1",acc([300,300,200,100,50,0],300)],["Accuracy V2",acc([305,300,200,100,50,0],305)]].map(([n,v])=><div key={String(n)}><b>{typeof v==="number"?f(v,4)+"%":"—"}</b><small>{n}</small></div>)}</div>
  {focus&&<div className="dan-trace-focus"><b style={{color:colors[focus.judgment-1]}}>{names[focus.judgment-1]} · {describe(focus)}</b><small>{f(focus.note_time/1000,3)}s · Lane {focus.lane+1} · Note {focus.index+1}</small><small>Head: {f(focus.head_offset)} ms · Scored tail: {f(focus.tail_offset)} ms · Recorded release: {focus.release_time!=null&&focus.tail_time!=null?f(focus.release_time-focus.tail_time)+" ms":"—"}</small></div>}
  <details open={scoped.some(e=>e.judgment===6)}><summary>Misses in selected section ({counts[5]})</summary>{scoped.filter(e=>e.judgment===6).slice(0,100).map(e=><button key={e.index+":"+e.kind} className="dan-trace-miss" onClick={()=>setFocus(e)}><span>{f(e.note_time/1000,3)}s · Lane {e.lane+1}</span><small>{describe(e)}</small></button>)}{counts[5]>100&&<small>First 100 displayed; narrow selection for more.</small>}</details>
- <small className="muted">Diagnostic reconstruction from the currently available exact source variant and InputData; no rating writes. Section accuracy is calculated from the same judgment weights, not a new Dan rating.</small></>
+ <small className="muted">{debug?"Diagnostic reconstruction from the currently available exact source variant and InputData; no rating writes. ":""}Section accuracy is calculated from the same judgment weights, not a new Dan rating.</small></>
 }

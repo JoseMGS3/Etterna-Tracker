@@ -122,6 +122,97 @@ async fn desktop_runtime(state: State<'_, RuntimeState>, command: String, args: 
     }).await.map_err(|e|e.to_string())?
 }
 
+// This is a dedicated diagnostics process, never a shell or a backend worker.
+#[cfg(windows)]
+const DEBUG_CONSOLE_SCRIPT: &str = r#"
+import sys, ctypes, queue, threading
+ctypes.windll.kernel32.SetConsoleTitleW('Etterna-Tracker - Developer Console')
+messages = queue.Queue(maxsize=200)
+closed = threading.Event()
+def receive():
+    try:
+        for line in sys.stdin.buffer:
+            try:
+                messages.put_nowait(line.decode('utf-8', errors='replace').rstrip('\r\n'))
+            except queue.Full:
+                pass
+    finally:
+        closed.set()
+threading.Thread(target=receive, daemon=True).start()
+with open('CONOUT$', 'w', encoding='utf-8', errors='replace', buffering=1) as out:
+    print('Etterna-Tracker | Developer Console', file=out, flush=True)
+    print('Read-only diagnostics. Close this window or disable Debug mode in Tracker.', file=out, flush=True)
+    while not closed.is_set() or not messages.empty():
+        try:
+            print(messages.get(timeout=0.25), file=out, flush=True)
+        except queue.Empty:
+            pass
+"#;
+
+struct DebugWorker {
+    child: Child,
+    input: ChildStdin,
+}
+impl Drop for DebugWorker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+#[derive(Default)]
+struct NativeDebugState(Arc<Mutex<Option<DebugWorker>>>);
+
+#[cfg(windows)]
+fn start_debug_console() -> Result<DebugWorker, String> {
+    use std::os::windows::process::CommandExt;
+    let python = env::var_os("ETTERNA_TRACKER_PYTHON").ok_or("Missing local Python launcher")?;
+    let mut child = Command::new(python)
+        .args(["-u", "-c", DEBUG_CONSOLE_SCRIPT])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(0x00000010) // CREATE_NEW_CONSOLE
+        .spawn().map_err(|e| format!("Opening Windows debug console: {e}"))?;
+    let input = child.stdin.take().ok_or("Missing diagnostic stdin")?;
+    Ok(DebugWorker { child, input })
+}
+#[cfg(not(windows))]
+fn start_debug_console() -> Result<DebugWorker, String> {
+    Err("The native debug console is currently supported on Windows only".into())
+}
+
+#[tauri::command]
+async fn desktop_debug(state: State<'_, NativeDebugState>, enabled: bool, entries: Vec<String>) -> Result<(), String> {
+    if entries.len() > 200 || entries.iter().any(|x| x.len() > 49152) {
+        return Err("Diagnostic batch too large".into());
+    }
+    let shared = state.inner().0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut slot = shared.lock().map_err(|_| "Debug console lock poisoned".to_string())?;
+        if !enabled {
+            *slot = None;
+            return Ok(());
+        }
+        if slot.is_none() {
+            *slot = Some(start_debug_console()?);
+        }
+        let result = (|| -> Result<(), String> {
+            let worker = slot.as_mut().ok_or("Debug console unavailable")?;
+            if worker.child.try_wait().map_err(|e| e.to_string())?.is_some() {
+                return Err("Debug console closed".into());
+            }
+            for entry in entries {
+                let entry = entry.replace('\r', "\\r").replace('\n', "\\n");
+                writeln!(worker.input, "{entry}").map_err(|e| format!("Debug console disconnected: {e}"))?;
+            }
+            worker.input.flush().map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        if result.is_err() { *slot = None; }
+        result
+    }).await.map_err(|e| e.to_string())?
+}
+
 fn minimize_preference() -> bool {
     env::var_os("ETTERNA_TRACKER_DB").and_then(|p| PathBuf::from(p).parent().map(|x|x.join("desktop-settings.json")))
         .and_then(|p|std::fs::read_to_string(p).ok()).and_then(|s|serde_json::from_str::<Value>(&s).ok())
@@ -134,7 +225,8 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(DesktopState(Arc::new(Mutex::new(Backend::from_env()))))
         .manage(RuntimeState(Arc::new(Mutex::new(Backend::from_env()))))
-        .invoke_handler(tauri::generate_handler![desktop_query,desktop_runtime])
+        .manage(NativeDebugState::default())
+        .invoke_handler(tauri::generate_handler![desktop_query,desktop_runtime,desktop_debug])
         .setup(|app|{
             use tauri::menu::{Menu,MenuItem};
             use tauri::tray::{TrayIconBuilder,TrayIconEvent,MouseButton,MouseButtonState};
@@ -166,6 +258,8 @@ fn main() {
         .expect("error building Etterna-Tracker");
     app.run(|handle, event| {
         if let tauri::RunEvent::Exit = event {
+            let debug = handle.state::<NativeDebugState>();
+            if let Ok(mut slot) = debug.inner().0.lock() { *slot = None; };
             let managed = handle.state::<DesktopState>();
             if let Ok(mut state) = managed.inner().0.lock() {
                 if let Ok(backend) = state.as_mut() {backend.worker = None;}

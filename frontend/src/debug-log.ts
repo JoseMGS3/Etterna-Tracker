@@ -27,6 +27,11 @@ function pick(x:unknown,keys:string[]){const o=obj(x);return Object.fromEntries(
 export function scoreDebug(x:unknown){
  return pick(x,["title","chart_key","score_key","variant_key","library_id","rate","date_time","status","reason","category","od","note_count","holds","modifiers","judge_scale","ssr_calc_version","ssr","ssrs","msd","dominant","wife","wife_original","accuracy_v1","accuracy_v2","raw_dan","rc","ln","dan_tiles","dan_sides","selected_sides","side_judgments","dan_detail","dan_audit","unrated_reasons"]);
 }
+export function formatDebugEntry(entry:DebugEntry){
+ const line=entry.time+" ["+entry.level.toUpperCase()+"] "+entry.label+" "+JSON.stringify(entry.data);
+ // Bound UTF-8 IPC payloads, keeping surrogate pairs intact.
+ return line.length>12000?line.slice(0,11999).replace(/[\uD800-\uDBFF]$/,"")+"…":line;
+}
 export function debugRequest(command:string,args:Obj){
  if(!state.enabled)return null;
  return {epoch,start:performance.now(),command,args:pick(args,["tab","sort","direction","skill","side","query","limit","offset","score_key","chart_id","mode","axis","start","end","size"])};
@@ -52,4 +57,10 @@ export function debugResponse(ticket:ReturnType<typeof debugRequest>,value:unkno
  default:result={...pick(value,["total","limit","offset","skill","accepted","reason","saved","blockers","policy"]),...(Array.isArray(o.items)?{items:o.items.length}:{})};break;
  }
  debugLog(command,{args,ms,result});
+}
+
+/** Keep player-actionable rejection explanations; raw pipeline strings belong to debug mode. */
+export function playerUnratedReason(reasons:readonly string[]|undefined){
+ const visible=(reasons??[]).filter(r=>r==="Etterna marked this score invalid"||r==="Below the minimum Dan credit accuracy"||r==="OD below the eligible Dan range"||r.startsWith("Incompatible modifiers: "));
+ return visible.length?visible.join(" · "):"No eligible Dan rating";
 }
