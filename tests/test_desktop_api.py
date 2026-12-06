@@ -81,6 +81,33 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(keys(dan)[0],"a")
             self.assertEqual(len(keys(dan)),4)
 
+    def test_dan_best_per_chart_rate_and_selected_family(self):
+        from tracker.desktop_api import query_plays
+        with sqlite3.connect(":memory:") as db:
+            db.executescript(SCHEMA)
+            inputs=[("a","X1",1.,12.,9.,"2026-01-01"),
+                    ("b","X1",1.,11.,13.,"2026-01-05"),
+                    ("c","X1",1.1,10.,8.,"2026-01-03"),
+                    ("d","X1",1.1,9.,10.,"2026-01-04"),
+                    ("e","X2",1.,8.,None,"2026-01-02"),
+                    ("f","X2",1.,7.,None,"2026-01-06")]
+            for k,ck,rate,rc,ln,date in inputs:
+                row=(k,ck,"Same title",None,None,None,None,date,rate,.98,25.,20.,None,
+                     rc,ln,max(rc,ln or 0),1,int(ln is not None),"simulated",0,
+                     "same title",json.dumps({"score_key":k}))
+                db.execute("INSERT INTO plays VALUES("+",".join("?" for _ in row)+")",row)
+            def page(**kw):return query_plays(db,dict(tab="dan",**kw))
+            def keys(p):return [r["score_key"] for r in p["items"]]
+            self.assertEqual(keys(page(sort="dan")),["a","c","e"])
+            self.assertEqual(keys(page(sort="date")),["c","e","a"])
+            self.assertEqual(keys(page(sort="dan",direction="asc")),["e","c","a"])
+            self.assertEqual(keys(page(sort="dan",side="ln")),["b","d"])
+            self.assertEqual(keys(page(sort="date",side="ln")),["b","d"])
+            self.assertEqual(keys(page(sort="dan",limit=1,offset=1)),["c"])
+            self.assertEqual(page(sort="dan",limit=1)["total"],3)
+            self.assertEqual(page(sort="dan",side="ln")["total"],2)
+            self.assertEqual(query_plays(db,{"tab":"tracked","sort":"date"})["total"],6)
+
     def test_preparation_and_publication(self):
         from tracker.desktop_api import prepare
         from tracker.incremental_store import Store, file_hash, canonical_path

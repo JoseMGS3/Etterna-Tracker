@@ -336,10 +336,11 @@ def query_plays(db,args):
     for token in search.casefold().split():where.append("instr(p.search,?)>0");values.append(token)
     col=column if "." in column else "p."+column
     base=" FROM plays p"+join+(" WHERE "+" AND ".join(where) if where else "")
-    if tab in ("top","rated"):
+    if tab in ("top","rated","dan"):
         # Choose the best score for each exact chart/rate before sorting
-        # or paging. Rated keeps the best selected skill SSR even in date order.
-        metric="ss.ssr" if tab=="rated" else col
+        # or paging. Rated and Dan keep the best selected skill/family
+        # metric even in date order. The side is validated above.
+        metric="ss.ssr" if tab=="rated" else "p."+side if tab=="dan" else col
         order="p.ranking_metric" if sort in ("ssr","dan") else col
         ranked=("WITH ranked AS (SELECT p.*,"+metric+" AS ranking_metric,"
                 "ROW_NUMBER() OVER (PARTITION BY p.chart_key,p.rate ORDER BY "

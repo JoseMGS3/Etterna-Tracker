@@ -591,9 +591,10 @@ status or rating is cached here; current credit rules run normally.
 
 ### Top/rated plays and saved list filters
 
-Top SSR, Top Dan and Rated plays select one best row per exact ChartKey/rate
-before pagination. Rated chooses best selected skill SSR even when displayed
-by date. Tracked, Dan plays and history retain all scores. Each play tab and
+Top SSR, Top Dan, Rated plays and Dan plays select one best row per exact
+ChartKey/rate before pagination. Rated and Dan plays choose the best selected
+skill SSR or family contribution even when displayed by date. Tracked and
+history retain all scores. Each play tab and
 the chart library persist validated search, sort direction and applicable
 filters in local webview storage. Pagination resets to the first page when
 switching tabs or filters; no score or calculation cache is modified.
