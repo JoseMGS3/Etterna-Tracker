@@ -518,3 +518,14 @@ New timings expose dependency checks, external source preparation, checkpoint
 lookup and validation, final validation, subprocess duration and report load.
 Credential source time is a subtotal of credential_seconds; backend duration
 and elapsed-before-write also overlap other metrics and must not be summed.
+
+### 6L.2 — signature path resolution and reuse diagnostics
+
+Each signature pass resolves each original path once, including replay
+containment checks, and passes canonical paths to FileProof. Each new pass
+resolves independently; token checks, absent-file detection, strict hashing,
+group identity comparison and final proof checks are retained. FileProof
+uses one stat result for its regular-file check and metadata token.
+New counts distinguish whole-group reuse, groups satisfied by individual
+checkpoints, dirty groups and scores actually sent to the replay pipeline.
+The backend report also records statuses of evaluated scores.

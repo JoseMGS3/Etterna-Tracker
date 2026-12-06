@@ -141,6 +141,24 @@ class IncrementalTests(unittest.TestCase):
             chart.write_text("changed")
             with self.assertRaises(ValueError):group_signatures(report,root)
 
+    def test_resolved_signature_paths_parity_and_revalidation(self):
+        from tracker.incremental_fast import FileProof
+        with TemporaryDirectory() as d:
+            root=canonical_path(Path(d))
+            for name in ("Replays","ReplaysV2","InputData"):(root/"Save"/name).mkdir(parents=True)
+            chart=root/"song.sm";chart.write_bytes(b"chart")
+            report={"scores":[{"score_key":"S1","chart_key":KEY,"rate":1.}],
+                    "charts":{KEY:{"path":str(chart),"file_sha256":file_hash(chart)}}}
+            expected=group_signatures(report,root)
+            with Store(root/"index.db") as store:
+                proof=FileProof(store,True)
+                self.assertEqual(group_signatures(report,root,proof=proof),expected)
+                self.assertEqual(group_signatures(report,root,proof=proof),expected)
+                proof.verify(strict=True)
+                (root/"Save/InputData/S1z").write_bytes(b"arrival")
+                with self.assertRaisesRegex(ValueError,"file changed"):
+                    group_signatures(report,root,proof=proof)
+
     def test_only_complete_ordinary_groups_reusable(self):
         good={"status":"simulated","simulation":{"status":"simulated"},"player_dan_credit":None}
         self.assertTrue(stable_group({"a":good}))

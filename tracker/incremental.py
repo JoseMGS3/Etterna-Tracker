@@ -59,10 +59,13 @@ def group_signatures(report,root,*,proof=None,contexts=None):
     grouped=defaultdict(list)
     for p in report["scores"]:grouped[p["chart_key"]].append(p)
     # Hash actual replay/source bytes once in this audit, not once per score.
-    hashes={}
+    hashes={};resolved={}
+    def resolve(p):
+        if p not in resolved:resolved[p]=canonical_path(p,strict=False)
+        return resolved[p]
     def check(p):
-        p=canonical_path(p,strict=False)
-        if p not in hashes:hashes[p]=proof.hash(p) if proof is not None else optional_hash(p)
+        p=resolve(p)
+        if p not in hashes:hashes[p]=proof.hash_resolved(p) if proof is not None else optional_hash(p)
         return hashes[p]
     keys={};rows={};sources={}
     for ck,plays in grouped.items():
@@ -85,10 +88,10 @@ def group_signatures(report,root,*,proof=None,contexts=None):
             inputs={}
             for name in ("Replays","ReplaysV2","InputData"):
                 p=root/"Save"/name/sk
-                if not canonical_path(p,strict=False).is_relative_to(save):raise ValueError("replay outside Save")
+                if not resolve(p).is_relative_to(save):raise ValueError("replay outside Save")
                 inputs[name]=check(p)
             compressed=root/"Save/InputData"/(sk+"z")
-            if not canonical_path(compressed,strict=False).is_relative_to(save):raise ValueError("compressed replay outside Save")
+            if not resolve(compressed).is_relative_to(save):raise ValueError("compressed replay outside Save")
             inputs["InputDataCompressed"]=check(compressed)
             rows[sk]=(digest([play,inputs]),{"chart_key":ck,"inputs":inputs})
         keys[ck]=digest([plays,chart,candidates,report.get("chart_issues",{}).get(ck,[]),
@@ -135,7 +138,7 @@ def run(a):
         metrics["signature_seconds"]=round(time.perf_counter()-signature_start,6)
         reuse_start=time.perf_counter()
         old=store.previous(profile_identity);delta=changes(old,snap)
-        results={};dirty=[];cache_hits=0;individual_hits=0;stats=Counter();misses=Counter()
+        results={};dirty=[];cache_hits=0;individual_hits=0;individual_groups=0;stats=Counter();misses=Counter()
         individual_keys={}
         for ck,plays in groups.items():
             if independent_context(report,ck):
@@ -154,10 +157,15 @@ def run(a):
                     if reusable(hit,diagnostics=diag):
                         results[sk]=hit;individual_hits+=1
                 if any(p["score_key"] not in results for p in plays):dirty.append(ck)
+                else:individual_groups+=1
         metrics["groups_total"]=len(groups);metrics["groups_reused"]=cache_hits
+        metrics["groups_reused_individually"]=individual_groups
+        metrics["groups_dirty"]=len(dirty)
+        metrics["scores_to_evaluate"]=len(report["scores"])-len(results)
         metrics["scores_reused"]=len(results)
         metrics["individual_scores_reused"]=individual_hits
         metrics["reuse_lookup_seconds"]=round(time.perf_counter()-reuse_start,6)
+        evaluated_keys=set()
         pilot_start=time.perf_counter()
         # Bounded chunks give cancellation checkpoints. Each chunk keeps
         # every played rate/score of a ChartKey together for tie resolution.
@@ -167,7 +175,7 @@ def run(a):
             part=execute_profile(report,a.root,a.engine,a.upstream,a.node,a.state,
                          workers=a.workers,selected_keys=selected,full=True,replay_cache=not a.no_replay_cache)
             if set(part["scores"])!=selected:raise ValueError("incomplete replay chunk")
-            results.update(part["scores"])
+            results.update(part["scores"]);evaluated_keys.update(selected)
             for k,v in part["performance"]["cache_hits"].items():stats[k]+=v
             for k,v in part["performance"]["cache_misses"].items():misses[k]+=v
             # Check all external/global dependencies and input bytes before
@@ -185,6 +193,7 @@ def run(a):
                 # Experimental checkpoints publish only after final dependency validation.
             print(f"Profile: {len(results)}/{len(report['scores'])} scores",flush=True)
         metrics["pilot_seconds"]=round(time.perf_counter()-pilot_start,6)
+        metrics["evaluated_statuses"]=dict(Counter(results[k].get("status","unknown") for k in results if k in evaluated_keys))
         validation_start=time.perf_counter()
         if file_hash(a.profile)!=profile_before or dependencies(a)!=global_dep:
             raise ValueError("profile or execution dependencies changed before publication")
