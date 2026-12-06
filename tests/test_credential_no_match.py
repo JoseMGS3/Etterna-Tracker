@@ -27,7 +27,7 @@ class NegativeMatchTests(unittest.TestCase):
     def fixture(self,tmp):
         root=Path(tmp);songs=root/"Songs";songs.mkdir()
         p=songs/"song.osu";p.write_bytes(b"source")
-        profile=root/"Etterna.xml";profile.write_text("<Stats/>")
+        profile=root/"Etterna.xml";profile.write_text("<Stats><PlayerScores><Chart Key='Xtest'><ScoresAt Rate='1'><Score Key='S1'/></ScoresAt></Chart></PlayerScores></Stats>")
         cache=root/"cache.db";cache.write_bytes(b"native cache")
         sha=file_hash(p);shape=registry.Shape(((0,1000,None),(1,1500,None)),8.,8.,"osu",1)
         t={"status":"simulated","file_sha256":sha,"variant_key":variant_key(sha,None),
