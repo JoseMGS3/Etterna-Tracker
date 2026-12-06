@@ -171,3 +171,7 @@ aside{align-self:start;min-width:0}
 @media(max-width:520px){.regular-rating-dialog{padding:12px}.regular-skill-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.regular-skill:nth-child(2){border-right:0}.regular-rating-head>.dan-art{width:70px}.regular-credit{gap:3px}.regular-credit .dan-art{width:30px}}
 
 @media(max-width:520px){.regular-window-row>.chart-art.chart-icon{width:32px;height:32px}.regular-window-row{gap:6px}}
+
+/* Back is on the left, Close remains on the right of the detail header. */
+.detail-tags>button.detail-back{margin-left:0;flex:none;width:auto;height:30px;padding:0 11px;font-size:12px;line-height:30px;border:1px solid #ffffff22}
+.detail-tags>button.detail-back+span{background:#18151acd;color:white}

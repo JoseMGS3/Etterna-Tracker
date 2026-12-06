@@ -608,3 +608,12 @@ chronological marginal gains, or a guessed tile filter. The query checks
 selected-side membership and the calculated mean. Verified credential floors
 remain separate and can link to the corresponding score. No replay processing
 or publication changes; compatible with existing desktop UI revision 7.
+
+### Back navigation in score details
+
+Back (or Escape) returns to the previous view: a suspended Regular Dan
+contribution dialog keeps its skill selection, loaded scores and scroll
+position, and opening a score from map history pushes its preceding detail
+view so Back restores the Scores tab. X or clicking outside the score details
+closes the complete detail flow. The parent native dialog is closed while the
+child is shown (not left in the browser top layer). No rating/cache changes.

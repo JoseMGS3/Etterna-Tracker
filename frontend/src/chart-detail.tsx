@@ -11,6 +11,7 @@ const acc=(x:number|null|undefined)=>x==null?"—":fmt(x*100)+"%";
 const count=(x:number|null|undefined)=>x==null?"—":x.toLocaleString("en-US");
 const positive=(x:number|null|undefined)=>x!=null&&x>0?x:null;
 export type DetailContext={tab:Tab;skill:Skill;side:Side};
+export type DetailTab="score"|"map"|"scores";
 function Bars({values,selected}:{values?:Record<Skill,number|null>|null;selected?:Skill}){
  const rows=skills.slice(1).map(s=>({s,v:positive(values?.[s])})).sort((a,b)=>(b.v??-1)-(a.v??-1));
  const max=Math.max(1,...rows.map(r=>r.v??0));
@@ -23,13 +24,13 @@ function History({id,onSelect}:{id?:string|null;onSelect:(p:Play)=>void}){
  if(!id)return <p className="muted">Chart identity unavailable or ambiguous; history is not merged.</p>;
  return <><div className="controls"><select aria-label="History sort" value={sort} onChange={e=>{setSort(e.target.value);setOffset(0)}}>{["date","wife","ssr","dan","msd"].map(s=><option key={s}>{s}</option>)}</select></div>{error?<p className="error">{error}</p>:!page?<p>Loading…</p>:<><p className="muted">{page.total} verified linked plays</p>{page.items.map(p=><button className="history-row" key={p.score_key} onClick={()=>onSelect(p)}><span>{p.date_time??"—"}</span><span>{fmt(p.rate)}x</span><b>{acc(p.wife)}</b><span>SSR {fmt(p.ssr)}</span></button>)}<div className="pagination"><button disabled={!offset} onClick={()=>setOffset(x=>Math.max(0,x-20))}>Previous</button><button disabled={offset+20>=page.total} onClick={()=>setOffset(x=>x+20)}>Next</button></div></>}</>
 }
-export function ChartDetail({play,chart,context,player,onClose,onSelect,error}:{play?:Play|null;chart?:Chart|null;context:DetailContext;player?:string;onClose:()=>void;onSelect:(p:Play)=>void;error?:string}){
- const [tab,setTab]=useState<"score"|"map"|"scores">(play?"score":"map");
+export function ChartDetail({play,chart,context,player,onClose,onBack,onSelect,error,initialTab}:{play?:Play|null;chart?:Chart|null;context:DetailContext;player?:string;onClose:()=>void;onBack:()=>void;onSelect:(p:Play)=>void;error?:string;initialTab?:DetailTab}){
+ const [tab,setTab]=useState<DetailTab>(initialTab??(play?"score":"map"));
  const [plotMode,setPlotMode]=useState<"native"|"dan">("native");
  useEffect(()=>setPlotMode("native"),[play?.score_key]);
  const [judgmentData,setJudgmentData]=useState<JudgmentDetail|null>(null),[judgmentError,setJudgmentError]=useState("");
  useEffect(()=>{let active=true;setJudgmentData(null);setJudgmentError("");if(play&&tab==="score")getJudgments(play.score_key).then(d=>{if(active)setJudgmentData(d)},e=>{if(active)setJudgmentError(String(e))});return()=>{active=false}},[play?.score_key,tab]);
- useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape")onClose()};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[onClose]);
+ useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){e.preventDefault();onBack()}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[onBack]);
  const source=play??chart;if(!source)return null;
  const id=play?.library_id??chart?.chart_id;
  const simulated=play&&(context.tab==="dan"?play.side_judgments?.[context.side]:play.judgments);
@@ -40,7 +41,7 @@ export function ChartDetail({play,chart,context,player,onClose,onSelect,error}:{
  const metric=context.tab==="rated"&&play?context.skill+" SSR":context.tab==="dan"&&play?"Dan credit":"MSD";
  const labels=["Marvelous","Perfect","Great","Good","Boo","Miss"],colors=["#a3e0e9","#f3d064","#9bdd67","#659ce3","#9ea5b0","#e65f76"];
  return <div className="modal-shade" onClick={onClose}><section className="score-detail" role="dialog" aria-modal="true" aria-label="Chart and score details" onClick={e=>e.stopPropagation()}>
-  <div className="detail-hero"><ChartArt id={play?.art_id??id} size="large"/><div className="hero-shade"/><div className="detail-hero-content"><div className="detail-tags"><span>4K</span>{play?.category&&<span>{play.category.toUpperCase()}</span>}<button aria-label="Close details" onClick={onClose}>×</button></div><div className="hero-title"><div><h2>{source.title}</h2><small>{source.artist??"Unknown artist"}{source.charter?" · mapped by "+source.charter:""}</small><div className="hero-meta"><span>MSD {fmt(source.msd)}</span><span>{source.dominant??"—"}</span>{play&&<span>{fmt(play.rate)}x</span>}</div></div><div className="hero-rating"><strong style={{color:msdColor(header)}}>{fmt(header)}</strong><small>{metric}</small></div></div></div></div>
+  <div className="detail-hero"><ChartArt id={play?.art_id??id} size="large"/><div className="hero-shade"/><div className="detail-hero-content"><div className="detail-tags"><button type="button" className="detail-back" aria-label="Go back to previous menu" title="Back (Esc)" onClick={onBack}>← Back</button><span>4K</span>{play?.category&&<span>{play.category.toUpperCase()}</span>}<button aria-label="Close details" onClick={onClose}>×</button></div><div className="hero-title"><div><h2>{source.title}</h2><small>{source.artist??"Unknown artist"}{source.charter?" · mapped by "+source.charter:""}</small><div className="hero-meta"><span>MSD {fmt(source.msd)}</span><span>{source.dominant??"—"}</span>{play&&<span>{fmt(play.rate)}x</span>}</div></div><div className="hero-rating"><strong style={{color:msdColor(header)}}>{fmt(header)}</strong><small>{metric}</small></div></div></div></div>
   <div className="detail-tabs" role="tablist">{(["score","map","scores"] as const).filter(t=>t!=="score"||play).map(t=><button role="tab" aria-selected={tab===t} className={tab===t?"active":""} key={t} onClick={()=>setTab(t)}>{t==="map"?"Map info":t}</button>)}</div>
   <div className="detail-content">
    {error&&<p className="error">{error}</p>}
@@ -56,7 +57,7 @@ export function ChartDetail({play,chart,context,player,onClose,onSelect,error}:{
     <p className="muted foot">{play.modifiers||"No recorded modifiers"} · {play.status.replaceAll("_"," ")}</p>{play.unrated_reasons?.length?<p className="error foot">{play.unrated_reasons.join(" · ")}</p>:null}
    </div>{context.tab==="rated"&&<div className="detail-side"><div className="skill-detail-head"><div><small>SKILL RATING</small><div>{context.skill}</div></div><strong style={{color:msdColor(ssr)}}>{fmt(ssr)}</strong></div><Bars values={play.ssrs} selected={context.skill}/></div>}{context.tab==="dan"&&<div className="detail-side"><DanCreditRail key={play.score_key+":"+context.side} play={play} side={context.side}/></div>}</div>}
    {tab==="map"&&<><div className="detail-bottom"><Stat label="Pack" value={source.pack??"—"}/><Stat label="Difficulty" value={source.difficulty??"—"}/><Stat label={play?"MSD at played rate":"MSD at 1.00x"} value={fmt(source.msd)}/><Stat label="Notes" value={count(play?.note_count)}/><Stat label="Holds" value={count(play?.holds)}/><Stat label="OD (simulation)" value={fmt(play?.od)}/><Stat label="Played duration" value={play?.played_seconds==null?"—":fmt(play.played_seconds,1)+" s"}/><Stat label="Chart Dan (Regular)" value={fmt(play?.dan_detail?.rc?.raw)}/><Stat label="Chart Dan (LN)" value={fmt(play?.dan_detail?.ln?.raw)}/></div><h3>Chart skillsets · MSD</h3><Bars values={source.msds}/><p className="muted foot">ChartKey: {source.chart_key}</p></>}
-   {tab==="scores"&&<History key={id??"unknown"} id={id} onSelect={p=>{setTab("score");onSelect(p)}}/>}
+   {tab==="scores"&&<History key={id??"unknown"} id={id} onSelect={onSelect}/>}
   </div>
  </section></div>
 }
