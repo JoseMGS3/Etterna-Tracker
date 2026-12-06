@@ -181,6 +181,33 @@ class DesktopReadModelTests(unittest.TestCase):
         self.assertIsNone(empty["sessions"]["avg_seconds"])
         self.assertEqual(empty["rhythm"]["hours"],[0]*24)
 
+    def test_publication_path_memo_scope_and_identity(self):
+        from tracker.desktop_charts import LibraryResolver,library_identity,library_rows
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory).resolve()
+            folder=root/"Songs"/"Pack"/"Song";folder.mkdir(parents=True)
+            source=folder/"chart.sm";source.write_text("notes")
+            a={"key":"a","path":str(source),"name":"Hard","description":None}
+            b=dict(a,key="b",name="Challenge")
+            resolver=LibraryResolver(root)
+            with patch.object(Path,"is_file",autospec=True,side_effect=Path.is_file) as check:
+                first=resolver.identity(a)
+                second=resolver.identity(b)
+                self.assertEqual(resolver.identity(a),first)
+                self.assertEqual(check.call_count,1)
+            self.assertNotEqual(first,second)
+            self.assertEqual(first,library_identity(root,a))
+            self.assertEqual(second,library_identity(root,b))
+            self.assertEqual(resolver.checks,1)
+            self.assertEqual(library_rows(root,{"a":[a],"b":[b]},msd_at_rate,resolver=resolver),
+                             library_rows(root,{"a":[a],"b":[b]},msd_at_rate))
+            source.unlink()
+            fresh=LibraryResolver(root)
+            self.assertIsNone(fresh.identity(a))
+            outside=root/"outside.sm";outside.write_text("notes")
+            self.assertIsNone(fresh.identity(dict(a,path=str(outside))))
+
     def test_chart_art_and_library_identity(self):
         from tracker.desktop_charts import source_image,library_identity,artwork,library_rows
         with tempfile.TemporaryDirectory() as directory:

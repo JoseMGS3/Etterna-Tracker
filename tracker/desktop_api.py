@@ -20,7 +20,7 @@ from .desktop_insights import insights, judgment_counts
 from .desktop_progression import dan_history, native_history
 from .desktop_clears import clears_view
 from .desktop_contributions import contribution_inputs, contributions
-from .desktop_charts import LIBRARY_SCHEMA, library_identity, library_rows, library_query, history_query, chart_id, artwork
+from .desktop_charts import LIBRARY_SCHEMA, LibraryResolver, library_rows, library_query, history_query, chart_id, artwork
 from .desktop_judgments import native_summary as native_judgment_summary, detail as judgment_detail
 from .desktop_publish import publish
 
@@ -90,20 +90,24 @@ def cache_metadata(root):
             groups[row["key"]].append(dict(row))
     return groups
 
-def metadata_for(root,native,trial,hashes):
+def metadata_for(root,native,trial,hashes,*,resolver=None,paths=None):
+    resolver=resolver if resolver is not None else LibraryResolver(root)
+    paths={} if paths is None else paths
     sha=trial.get("file_sha256")
     if not sha:return None
     matches=[]; identities=set()
     for row in native.get(trial["chart_key"],[]):
         try:
-            p=canonical_path(resolve_path(root,row["path"]))
+            filename=row["path"]
+            if filename not in paths:paths[filename]=canonical_path(resolve_path(root,filename))
+            p=paths[filename]
             if not p.is_relative_to(root/"Songs"):continue
             if p not in hashes:hashes[p]=file_hash(p)
             if hashes[p]!=sha:continue
             if any(trial.get(k) and str(trial[k]).strip().casefold()!=str(row.get(n) or "").strip().casefold()
                    for k,n in (("chart_name","name"),("description","description"))):continue
             matches.append({k:row[k] for k in ("title","artist","charter","song_credit","msd","name","description")})
-            identity=library_identity(root,row)
+            identity=resolver.identity(row)
             if identity:identities.add(identity[0])
         except (OSError,ValueError):continue
     if not matches or not all(x==matches[0] for x in matches):return None
@@ -127,11 +131,12 @@ def native_summary(profile):
     if overall is not None:ratings["Overall"]=overall
     return {"name":general.findtext("DisplayName") or general.findtext("LastUsedHighScoreName") or "Local player","ratings":ratings}
 
-def make_rows(scores,report,aggregation,root,native):
+def make_rows(scores,report,aggregation,root,native,*,resolver=None):
+    resolver=resolver if resolver is not None else LibraryResolver(root)
     candidates=defaultdict(dict)
     for c in aggregation["candidate_clears"]:candidates[c["score_key"]][c["side"]]=c
     selected={(c["score_key"],c["side"]) for c in aggregation["selected_clears"]}
-    hashes={};art_ids={}
+    hashes={};art_ids={};paths={};metadata={};msds={}
     for score in scores:
         p=score.to_dict();key=p["score_key"];r=report["scores"][key]
         if p["chart_key"]!=r.get("chart_key") or p["rate"]!=r.get("rate"):raise ValueError("Profile/report identity differs")
@@ -164,8 +169,16 @@ def make_rows(scores,report,aggregation,root,native):
         normalized=j4_accuracy(p)
         audit=aggregation['score_audit'][key]
         reasons=rejection_details(r,audit) if not sides else []
-        meta=metadata_for(root,native,trial,hashes)
-        values=msd_at_rate(meta["msd"],p["rate"]) if meta else None
+        # All fields used by metadata_for, including source identity, are
+        # in this key. Do not share a result across distinct variants.
+        mk=tuple(trial.get(k) for k in ("chart_key","file_sha256","chart_name","description"))
+        if mk not in metadata:metadata[mk]=metadata_for(root,native,trial,hashes,resolver=resolver,paths=paths)
+        meta=metadata[mk]
+        values=None
+        if meta:
+            vk=(meta["msd"],p["rate"])
+            if vk not in msds:msds[vk]=msd_at_rate(*vk)
+            values=msds[vk]
         dominant=max(SKILLSETS[1:],key=lambda s:values[s]) if values and max(values[s] for s in SKILLSETS[1:])>0 else None
         ssrs={s:finite(p["stored_ssrs"].get(s)) for s in SKILLSETS}
         valid=p["valid"] is not False and not str(p["grade"] or "").casefold().endswith("failed")
@@ -191,7 +204,7 @@ def make_rows(scores,report,aggregation,root,native):
         ck=p["chart_key"]
         if ck not in art_ids:
             group=native.get(ck,[])
-            identities=[library_identity(root,entry) for entry in group]
+            identities=[resolver.identity(entry) for entry in group]
             unique={x[0] for x in identities if x is not None}
             art_ids[ck]=next(iter(unique)) if len(unique)==1 and all(x is not None for x in identities) else None
         library_id=(meta or {}).get("library_id") if r["status"]!="simulated_ambiguous_variant" else None
@@ -239,8 +252,9 @@ def prepare(root,profile,index,report_path,db_path,*,profile_snapshot=None):
     if compose(aggregation["ratings"],report.get("reform_audit"),report.get("mania_hub_audit"))!=expected["final_ratings"]:
         raise ValueError("Published credential floor differs")
     summary=native_summary(profile);native=cache_metadata(root)
+    resolver=LibraryResolver(root)
     timings={};t=time.perf_counter()
-    rows=list(make_rows(scores,report,aggregation,root,native))
+    rows=list(make_rows(scores,report,aggregation,root,native,resolver=resolver))
     timings["desktop_rows_seconds"]=round(time.perf_counter()-t,3)
     if file_hash(profile)!=sha or read_view(index,identity)!=dict(expected,freshness="last_published_not_revalidated"):
         raise ValueError("Profile publication changed during preparation")
@@ -248,7 +262,9 @@ def prepare(root,profile,index,report_path,db_path,*,profile_snapshot=None):
     general=_load_xml(profile,[]).find("GeneralData")
     guid=general.findtext("Guid") if general is not None else None
     t=time.perf_counter()
-    library=library_rows(root,native,msd_at_rate)
+    library=library_rows(root,native,msd_at_rate,resolver=resolver)
+    timings["desktop_path_checks"]=resolver.checks
+    timings["desktop_path_cache_hits"]=resolver.hits
     timings["desktop_library_seconds"]=round(time.perf_counter()-t,3)
     t=time.perf_counter()
     library_ids={r[0] for r in library}

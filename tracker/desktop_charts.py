@@ -32,20 +32,61 @@ def local_simfile(root, value):
     except (OSError, ValueError, RuntimeError):
         return None
 
-def library_identity(root, row):
-    root = Path(root).resolve()
-    p = local_simfile(root, row.get("path"))
-    if p is None or not row.get("key"):
-        return None
-    rel = p.relative_to(root).as_posix()
-    identity = json.dumps([row["key"], rel, row.get("name"), row.get("description")], ensure_ascii=True)
-    return hashlib.sha256(identity.encode()).hexdigest(), rel
+class LibraryResolver:
+    """Publication-scoped path memo, never persisted across updates.
 
-def library_rows(root, native, msd_at_rate):
+    Resolve root and Songs once. Every distinct filename still receives
+    the same strict existence, containment and regular-file checks.
+    """
+    def __init__(self,root):
+        self.root=Path(root).resolve()
+        self.songs=self.root/"Songs"
+        self.paths={}
+        self.identities={}
+        self.hits=0
+        self.checks=0
+        self.songs_safe=None
+
+    def source(self,value):
+        if value in self.paths:
+            self.hits+=1
+            return self.paths[value]
+        self.checks+=1
+        result=None
+        try:
+            p=resolve_path(self.root,value).resolve(strict=True)
+            if self.songs_safe is None:
+                self.songs_safe=self.songs.resolve()==self.songs
+            if self.songs_safe and p.is_relative_to(self.songs) and p.is_file():
+                result=p
+        except (OSError,ValueError,RuntimeError):
+            pass
+        self.paths[value]=result
+        return result
+
+    def identity(self,row):
+        key=(row.get("path"),row.get("key"),row.get("name"),row.get("description"))
+        if key in self.identities:
+            self.hits+=1
+            return self.identities[key]
+        p=self.source(row.get("path"))
+        result=None
+        if p is not None and row.get("key"):
+            rel=p.relative_to(self.root).as_posix()
+            identity=json.dumps([row["key"],rel,row.get("name"),row.get("description")],ensure_ascii=True)
+            result=(hashlib.sha256(identity.encode()).hexdigest(),rel)
+        self.identities[key]=result
+        return result
+
+def library_identity(root,row):
+    return LibraryResolver(root).identity(row)
+
+def library_rows(root,native,msd_at_rate,*,resolver=None):
+    resolver=resolver if resolver is not None else LibraryResolver(root)
     seen = {}
     for group in native.values():
         for row in group:
-            source = library_identity(root, row)
+            source = resolver.identity(row)
             if source is None:
                 continue
             cid, rel = source

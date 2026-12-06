@@ -496,3 +496,13 @@ used to skip presentation rows. No schema migration or rating change.
 Timings separate row preparation, library, statistics and SQLite publication;
 play/library delta counts expose unchanged versus written rows. This reduces
 writes, not necessarily preparation CPU time. Existing UI databases are supported.
+
+### 6L.2 — publication-scoped path and metadata memo
+
+One resolver is shared between played rows, artwork identities and the library.
+Root/Songs resolution and each distinct source path are checked once per
+publication; identities are keyed by the original difficulty fields. Played
+metadata lookups include source SHA, chart key, name and description; exact
+native MSD interpolation results are memoized by input and rate. No path or
+metadata memo survives an update. Native cache and source hash checks remain
+in place. The new path counters count checks and reuse within a publication.
