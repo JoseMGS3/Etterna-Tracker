@@ -336,8 +336,17 @@ def query_plays(db,args):
     for token in search.casefold().split():where.append("instr(p.search,?)>0");values.append(token)
     col=column if "." in column else "p."+column
     base=" FROM plays p"+join+(" WHERE "+" AND ".join(where) if where else "")
-    total=db.execute("SELECT count(*)"+base,values).fetchone()[0]
-    result=db.execute("SELECT p.payload"+base+" ORDER BY "+col+" IS NULL,"+col+" "+direction+",p.score_key LIMIT ? OFFSET ?",values+[limit,offset])
+    if tab=="top" and sort=="ssr":
+        # One best native Overall SSR per ChartKey, across rates. Rank before
+        # pagination and independently of the requested display direction.
+        # Keep distinct difficulties; never group by title or rounded rate.
+        ranked="WITH ranked AS (SELECT p.*,ROW_NUMBER() OVER (PARTITION BY p.chart_key ORDER BY p.ssr DESC,p.wife DESC,p.date_time DESC,p.score_key ASC) AS rank_in_chart"+base+")"
+        best=" FROM ranked p WHERE p.rank_in_chart=1"
+        total=db.execute(ranked+" SELECT count(*)"+best,values).fetchone()[0]
+        result=db.execute(ranked+" SELECT p.payload"+best+" ORDER BY p.ssr "+direction+",p.score_key LIMIT ? OFFSET ?",values+[limit,offset])
+    else:
+        total=db.execute("SELECT count(*)"+base,values).fetchone()[0]
+        result=db.execute("SELECT p.payload"+base+" ORDER BY "+col+" IS NULL,"+col+" "+direction+",p.score_key LIMIT ? OFFSET ?",values+[limit,offset])
     return {"items":[json.loads(r[0]) for r in result],"total":total,"limit":limit,"offset":offset}
 
 def dispatch(path,command,args):

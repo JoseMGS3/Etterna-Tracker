@@ -33,6 +33,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm install --no-audit --no-fund
         working-directory: frontend
+      - run: node --experimental-strip-types --test tests/dan-plot-geometry.test.mjs
+        working-directory: frontend
       - run: npm run build
         working-directory: frontend
       - uses: actions/setup-python@v5

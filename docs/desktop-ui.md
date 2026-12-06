@@ -529,3 +529,12 @@ uses one stat result for its regular-file check and metadata token.
 New counts distinguish whole-group reuse, groups satisfied by individual
 checkpoints, dirty groups and scores actually sent to the replay pipeline.
 The backend report also records statuses of evaluated scores.
+
+### Top SSR and simulated judgment plot
+
+Top plays sorted by SSR choose the highest native Overall SSR for each
+ChartKey across rates before pagination. Ties prefer higher displayed Wife,
+then newer date and stable ScoreKey. Other tabs, Dan sorting and history
+are unchanged. The simulated judgment canvas and SVG now share the same
+760x200 display aspect and coordinate space. Marker edges stay inside the
+plot (including misses); actual timing and judgment values are unchanged.

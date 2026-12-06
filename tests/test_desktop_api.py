@@ -37,6 +37,34 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(dispatch(path,"score",{"score_key":"a"})["title"],"Song A")
             self.assertEqual(dispatch(path,"profile",{}),{})
 
+    def test_top_ssr_one_best_per_chart_across_rates(self):
+        from tracker.desktop_api import query_plays
+        with sqlite3.connect(":memory:") as db:
+            db.executescript(SCHEMA)
+            # Same name, different difficulties; multiple scores at same
+            # and different rates, ties, and an unrated score.
+            inputs=[("a","X1",1.,20.,.99,"2026-01-01"),
+                    ("b","X1",1.,22.,.97,"2026-01-02"),
+                    ("c","X1",1.2,24.,.96,"2026-01-03"),
+                    ("d","X1",1.2,24.,.98,"2026-01-04"),
+                    ("e","X2",1.,23.,.97,"2026-01-01"),
+                    ("f","X2",1.,23.,.97,"2026-01-02"),
+                    ("g","X3",1.,None,.99,"2026-01-02")]
+            for k,ck,rate,ssr,wife,date in inputs:
+                row=(k,ck,"Same title",None,None,None,None,date,rate,wife,25,ssr,None,
+                     10.,None,10.,1,0,"simulated",0,"same title",json.dumps({"score_key":k}))
+                db.execute("INSERT INTO plays VALUES("+",".join("?" for _ in row)+")",row)
+            def page(**kw):return query_plays(db,dict(tab="top",sort="ssr",**kw))
+            def keys(p):return [r["score_key"] for r in p["items"]]
+            self.assertEqual(keys(page()),["d","f"])
+            self.assertEqual(page()["total"],2)
+            self.assertEqual(keys(page(direction="asc")),["f","d"])
+            self.assertEqual(keys(page(limit=1,offset=1)),["f"])
+            self.assertEqual(page(limit=1,offset=1)["total"],2)
+            self.assertEqual(keys(page(query="same")),["d","f"])
+            self.assertEqual(query_plays(db,{"tab":"tracked","sort":"date"})["total"],7)
+            self.assertEqual(query_plays(db,{"tab":"top","sort":"dan"})["total"],7)
+
     def test_preparation_and_publication(self):
         from tracker.desktop_api import prepare
         from tracker.incremental_store import Store, file_hash, canonical_path

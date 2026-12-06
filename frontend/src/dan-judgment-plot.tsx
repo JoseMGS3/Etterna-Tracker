@@ -3,7 +3,7 @@ import {getDanJudgments} from "./api";
 import type {DanJudgmentDetail,DanEvent,Play,Side} from "./api";
 const names=["MAX","300","200","100","50","Miss"],colors=["#a3e0e9","#f3d064","#9bdd67","#659ce3","#b3a0d3","#e65f76"];
 const f=(x:number|null|undefined,d=2)=>x==null?"—":x.toFixed(d);
-const W=760,H=200,L=42,R=12,T=12,B=25;
+import {W,H,L,R,T,B,plotW,plotH,timeBounds,xAt,yAt,marker,timeAt} from "./dan-plot-geometry";
 export function DanJudgmentPlot({play,initialSide}:{play:Play;initialSide:Side}){
  const sides=(["rc","ln"] as const).filter(s=>play.side_judgments?.[s]?.length);
  const [side,setSide]=useState<Side>(sides.includes(initialSide)?initialSide:sides[0]??"rc");
@@ -13,7 +13,7 @@ export function DanJudgmentPlot({play,initialSide}:{play:Play;initialSide:Side})
  {!sides.length?<p className="muted">No published Dan simulation.</p>:error?<p className="error">{error}</p>:!data?<p className="muted">Reconstructing published judgments…</p>:!data.complete?<p className="muted">{data.reason}</p>:<Trace key={side} data={data}/>}</section>
 }
 function Trace({data}:{data:DanJudgmentDetail}){
- const events=data.events??[],lo=Math.min(0,events[0]?.note_time??0),hi=Math.max(lo+1,events[events.length-1]?.note_time??1);
+ const events=data.events??[],[lo,hi]=useMemo(()=>timeBounds(events),[events]);
  const [range,setRange]=useState<[number,number]>([lo,hi]),[drag,setDrag]=useState<[number,number]|null>(null),[lane,setLane]=useState("all"),[onlyMiss,setOnlyMiss]=useState(false),[focus,setFocus]=useState<DanEvent|null>(null);
  const anchor=useRef<number|null>(null),canvas=useRef<HTMLCanvasElement>(null);
  const selected=drag?[Math.min(...drag),Math.max(...drag)]:range;
@@ -21,17 +21,21 @@ function Trace({data}:{data:DanJudgmentDetail}){
  const scoped=useMemo(()=>visible.filter(e=>e.note_time>=selected[0]&&e.note_time<=selected[1]),[visible,selected[0],selected[1]]);
  const counts=Array(6).fill(0) as number[];for(const e of scoped)counts[e.judgment-1]++;
  const total=scoped.length,acc=(weights:number[],den:number)=>total?counts.reduce((s,c,i)=>s+c*weights[i],0)/den/total*100:null;
- const x=(ms:number)=>L+(W-L-R)*(ms-lo)/(hi-lo);
- const y=(offset:number)=>T+(H-T-B)*(1+Math.max(-180,Math.min(180,offset))/180)/2;
- useEffect(()=>{const ctx=canvas.current?.getContext("2d");if(!ctx)return;ctx.clearRect(0,0,W,H);for(const e of visible){if(onlyMiss&&e.judgment!==6)continue;ctx.fillStyle=colors[e.judgment-1];const size=e.judgment===6?5:2.5;ctx.fillRect(x(e.note_time)-size/2,y(e.judgment===6?180:e.offset)-size/2,size,size)}},[visible,onlyMiss,lo,hi]);
- const at=(e:React.PointerEvent<SVGSVGElement>)=>{const r=e.currentTarget.getBoundingClientRect();return lo+Math.max(0,Math.min(1,((e.clientX-r.left)/r.width*W-L)/(W-L-R)))*(hi-lo)};
+ const x=(ms:number)=>xAt(ms,lo,hi);
+ const y=yAt;
+ useEffect(()=>{const ctx=canvas.current?.getContext("2d");if(!ctx)return;ctx.clearRect(0,0,W,H);
+  ctx.save();ctx.beginPath();ctx.rect(L,T,plotW,plotH);ctx.clip();
+  for(const e of visible){if(onlyMiss&&e.judgment!==6)continue;ctx.fillStyle=colors[e.judgment-1];const m=marker(e.note_time,e.offset,e.judgment===6,lo,hi);ctx.fillRect(m.x,m.y,m.size,m.size)}
+  ctx.restore();
+ },[visible,onlyMiss,lo,hi]);
+ const at=(e:React.PointerEvent<SVGSVGElement>)=>{const r=e.currentTarget.getBoundingClientRect();return timeAt((e.clientX-r.left)/r.width*W,lo,hi)};
  const describe=(e:DanEvent)=>e.timeout?"Held past release timeout → Miss":e.held_at_timeout?"Held at release timeout":e.body_break!=null?"Hold body break":e.kind.replaceAll("-"," ");
  return <><small>OD {f(data.od,1)} · {f(data.rate)}x · song clock in seconds (1x). Drag to inspect a section. Counts matched to published Dan simulation.</small>
  <div className="judgment-plot-head"><select aria-label="Dan lane" value={lane} onChange={e=>{setLane(e.target.value);setFocus(null)}}><option value="all">All lanes</option>{[0,1,2,3].map(i=><option value={i} key={i}>Lane {i+1}</option>)}</select><label><input type="checkbox" checked={onlyMiss} onChange={e=>setOnlyMiss(e.target.checked)}/> Highlight misses only</label><button onClick={()=>{setRange([lo,hi]);setDrag(null);setFocus(null);setLane("all");setOnlyMiss(false)}}>Reset</button></div>
- <div className="judgment-plot-graph"><canvas ref={canvas} width={W} height={H}/><svg viewBox={"0 0 "+W+" "+H} onPointerDown={e=>{if(e.button!==0)return;anchor.current=at(e);setDrag([anchor.current,anchor.current]);e.currentTarget.setPointerCapture(e.pointerId)}} onPointerMove={e=>{if(anchor.current!=null)setDrag([anchor.current,at(e)])}} onPointerUp={e=>{if(anchor.current!=null){const p=at(e),a=anchor.current;if(Math.abs(p-a)<(hi-lo)*.003){const shown=visible.filter(v=>!onlyMiss||v.judgment===6);setFocus(shown.reduce<DanEvent|null>((b,v)=>b==null||Math.abs(v.note_time-p)<Math.abs(b.note_time-p)?v:b,null))}else setRange([Math.min(p,a),Math.max(p,a)])}anchor.current=null;setDrag(null)}} onPointerCancel={()=>{anchor.current=null;setDrag(null)}}>
+ <div className="judgment-plot-graph" style={{aspectRatio:W+"/"+H}}><canvas ref={canvas} width={W} height={H}/><svg viewBox={"0 0 "+W+" "+H} preserveAspectRatio="none" aria-label="Select Dan simulation time range" onPointerDown={e=>{if(e.button!==0)return;anchor.current=at(e);setDrag([anchor.current,anchor.current]);e.currentTarget.setPointerCapture(e.pointerId)}} onPointerMove={e=>{if(anchor.current!=null)setDrag([anchor.current,at(e)])}} onPointerUp={e=>{if(anchor.current!=null){const p=at(e),a=anchor.current;if(Math.abs(p-a)<(hi-lo)*.003){const shown=visible.filter(v=>!onlyMiss||v.judgment===6);setFocus(shown.reduce<DanEvent|null>((b,v)=>b==null||Math.abs(v.note_time-p)<Math.abs(b.note_time-p)?v:b,null))}else setRange([Math.min(p,a),Math.max(p,a)])}anchor.current=null;setDrag(null)}} onPointerCancel={()=>{anchor.current=null;setDrag(null)}}>
  {[-180,-90,0,90,180].map(v=><g key={v}><line x1={L} x2={W-R} y1={y(v)} y2={y(v)} stroke="#625369"/><text x={L-5} y={y(v)+3} textAnchor="end">{v}</text></g>)}
  {[0,.25,.5,.75,1].map(v=><text key={v} x={x(lo+(hi-lo)*v)} y={H-5} textAnchor={v===0?"start":v===1?"end":"middle"}>{f((lo+(hi-lo)*v)/1000,1)}s</text>)}
- <rect x={x(selected[0])} y={T} width={Math.max(1,x(selected[1])-x(selected[0]))} height={H-T-B} fill="#e173a6" fillOpacity=".12" stroke="#e173a6" strokeOpacity=".6"/>
+ <rect x={x(selected[0])} y={T} width={Math.max(1,x(selected[1])-x(selected[0]))} height={plotH} fill="#e173a6" fillOpacity={selected[0]===lo&&selected[1]===hi?0:.12} stroke="#e173a6" strokeOpacity=".6"/>
  {focus&&<line x1={x(focus.note_time)} x2={x(focus.note_time)} y1={T} y2={H-B} stroke="#f3a5cc" strokeWidth="2"/>}</svg></div>
  <small>{f(selected[0]/1000,3)} – {f(selected[1]/1000,3)} s · {total} judgments</small>
  <div className="detail-judgments">{names.map((n,i)=><div key={n}><strong style={{color:colors[i]}}>{counts[i]}</strong><small>{n}</small></div>)}</div>

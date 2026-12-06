@@ -89,6 +89,7 @@ function App(){
     </div>
     <div className="muted results" aria-live="polite">{loading?"Loading…":error?error:page?count(page.total)+" plays":""}</div>
     {!loading&&!error&&page?.items.length===0&&<section className="panel muted">No matching plays.</section>}
+    {tab==="top"&&sort==="ssr"&&<small className="muted">Best Overall SSR per chart, across all rates.</small>}
     <div className="score-list">{page?.items.map(play=><ScoreRow key={play.score_key} play={play} tab={tab} skill={skill} side={side} sort={sort} onOpen={()=>void openScore(play)}/>)}</div>
     {page&&<div className="pagination"><button disabled={offset===0} onClick={()=>setOffset(x=>Math.max(0,x-page.limit))}>‹ Previous</button><span>{Math.floor(offset/page.limit)+1} / {Math.max(1,Math.ceil(page.total/page.limit))}</span><button disabled={offset+page.limit>=page.total} onClick={()=>setOffset(x=>x+page.limit)}>Next ›</button></div>}
     </section><aside>{profile&&<RatingPanel profile={profile} selectSkill={selectSkill} selectSide={selectSide}/>}{profile?.insights&&<InsightCards data={profile.insights} total={profile.plays}/>}</aside></div>
