@@ -124,7 +124,7 @@ def run(a):
             import_stats=state.summary()
         if a.manifest:
             from .replay_external_sources import add_external_osu_candidates
-            report["external_source_audit"]=add_external_osu_candidates(report,a.manifest)
+            report["external_source_audit"],metrics["external_sources_seconds"]=timed(add_external_osu_candidates,report,a.manifest)
         experimental=getattr(a,"reuse_scores",False) and not a.force
         diag=experimental and getattr(a,"reuse_diagnostics",False)
         fast=getattr(a,"fast_metadata",False) and not a.force
@@ -133,6 +133,7 @@ def run(a):
         signature_start=time.perf_counter()
         groups,keys,snap=group_signatures(report,a.root,proof=proof,contexts=contexts)
         metrics["signature_seconds"]=round(time.perf_counter()-signature_start,6)
+        reuse_start=time.perf_counter()
         old=store.previous(profile_identity);delta=changes(old,snap)
         results={};dirty=[];cache_hits=0;individual_hits=0;stats=Counter();misses=Counter()
         individual_keys={}
@@ -156,6 +157,7 @@ def run(a):
         metrics["groups_total"]=len(groups);metrics["groups_reused"]=cache_hits
         metrics["scores_reused"]=len(results)
         metrics["individual_scores_reused"]=individual_hits
+        metrics["reuse_lookup_seconds"]=round(time.perf_counter()-reuse_start,6)
         pilot_start=time.perf_counter()
         # Bounded chunks give cancellation checkpoints. Each chunk keeps
         # every played rate/score of a ChartKey together for tie resolution.
@@ -183,6 +185,7 @@ def run(a):
                 # Experimental checkpoints publish only after final dependency validation.
             print(f"Profile: {len(results)}/{len(report['scores'])} scores",flush=True)
         metrics["pilot_seconds"]=round(time.perf_counter()-pilot_start,6)
+        validation_start=time.perf_counter()
         if file_hash(a.profile)!=profile_before or dependencies(a)!=global_dep:
             raise ValueError("profile or execution dependencies changed before publication")
         if proof is not None:proof.verify(strict=not fast)
@@ -202,6 +205,7 @@ def run(a):
                             if sk in individual_keys and reusable(row,diagnostics=diag):
                                 store.db.execute("INSERT OR REPLACE INTO artifacts VALUES(?,?,?)",
                                     ("validated_score",individual_keys[sk],json.dumps(row,allow_nan=False,separators=(",",":"))))
+        metrics["checkpoint_validation_seconds"]=round(time.perf_counter()-validation_start,6)
         ordered={p["score_key"]:results[p["score_key"]] for p in report["scores"]}
         result=summarize_results(ordered,full=True,lifts_disabled=osu_lifts_disabled(a.root))
         result["discovery_audit"]=report.get("discovery_audit")
@@ -221,12 +225,14 @@ def run(a):
         aggregation,metrics["aggregation_seconds"]=timed(aggregate,result)
         print("Stage: Auditing course references",flush=True)
         (reform,registry),metrics["credential_seconds"]=timed(evaluate_credentials,a,result,store,timings=metrics)
+        final_start=time.perf_counter()
         if file_hash(a.profile)!=profile_before or dependencies(a)!=global_dep:
             raise ValueError("profile or dependencies changed during credential evaluation")
         if proof is not None:proof.verify()
         result["profile_view"]=make_view(result,aggregation,reform,registry)
         if reform is not None:result["reform_audit"]=reform
         if registry is not None:result["mania_hub_audit"]=registry
+        metrics["final_validation_seconds"]=round(time.perf_counter()-final_start,6)
         result["performance"].update(metrics)
         result["performance"]["elapsed_seconds_before_write"]=round(time.perf_counter()-start,6)
         print("Stage: Publishing validated backend report",flush=True)

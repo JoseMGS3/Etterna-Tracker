@@ -9,6 +9,24 @@ from tracker import reform_archive as reform,verified_clears as registry
 from tracker.chart_variant import variant_key
 
 class NegativeMatchTests(unittest.TestCase):
+    def test_shared_sources_subset_and_scope(self):
+        from tracker.incremental_credentials import SharedSources
+        from unittest.mock import Mock
+        def lookup(roots,wanted):
+            return {sha:Path(sha) for sha in wanted if sha!="missing"},{"inventory_scans":[{"complete":True}]}
+        provider=Mock(side_effect=lookup)
+        shared=SharedSources(provider)
+        roots=[Path("Songs")]
+        first,_=shared(roots,{"a","b","missing"})
+        second,scan=shared(roots,{"b","missing"})
+        self.assertEqual(second,{"b":first["b"]})
+        self.assertTrue(scan["shared_source_lookup"])
+        self.assertEqual(provider.call_count,1)
+        shared(roots,{"c"})
+        shared([Path("Other")],{"c"})
+        self.assertEqual(provider.call_count,3)
+        self.assertEqual(shared.hits,1)
+
     def test_key_invalidation(self):
         with TemporaryDirectory() as tmp,Store(Path(tmp)/"index.db") as store:
             p=Path(tmp)/"song.sm";p.write_text("chart")

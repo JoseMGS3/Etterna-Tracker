@@ -133,8 +133,12 @@ def evaluate(a,*,live_report=None):
     if inventory is not None:
         from .incremental_index import indexed_sources,namespace
         from .incremental_store import digest as key_digest
-        found,scan=indexed_sources(inventory,roots,wanted,
-            workers=getattr(a,"index_workers",2),quick=getattr(a,"quick_inventory",False))
+        source_provider=getattr(a,"source_provider",None)
+        if source_provider is not None:
+            found,scan=source_provider(roots,wanted)
+        else:
+            found,scan=indexed_sources(inventory,roots,wanted,
+                workers=getattr(a,"index_workers",2),quick=getattr(a,"quick_inventory",False))
         matcher_namespace=namespace()
         refs_by_id={e["reference_id"]:(e,ref) for group in by_fp.values() for e,ref in group}
     else:

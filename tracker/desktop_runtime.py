@@ -341,7 +341,7 @@ def perform(db,trigger):
             initial_sha,source_token=capture(c["profile"],snapshot)
             capturing=False;snapshot_seconds=round(time.perf_counter()-t0,3)
             emit(stage="Importing and validating scores",snapshot_sha256=initial_sha,snapshot_token=source_token,snapshot_seconds=snapshot_seconds)
-            tail=[]
+            tail=[];backend_start=time.perf_counter()
             with log.open("w",encoding="utf-8") as stream:
                 with subprocess.Popen(command_for(c,output,snapshot),cwd=REPO,env=env,stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",**hidden_flags()) as process:
@@ -352,7 +352,9 @@ def perform(db,trigger):
                         elif line.startswith("Stage: "):emit(stage=line.strip()[7:],done=None,total=None)
                         elif line.startswith("Variants:"):emit(stage="Auditing course references",done=None,total=None)
                     if process.wait()!=0:raise RuntimeError("Incremental update failed: "+" ".join(tail)[-2000:])
+            backend_seconds=round(time.perf_counter()-backend_start,3)
             from .desktop_api import load,prepare
+            load_start=time.perf_counter()
             report=load(output);b=c.get("baseline") or {}
             if report.get("incremental",{}).get("profile_sha256")!=initial_sha:raise ValueError("Backend report does not match captured profile")
             if b.get("reform_required") and report.get("reform_audit") is None:raise ValueError("Required Reform audit absent")
@@ -360,6 +362,7 @@ def perform(db,trigger):
                 audit=report.get("mania_hub_audit") or {}
                 actual={str(r["beatmap_id"]):r.get("reference_sha256") for r in audit.get("reference_catalog",[])}
                 if not audit or any(actual.get(k)!=v for k,v in b.get("references",{}).items()):raise ValueError("Required registry reference coverage differs")
+            report_load_seconds=round(time.perf_counter()-load_start,3)
             emit(stage="Preparing and publishing desktop data",done=None,total=None)
             result=prepare(Path(c["root"]),Path(c["profile"]),Path(c["index"]),output,db,profile_snapshot=snapshot)
             c["last_report"]=str(output)
@@ -373,8 +376,9 @@ def perform(db,trigger):
             try:atomic_json(config_path(db),c)
             except OSError as e:warning="Desktop data published, but settings metadata could not be saved: "+str(e)
             perf=report.get("performance",{})
-            timings={k:perf[k] for k in ("import_seconds","signature_seconds","pilot_seconds","aggregation_seconds","credential_seconds","reform_seconds","registry_seconds","reform_no_match_hits","registry_no_match_hits","scores_reused","groups_total","groups_reused") if k in perf}
+            timings={k:perf[k] for k in ("dependency_seconds","external_sources_seconds","reuse_lookup_seconds","checkpoint_validation_seconds","final_validation_seconds","credential_source_seconds","credential_source_reuses","elapsed_seconds_before_write","import_seconds","signature_seconds","pilot_seconds","aggregation_seconds","credential_seconds","reform_seconds","registry_seconds","reform_no_match_hits","registry_no_match_hits","scores_reused","groups_total","groups_reused") if k in perf}
             timings.update(result.get("timings",{}))
+            timings.update(backend_seconds=backend_seconds,report_load_seconds=report_load_seconds)
             timings.update(snapshot_seconds=snapshot_seconds,desktop_seconds=result["seconds"],total_seconds=round(time.perf_counter()-started,3))
             emit(state="success",stage="Updated",finished=now(),delta=report.get("incremental",{}).get("delta"),plays=result["plays"],publication=result["profile_sha256"],warning=warning,timings=timings)
         except Exception as e:

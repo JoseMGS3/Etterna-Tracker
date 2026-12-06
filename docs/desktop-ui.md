@@ -506,3 +506,15 @@ metadata lookups include source SHA, chart key, name and description; exact
 native MSD interpolation results are memoized by input and rate. No path or
 metadata memo survives an update. Native cache and source hash checks remain
 in place. The new path counters count checks and reuse within a publication.
+
+### 6L.2 — shared credential lookup and timing coverage
+
+In fast metadata mode, when both audits are enabled, the first complete
+source lookup can serve a subsequent request for a subset of the same hashes
+and roots. Different roots or new requested hashes repeat the lookup. Both
+audits still validate selected source bytes and their independent geometry,
+reference and replay evidence. No sharing between updates or in strict mode.
+New timings expose dependency checks, external source preparation, checkpoint
+lookup and validation, final validation, subprocess duration and report load.
+Credential source time is a subtotal of credential_seconds; backend duration
+and elapsed-before-write also overlap other metrics and must not be summed.
