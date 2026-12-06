@@ -4,7 +4,7 @@ export type Skill = typeof skills[number];
 export type Tab = "tracked" | "top" | "rated" | "dan" | "unrated";
 export type Sort = "date" | "msd" | "wife" | "ssr" | "dan";
 export type Side = "rc" | "ln";
-export interface Rating { calculated_raw: number|null; verified_clear_raw: number|null; final_raw: number|null; final_label: string|null; final_source: string|null }
+export interface Rating { calculated_raw: number|null; verified_clear_raw: number|null; final_raw: number|null; final_label: string|null; final_source: string|null; best_clear?:{score_key:string;raw_dan:number;scope:string}|null }
 export interface Insights {
   diet: { analyzed: number; rows: {skill: Skill; plays: number; pct: number}[] };
   rhythm: { sample: number; hours: number[]; peak_hour: number|null; peak_weekday: number|null };
@@ -19,6 +19,10 @@ export interface PlayQuery { tab: Tab; sort: Sort; direction: "asc"|"desc"; skil
 export const getProfile = () => invoke<Profile>("desktop_query",{command:"profile",args:{}});
 export const getPlays = (args: PlayQuery) => invoke<Page>("desktop_query",{command:"plays",args});
 export const getScore = (score_key:string) => invoke<Play>("desktop_query",{command:"score",args:{score_key}});
+export type RegularSkill="jack"|"tech"|"speed"|"stamina";
+export interface RegularSkillRating {skill:RegularSkill;rating:Rating|null;unique_clears:number|null;primary_clears:number;counted:number;ignored_strays:number}
+export interface RegularRatingDetails {name:string;rating:Rating|null;headline_method:string|null;skills:RegularSkillRating[];skill:RegularSkill|null;items:Play[]}
+export const getRegularRating=(skill:RegularSkill|null=null)=>invoke<RegularRatingDetails>("desktop_query",{command:"regular_rating",args:{skill}});
 
 export interface Chart { chart_id:string; chart_key:string; title:string; artist:string|null; charter:string|null; difficulty:string|null; pack:string|null; msd:number|null; msds:Record<Skill,number|null>|null; dominant:Skill|null; plays:number }
 export interface ChartPage {items:Chart[];total:number;limit:number;offset:number}

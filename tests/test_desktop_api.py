@@ -108,6 +108,35 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(page(sort="dan",side="ln")["total"],2)
             self.assertEqual(query_plays(db,{"tab":"tracked","sort":"date"})["total"],6)
 
+    def test_regular_rating_uses_exact_published_window(self):
+        from tracker.desktop_api import regular_rating_details
+        with sqlite3.connect(":memory:") as db:
+            db.executescript(SCHEMA)
+            # A higher-looking non-window score must not enter the list.
+            for k,credit,tiles,selected in [("a",12.,["jack","speed"],["rc"]),
+                    ("b",11.,["jack"],["rc"]),("c",10.,["jack"],["rc"]),
+                    ("d",9.,["jack"],["rc"]),("excluded",19.,["jack"],[])]:
+                p={"score_key":k,"rc":credit,"dan_tiles":tiles,"selected_sides":selected}
+                row=(k,k,k,None,None,None,None,"2026-01-01",1.,.98,25.,20.,None,
+                     credit,None,credit,1,0,"simulated",0,k,json.dumps(p))
+                db.execute("INSERT INTO plays VALUES("+",".join("?" for _ in row)+")",row)
+            profile={"name":"Player","calculated_ratings":{"rc":{"headline_method":"skillset_mean",
+                "primary_counts":{"jack":4},"skillsets":{"jack":{"raw_dan":10.5,
+                "window_score_keys":["a","b","c","d"],"unique_clears":5,"ignored_strays":1}}}},
+                "final_ratings":{"rice":{"final_raw":11.},"jack":{"calculated_raw":10.5,"final_raw":12.}}}
+            db.execute("INSERT INTO meta VALUES('profile',?)",(json.dumps(profile),))
+            summary=regular_rating_details(db,{})
+            self.assertEqual(summary["items"],[])
+            self.assertEqual(summary["skills"][0]["counted"],4)
+            self.assertEqual(summary["skills"][0]["rating"]["final_raw"],12.)
+            result=regular_rating_details(db,{"skill":"jack"})
+            self.assertEqual([p["score_key"] for p in result["items"]],["a","b","c","d"])
+            self.assertEqual(regular_rating_details(db,{"skill":"tech"})["items"],[])
+            with self.assertRaises(ValueError):regular_rating_details(db,{"skill":"invalid"})
+            profile["calculated_ratings"]["rc"]["skillsets"]["jack"]["window_score_keys"][0]="excluded"
+            db.execute("UPDATE meta SET value=? WHERE key='profile'",(json.dumps(profile),))
+            with self.assertRaises(ValueError):regular_rating_details(db,{"skill":"jack"})
+
     def test_preparation_and_publication(self):
         from tracker.desktop_api import prepare
         from tracker.incremental_store import Store, file_hash, canonical_path

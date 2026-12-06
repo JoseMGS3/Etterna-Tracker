@@ -143,3 +143,25 @@ aside{align-self:start;min-width:0}
 .dan-judgment-details{margin:10px 0}.dan-judgment-details summary{cursor:pointer;color:var(--muted);font-size:12px}.dan-judgment-details .detail-judgments{margin-top:8px}
 
 .judgment-mode{margin-top:14px}.dan-trace-focus{display:flex;flex-direction:column;gap:3px;background:var(--b5);border-radius:6px;padding:8px}.dan-trace-miss{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;margin-top:5px;font-size:11px}.judgment-plot details summary{cursor:pointer;font-size:12px}.judgment-plot-head label{font-size:11px;color:var(--muted)}
+
+.regular-rating-dialog{color:var(--fg,#eee);background:var(--b4);width:min(820px,calc(100vw - 32px));max-height:88vh;overflow:auto;margin:auto;border:1px solid #584358;border-radius:14px;padding:20px;box-shadow:0 14px 70px #0008}
+.regular-rating-dialog::backdrop{background:#0009}
+.regular-rating-top{display:flex;align-items:center;justify-content:space-between;color:var(--muted)}
+.regular-rating-top button{font-size:20px;line-height:1;padding:5px 9px}
+.regular-rating-head{display:flex;align-items:center;gap:16px;padding:16px 0 20px}
+.regular-rating-head>.dan-art{width:104px;height:64px;object-fit:contain}
+.regular-rating-head h2{font-size:clamp(17px,3vw,25px);margin:0 0 8px;overflow-wrap:anywhere}
+.regular-rating-head h2 span{color:#e6bc65}
+.regular-rating-head p{font-size:12px;margin:4px 0}
+.regular-skill-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid #67516855;margin-bottom:14px}
+.regular-skill{border-radius:0;display:flex;align-items:center;flex-direction:column;gap:9px;padding:16px 6px;background:transparent;min-width:0;border:0;border-right:1px solid #67516855}
+.regular-skill:last-child{border-right:0}.regular-skill.active{background:#e173a618;box-shadow:inset 0 -2px var(--pink)}
+.regular-skill>.dan-art{width:80px;max-width:100%;height:50px;object-fit:contain}.regular-skill small{font-size:11px;color:var(--muted)}
+.regular-window-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.regular-window-head h3{font-size:14px;margin:8px 0}
+.regular-window-row{display:flex;align-items:center;width:100%;gap:10px;text-align:left;margin:5px 0;padding:8px 10px}
+.regular-rank{min-width:24px;color:var(--muted);font-variant-numeric:tabular-nums;text-align:center}
+.regular-window-row .song-info{flex:1;min-width:0}.regular-credit{display:flex;align-items:center;gap:8px;color:var(--pink-light);font-variant-numeric:tabular-nums}
+.regular-credit .dan-art{width:45px;height:30px;object-fit:contain}
+.regular-floor{padding:10px;border:1px solid #98774766;border-radius:8px;font-size:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+.regular-browse{margin-top:12px;width:100%}
+@media(max-width:520px){.regular-rating-dialog{padding:12px}.regular-skill-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.regular-skill:nth-child(2){border-right:0}.regular-rating-head>.dan-art{width:70px}.regular-credit{gap:3px}.regular-credit .dan-art{width:30px}}

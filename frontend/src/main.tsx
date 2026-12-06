@@ -8,6 +8,7 @@ import {ChartArt,ArtPreferences} from "./chart-art";
 import {ChartDetail} from "./chart-detail";
 import type {DetailContext} from "./chart-detail";
 import {ChartLibrary} from "./chart-library";
+import {RegularRating} from "./regular-rating";
 import {ProgressionPage} from "./progression";
 import {ClearsPage} from "./clears";
 import {DanBadge,msdColor,danColors} from "./presentation";
@@ -30,7 +31,7 @@ function RatingPanel({profile,selectSkill,selectSide}:{profile:Profile;selectSki
   const max=Math.max(1,...axes.map(x=>x.value??0));
   return <section className="panel insights"><h2><i/>Skill rating</h2>
     <div className="rating-head"><div><small>Overall rating</small><strong>{fmt(profile.ratings.Overall)}</strong></div><div><small>Best skillset</small><strong className="best">{best??"—"}</strong></div></div>
-    <div className="dan-grid">{(["rc","ln"] as Side[]).map(side=>{const d=profile.final_ratings[side==="rc"?"rice":"ln"];return <button key={side} className="dan-card" onClick={()=>selectSide(side)} title="Open Dan plays"><small>{side==="rc"?"Regular Dan":"LN Dan"}</small><DanBadge label={d?.final_label} side={side}/><span>{fmt(d?.final_raw)}</span></button>})}</div>
+    <div className="dan-grid">{(["rc","ln"] as Side[]).map(side=>{const d=profile.final_ratings[side==="rc"?"rice":"ln"];return <button key={side} className="dan-card" onClick={()=>selectSide(side)} title={side==="rc"?"Open Regular Dan rating details":"Open LN Dan plays"}><small>{side==="rc"?"Regular Dan":"LN Dan"}</small><DanBadge label={d?.final_label} side={side}/><span>{fmt(d?.final_raw)}</span></button>})}</div>
     <div className="skill-bars">{axes.map(({s,color,value})=><button className="skill-bar-row" key={s} onClick={()=>selectSkill(s)} title={s+" — "+fmt(value)}><span>{s}</span><span className="skill-track"><span style={{width:(value==null?0:Math.max(0,Math.min(100,value/max*100)))+"%",background:color}}/></span><b>{fmt(value)}</b></button>)}</div>
     <p className="muted foot">Saved Etterna player ratings. Dan values from the last validated publication.</p>
   </section>
@@ -74,12 +75,14 @@ function App(){
     setFilters(old=>({...old,[target]:{...old[target],...patch}}));setOffset(0);
   }
   const [detail,setDetail]=useState<Play|null>(null),[detailError,setDetailError]=useState("");
+  const [regularOpen,setRegularOpen]=useState(false);
   const [screen,setScreen]=useState<"stats"|"charts"|"progression"|"clears"|"settings">("stats"),[chart,setChart]=useState<Chart|null>(null),[detailContext,setDetailContext]=useState<DetailContext>({tab:"tracked",skill:"Overall",side:"rc"});
   useEffect(()=>{let active=true;setProfileError("");getProfile().then(x=>{if(active){if(x.ui_revision!==7){setProfileError("Desktop data needs preparation. Use Settings and Reload.");setProfile(null)}else setProfile(x)}},e=>{if(active)setProfileError(errorText(e))});return()=>{active=false}},[revision]);
   useEffect(()=>{let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,limit:30,offset}).then(x=>{if(active)setPage(x)},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id)}},[tab,sort,direction,skill,side,query,offset,revision]);
   function changeTab(next:Tab){setTab(next);setOffset(0)}
   function selectSkill(s:Skill){changeTab("rated");updateFilter({skill:s,sort:"ssr"},"rated")}
-  function selectSide(s:Side){changeTab("dan");updateFilter({side:s,sort:"dan"},"dan")}
+  function browseSide(s:Side){changeTab("dan");updateFilter({side:s,sort:"dan"},"dan")}
+  function selectSide(s:Side){if(s==="rc")setRegularOpen(true);else browseSide(s)}
   async function openScore(p:Play,context:DetailContext={tab,skill,side}){setChart(null);setDetailContext(context);setDetailError("");setDetail(p);try{const next=await getScore(p.score_key);setDetail(old=>old?.score_key===p.score_key?next:old)}catch(e){setDetailError(errorText(e))}}
   function openChart(c:Chart){setDetail(null);setDetailError("");setChart(c);setDetailContext({tab:"tracked",skill:"Overall",side:"rc"})}
   return <><header className="nav"><div className="brand"><span className="logo">▥</span>Etterna-Tracker</div><button className={screen==="stats"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("stats")}>my stats</button><button className={screen==="charts"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("charts")}>charts</button><button className={screen==="progression"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("progression")}>progression</button><button className={screen==="clears"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("clears")}>clears</button><button className={screen==="settings"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("settings")} aria-label="Settings">⚙</button><button disabled={runtime?.busy} onClick={()=>void reload()} title="Check and update local profile">{runtime?.busy?"Updating…":"↻ Reload"}</button></header><UpdateStrip status={runtime} error={runtimeError}/>
@@ -100,6 +103,7 @@ function App(){
     {page&&<div className="pagination"><button disabled={offset===0} onClick={()=>setOffset(x=>Math.max(0,x-page.limit))}>‹ Previous</button><span>{Math.floor(offset/page.limit)+1} / {Math.max(1,Math.ceil(page.total/page.limit))}</span><button disabled={offset+page.limit>=page.total} onClick={()=>setOffset(x=>x+page.limit)}>Next ›</button></div>}
     </section><aside>{profile&&<RatingPanel profile={profile} selectSkill={selectSkill} selectSide={selectSide}/>}{profile?.insights&&<InsightCards data={profile.insights} total={profile.plays}/>}</aside></div>
     <footer>{profile&&<span title={`Last published local snapshot. ${count(profile.metadata_coverage)} of ${count(profile.plays)} plays have native MSD metadata.`}>Last updated {new Date(profile.published_at).toLocaleString()} · Local snapshot</span>}</footer></>}</main>
+    {regularOpen&&<RegularRating revision={revision} onClose={()=>setRegularOpen(false)} onBrowse={()=>{setRegularOpen(false);browseSide("rc")}} onOpen={p=>{setRegularOpen(false);void openScore(p,{tab:"dan",skill:"Overall",side:"rc"})}}/>}
     {(detail||chart)&&<ChartDetail key={detailContext.tab+":"+(detail?.library_id??chart?.chart_id??detail?.score_key)} play={detail} chart={chart} context={detailContext} player={profile?.name} error={detailError} onClose={()=>{setDetail(null);setChart(null)}} onSelect={p=>void openScore(p,detailContext)}/> }</ArtPreferences.Provider>
   </>
 }

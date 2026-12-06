@@ -598,3 +598,13 @@ history retain all scores. Each play tab and
 the chart library persist validated search, sort direction and applicable
 filters in local webview storage. Pagination resets to the first page when
 switching tabs or filters; no score or calculation cache is modified.
+
+### Regular Dan rating drill-down
+
+Click Regular Dan in Skill rating to open a modal with the four Rice skillset
+ratings and their counted windows. Each skill uses the actual published
+calculated rating's window_score_keys (up to 20), not the general Dan feed,
+chronological marginal gains, or a guessed tile filter. The query checks
+selected-side membership and the calculated mean. Verified credential floors
+remain separate and can link to the corresponding score. No replay processing
+or publication changes; compatible with existing desktop UI revision 7.

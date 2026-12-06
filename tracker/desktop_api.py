@@ -353,6 +353,47 @@ def query_plays(db,args):
         result=db.execute("SELECT p.payload"+base+" ORDER BY "+col+" IS NULL,"+col+" "+direction+",p.score_key LIMIT ? OFFSET ?",values+[limit,offset])
     return {"items":[json.loads(r[0]) for r in result],"total":total,"limit":limit,"offset":offset}
 
+def regular_rating_details(db,args):
+    """Read the exact counted windows from the published aggregation.
+
+    Do not infer membership from ordinary Dan plays or recalculate replays.
+    A credential floor can exceed the calculated window; keep them separate.
+    """
+    axes=("jack","tech","speed","stamina")
+    axis=args.get("skill")
+    if axis is not None and axis not in axes:raise ValueError("Invalid Regular Dan skill")
+    row=db.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
+    if row is None:raise ValueError("No published desktop profile")
+    profile=json.loads(row[0]);rc=(profile.get("calculated_ratings") or {}).get("rc") or {}
+    ratings=profile.get("final_ratings") or {};skills=rc.get("skillsets") or {}
+    def summary(k):
+        v=skills.get(k) or {};keys=v.get("window_score_keys") or []
+        return {"skill":k,"rating":ratings.get(k),"unique_clears":v.get("unique_clears"),
+                "primary_clears":(rc.get("primary_counts") or {}).get(k,0),
+                "counted":len(keys),"ignored_strays":v.get("ignored_strays",0)}
+    result={"name":profile.get("name"),"rating":ratings.get("rice"),
+            "headline_method":rc.get("headline_method"),"skills":[summary(k) for k in axes],
+            "skill":axis,"items":[]}
+    if axis is None:return result
+    v=skills.get(axis) or {};keys=v.get("window_score_keys") or []
+    if (not isinstance(keys,list) or len(keys)>20 or
+        any(not isinstance(k,str) for k in keys) or len(set(keys))!=len(keys)):
+        raise ValueError("Invalid published Regular Dan window")
+    if not keys:return result
+    rows=db.execute("SELECT score_key,payload FROM plays WHERE score_key IN ("+
+                    ",".join("?" for _ in keys)+")",keys)
+    plays={k:json.loads(payload) for k,payload in rows}
+    for k in keys:
+        p=plays.get(k)
+        if not p or p.get("score_key")!=k or "rc" not in p.get("selected_sides",[]) or axis not in p.get("dan_tiles",[]) or finite(p.get("rc")) is None:
+            raise ValueError("Published Regular Dan window differs from score data")
+        result["items"].append(p)
+    from .player_dan import jsround,js_sum
+    if jsround(js_sum(p["rc"] for p in result["items"])/len(keys)*100)/100!=v.get("raw_dan"):
+        raise ValueError("Published Regular Dan window does not reproduce calculated rating")
+    return result
+
+
 def dispatch(path,command,args):
     if not isinstance(args,dict):raise ValueError("Arguments must be an object")
     with readonly(path,check=True) as db:
@@ -379,6 +420,7 @@ def dispatch(path,command,args):
                 score=db.execute("SELECT payload FROM plays WHERE score_key=?",(item["score_key"],)).fetchone()
                 item["play"]=json.loads(score[0]) if score else None
             return result
+        if command=="regular_rating":return regular_rating_details(db,args)
         if command=="plays":return query_plays(db,args)
         if command=="charts":return library_query(db,args)
         if command=="history":return history_query(db,args)
