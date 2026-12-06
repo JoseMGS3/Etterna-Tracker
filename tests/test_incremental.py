@@ -16,6 +16,53 @@ def fake_parser(p,token,isolated):
                          "format":p.suffix[1:],"difficulties":[]}
 
 class IncrementalTests(unittest.TestCase):
+    def test_presentation_namespace_does_not_invalidate_calculations(self):
+        from tracker.cache_namespace import backend_namespace,script_namespace,credential_namespace,PRESENTATION_PY
+        with TemporaryDirectory() as d:
+            base=Path(d)/"tracker";base.mkdir()
+            scripts=Path(d)/"scripts";scripts.mkdir()
+            (base/"replay_judge.py").write_text("version=1")
+            (base/"verified_clear_catalog.json").write_text("{}")
+            (scripts/"replay-judge.mjs").write_text("v1")
+            code=backend_namespace(base);js=script_namespace(scripts)
+            credential=credential_namespace(base)
+            for name in PRESENTATION_PY:
+                (base/name).write_text("ui=1")
+            (scripts/"desktop-dan-plot.mjs").write_text("plot")
+            self.assertEqual(backend_namespace(base),code)
+            self.assertEqual(script_namespace(scripts),js)
+            self.assertEqual(credential_namespace(base),credential)
+            (base/"desktop_api.py").write_text("ui=2")
+            self.assertEqual(backend_namespace(base),code)
+            (base/"verified_clear_catalog.json").write_text('{"version":2}')
+            self.assertEqual(backend_namespace(base),code)
+            self.assertNotEqual(credential_namespace(base),credential)
+            (base/"replay_judge.py").write_text("version=2")
+            self.assertNotEqual(backend_namespace(base),code)
+            new=backend_namespace(base)
+            # A new desktop-prefixed file is not automatically excluded.
+            (base/"desktop_future_calculation.py").write_text("new=1")
+            self.assertNotEqual(backend_namespace(base),new)
+            (scripts/"replay-judge.mjs").write_text("v2")
+            self.assertNotEqual(script_namespace(scripts),js)
+
+    def test_calculation_modules_do_not_import_excluded_presentation(self):
+        import ast
+        from tracker.cache_namespace import PRESENTATION_PY
+        base=Path(__file__).resolve().parents[1]/"tracker"
+        excluded={Path(p).stem for p in PRESENTATION_PY}
+        for p in base.rglob("*.py"):
+            # Runtime orchestrates the UI publication, not score calculation.
+            if p.relative_to(base).as_posix() in PRESENTATION_PY or p.name=="desktop_runtime.py":
+                continue
+            for node in ast.walk(ast.parse(p.read_text(encoding="utf-8-sig"),filename=str(p))):
+                names=[]
+                if isinstance(node,ast.Import):
+                    names=[alias.name.split(".")[-1] for alias in node.names]
+                elif isinstance(node,ast.ImportFrom):
+                    names=[(node.module or "").split(".")[-1]]+[alias.name for alias in node.names]
+                self.assertFalse(excluded.intersection(names),f"{p.name} imports excluded presentation: {names}")
+
     def test_unrelated_database_not_modified(self):
         with TemporaryDirectory() as d:
             path=Path(d)/"other.db"

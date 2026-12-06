@@ -18,7 +18,8 @@ import sys
 import time
 
 from .incremental_store import Store,digest,file_hash,stat_token,changes,canonical_path,io_path
-from .incremental_index import discover,scan,native_hints,namespace
+from .incremental_index import discover,scan,native_hints
+from .cache_namespace import backend_namespace,script_namespace
 from .__main__ import import_profile
 from .charts import build_index
 from .profile import discover_profiles
@@ -44,8 +45,7 @@ def dependencies(a):
     upstream=subprocess.check_output(["git","-C",str(a.upstream),"rev-parse",UPSTREAM_REV+"^{tree}"]).decode().strip()
     theory=os.environ.get("MANIAHUB_THEORETICAL_RATE_ENGINE")
     theory=Path(theory).resolve() if theory else None
-    scripts=Path(__file__).resolve().parents[1]/"scripts"
-    return {"root":str(a.root),"code":namespace(),"scripts":digest([(p.name,file_hash(p)) for p in sorted(scripts.glob("*.mjs"))]),
+    return {"root":str(a.root),"code":backend_namespace(),"scripts":script_namespace(),
             "python":sys.version,"upstream":upstream,"engine":file_hash(a.engine),
             "node":file_hash(node),"node_version":subprocess.check_output([str(node),"--version"]).decode().strip(),
             "cache":file_hash(cache),"cache_wal":optional_hash(Path(str(cache)+"-wal")),

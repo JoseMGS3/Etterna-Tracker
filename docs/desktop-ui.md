@@ -538,3 +538,16 @@ then newer date and stable ScoreKey. Other tabs, Dan sorting and history
 are unchanged. The simulated judgment canvas and SVG now share the same
 760x200 display aspect and coordinate space. Marker edges stay inside the
 plot (including misses); actual timing and judgment values are unchanged.
+
+### 6L.3.1 — isolate presentation-only changes from calculation caches
+
+The new backend namespace excludes an explicit, reviewed list of desktop
+presentation modules and the display-only trace script. All other Python
+modules and scripts remain conservatively included, including runtime,
+snapshot capture, scoring, aggregation and credential policy. The credential
+namespace additionally binds the packaged reference catalog; existing exact
+reference identity keys remain. Unknown modules are included by default.
+The independent inventory namespace and engine request cache are untouched.
+Expect a one-time checkpoint/credential matching cache rebuild on upgrading;
+subsequent presentation-only changes do not invalidate these namespaces.
+This is not yet independent invalidation of every calculation subsystem.

@@ -514,12 +514,12 @@ def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None,negativ
     negative=None
     if negative_store is not None:
         from .credential_no_match import NoMatchCache
-        from .incremental_index import namespace
+        from .cache_namespace import credential_namespace
         # Records carry the locked source SHA; include exact note data as
         # well so direct callers with an altered reference cannot hit.
         reference_identity=[(fp,e,ref.notes,ref.od,ref.hp,ref.format,ref.beatmap_id)
                             for fp,items in sorted(refs.items()) for e,ref in items]
-        negative=NoMatchCache(negative_store,namespace(),"registry",reference_identity)
+        negative=NoMatchCache(negative_store,credential_namespace(),"registry",reference_identity)
     for key,t in eligible.items():
         try:
             validate_trial(t)

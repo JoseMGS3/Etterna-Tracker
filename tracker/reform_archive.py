@@ -131,7 +131,8 @@ def evaluate(a,*,live_report=None):
     inventory=getattr(a,"inventory_store",None)
     wanted={t["file_sha256"] for t in eligible.values()}
     if inventory is not None:
-        from .incremental_index import indexed_sources,namespace
+        from .incremental_index import indexed_sources
+        from .cache_namespace import credential_namespace
         from .incremental_store import digest as key_digest
         source_provider=getattr(a,"source_provider",None)
         if source_provider is not None:
@@ -139,7 +140,7 @@ def evaluate(a,*,live_report=None):
         else:
             found,scan=indexed_sources(inventory,roots,wanted,
                 workers=getattr(a,"index_workers",2),quick=getattr(a,"quick_inventory",False))
-        matcher_namespace=namespace()
+        matcher_namespace=credential_namespace()
         refs_by_id={e["reference_id"]:(e,ref) for group in by_fp.values() for e,ref in group}
     else:
         found,scan=find_sources(roots,wanted)
