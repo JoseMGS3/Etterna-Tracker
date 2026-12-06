@@ -1,6 +1,6 @@
 import React, {useEffect,useState} from "react";
 import {createRoot} from "react-dom/client";
-import {getProfile,getPlays,getScore,skills,runtimeStatus,updateProfile} from "./api";
+import {getProfile,getPlays,getScore,skills,runtimeStatus,updateProfile,setQueryPublication,invalidateQueries} from "./api";
 import type {RuntimeStatus} from "./api";
 import {SettingsPage,UpdateStrip} from "./settings";
 import type {Profile,Play,Page,Tab,Sort,Skill,Side,Chart} from "./api";
@@ -66,10 +66,22 @@ function App(){
   const [profile,setProfile]=useState<Profile|null>(null),[profileError,setProfileError]=useState("");
   const [revision,setRevision]=useState(0);
   const [runtime,setRuntime]=useState<RuntimeStatus|null>(null),[runtimeError,setRuntimeError]=useState("");
-  const publication=React.useRef<string|null>(null);
-  async function pollRuntime(){try{const x=await runtimeStatus();const stamp=x.published?.published_at??null;if(publication.current!==stamp){publication.current=stamp;setRevision(n=>n+1)}setRuntime(x);setRuntimeError("")}catch(e){setRuntimeError(errorText(e))}}
+  const publication=React.useRef<string|null>(null),pollSequence=React.useRef(0);
+  async function pollRuntime(){
+    const sequence=++pollSequence.current;
+    try{
+      const x=await runtimeStatus();if(sequence!==pollSequence.current)return;
+      const stamp=x.published?JSON.stringify([x.published.published_at,x.published.profile_sha256,x.published.native_profile]):null;
+      setQueryPublication(x.busy?null:stamp);
+      if(publication.current!==stamp){publication.current=stamp;setRevision(n=>n+1)}
+      setRuntime(old=>{
+        const comparable=(v:RuntimeStatus|null)=>v?JSON.stringify({...v,monitor:v.monitor?{...v.monitor,checked_at:undefined}:undefined}):"";
+        return comparable(old)===comparable(x)?old:x
+      });setRuntimeError("")
+    }catch(e){if(sequence===pollSequence.current){invalidateQueries();setRuntimeError(errorText(e))}}
+  }
   useEffect(()=>{let active=true,busy=false;async function poll(){if(!active||busy)return;busy=true;try{await pollRuntime()}finally{busy=false}}void poll();const t=window.setInterval(()=>void poll(),2000);return()=>{active=false;window.clearInterval(t)}},[]);
-  async function reload(){try{const result=await updateProfile();if(!result.accepted)setRuntimeError(result.reason??"Update unavailable");await pollRuntime()}catch(e){setRuntimeError(errorText(e))}}
+  async function reload(){try{const result=await updateProfile();await pollRuntime();if(!result.accepted)setRuntimeError(result.reason??"Update unavailable")}catch(e){setRuntimeError(errorText(e))}}
   const [tab,setTab]=useState<Tab>("tracked"),[filters,setFilters]=useState(()=>playFilters(readFilters(PLAY_KEY)));
   const {sort,direction,skill,side,query}=filters[tab];
   const [offset,setOffset]=useState(0),[page,setPage]=useState<Page|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState("");
@@ -84,7 +96,7 @@ function App(){
   const detailRequest=React.useRef(0);
   const [screen,setScreen]=useState<"stats"|"charts"|"progression"|"clears"|"settings">("stats"),[chart,setChart]=useState<Chart|null>(null),[detailContext,setDetailContext]=useState<DetailContext>({tab:"tracked",skill:"Overall",side:"rc"});
   useEffect(()=>{let active=true;setProfileError("");getProfile().then(x=>{if(active){if(x.ui_revision!==7){setProfileError("Desktop data needs preparation. Use Settings and Reload.");setProfile(null)}else setProfile(x)}},e=>{if(active)setProfileError(errorText(e))});return()=>{active=false}},[revision]);
-  useEffect(()=>{let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,limit:30,offset}).then(x=>{if(active)setPage(x)},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id)}},[tab,sort,direction,skill,side,query,offset,revision]);
+  useEffect(()=>{if(screen!=="stats")return;let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,limit:30,offset}).then(x=>{if(active)setPage(x)},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id)}},[screen,tab,sort,direction,skill,side,query,offset,revision]);
   function changeTab(next:Tab){setTab(next);setOffset(0)}
   function selectSkill(s:Skill){changeTab("rated");updateFilter({skill:s,sort:"ssr"},"rated")}
   function browseSide(s:Side){changeTab("dan");updateFilter({side:s,sort:"dan"},"dan")}
@@ -111,8 +123,9 @@ function App(){
     setDetailHistory(old=>[...old,{play:detail,chart}]);void openScore(p,detailContext,true)
   }
   useEffect(()=>{debugLog("Navigation",{screen,tab,sort,direction,skill,side})},[screen,tab,sort,direction,skill,side]);
+  const artPrefs=React.useMemo(()=>({small:runtime?.preferences.thumbnails??true,large:runtime?.preferences.backgrounds??true,revision}),[runtime?.preferences.thumbnails,runtime?.preferences.backgrounds,revision]);
   return <><header className="nav"><div className="brand"><span className="logo">▥</span>Etterna-Tracker</div><button className={screen==="stats"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("stats")}>my stats</button><button className={screen==="charts"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("charts")}>charts</button><button className={screen==="progression"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("progression")}>progression</button><button className={screen==="clears"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("clears")}>clears</button><button className={screen==="settings"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("settings")} aria-label="Settings">⚙</button><button disabled={runtime?.busy} onClick={()=>void reload()} title="Check and update local profile">{runtime?.busy?"Updating…":"↻ Reload"}</button></header><UpdateStrip status={runtime} error={runtimeError}/>
-    <ArtPreferences.Provider value={{small:runtime?.preferences.thumbnails??true,large:runtime?.preferences.backgrounds??true,revision}}><main>{screen==="settings"?<SettingsPage status={runtime} onSaved={()=>void pollRuntime()}/>:screen==="clears"?<ClearsPage revision={revision} onOpen={p=>void openScore(p,{tab:"tracked",skill:"Overall",side:"rc"})}/>:screen==="progression"?<ProgressionPage revision={revision} onOpen={p=>void openScore(p,{tab:"tracked",skill:"Overall",side:"rc"})}/>:screen==="charts"?<ChartLibrary onOpen={openChart} revision={revision}/>:<><h1>my stats</h1>
+    <ArtPreferences.Provider value={artPrefs}><main>{screen==="settings"?<SettingsPage status={runtime} onSaved={()=>void pollRuntime()}/>:screen==="clears"?<ClearsPage revision={revision} onOpen={p=>void openScore(p,{tab:"tracked",skill:"Overall",side:"rc"})}/>:screen==="progression"?<ProgressionPage revision={revision} onOpen={p=>void openScore(p,{tab:"tracked",skill:"Overall",side:"rc"})}/>:screen==="charts"?<ChartLibrary onOpen={openChart} revision={revision}/>:<><h1>my stats</h1>
     {profileError?<section className="panel error">{profileError}<p>Configure your installation in Settings, then Reload.</p></section>:!profile?<section className="panel">Loading local profile…</section>:<section className="profile"><div className="avatar">{profile.avatar?<img src={profile.avatar} alt="Etterna profile avatar"/>:"▥"}</div><div className="profile-name"><h2>{profile.name}</h2><small>Etterna · 4K · local profile</small></div><div className="header-stat"><b>{count(profile.plays)}</b><small>plays</small></div><div className="header-stat"><b>{count(profile.active_days)}</b><small>active days</small></div><div className="header-stat"><b>{count(profile.selected_scores)}</b><small>Dan clears</small></div><div className="profile-footer"><div className="header-stat" title={profile.best_day??"No dated plays"}><b>{count(profile.best_day_plays??0)}</b><small>Best day · {profile.best_day??"—"}</small></div><div className="header-stat" title={[profile.streak_start,profile.streak_end].filter(Boolean).join(" – ")}><b>{count(profile.longest_streak??0)}d</b><small>Longest streak</small></div></div></section>}
     <div className="layout"><section className="feed"><div className="tabs" role="tablist" aria-label="Plays">{tabs.map(([id,label])=><button key={id} role="tab" aria-selected={tab===id} className={tab===id?"active":""} onClick={()=>changeTab(id)}>{label}</button>)}</div>
     <div className="controls">

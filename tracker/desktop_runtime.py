@@ -428,6 +428,17 @@ class Controller:
             self.attempted=token;self.initial=False
             self.note("updating","Update started",trigger=trigger)
             return {"accepted":True}
+    def recover_interrupted(self):
+        """Persist an interrupted status only with the update lock held."""
+        if self.child is not None and self.child.poll() is None:return False
+        if (read_json(status_path(self.db),{}) or {}).get("state")!="running":return False
+        try:
+            with exclusive(update_lock(self.db)):
+                s=read_json(status_path(self.db),{}) or {}
+                if s.get("state")!="running":return False
+                atomic_json(status_path(self.db),dict(s,state="error",stage="Interrupted update; retry",error="Previous update did not finish",finished=now(),done=None,total=None))
+        except RuntimeError:return False
+        return True
     def tick(self):
         with self.guard:
             c=settings(self.db);token=profile_token(c)
@@ -449,6 +460,8 @@ class Controller:
                     # Recompare the latest stable native bytes with the publication.
                     self.attempted=None
                     self.note("current","Update process completed; checking latest saved profile")
+            if self.recover_interrupted():
+                self.note("failed","Interrupted update recovered; previous publication retained")
             if token!=self.last_token:
                 self.last_token=token;self.stable=0;self.retry_at=0.
             else:self.stable+=1

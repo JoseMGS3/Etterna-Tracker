@@ -442,3 +442,32 @@ class DesktopReadModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):contributions(inputs,"native","rice","2026-01-01","2026-01-03")
 
 if __name__=="__main__":unittest.main()
+
+
+class RankedQueryRegressionTests(unittest.TestCase):
+    def test_narrow_ranked_page_matches_original_sql(self):
+        from tracker.desktop_api import query_plays
+        import random
+        rng=random.Random(614)
+        with sqlite3.connect(":memory:") as db:
+            db.executescript(SCHEMA)
+            for i in range(100):
+                key=f"S{i:03}";chart=f"X{i%9}";rate=rng.choice([1.,1.1,1.2])
+                ssr=rng.choice([None,20.,21.,22.]);rc=rng.choice([None,10.,11.])
+                ln=rng.choice([None,8.,9.]);dan=max((x for x in (rc,ln) if x is not None),default=None)
+                wife=rng.choice([.98,.99]);date=f"2026-01-{rng.randint(1,5):02}"
+                row=(key,chart,"Map",None,None,None,None,date,rate,wife,25.,ssr,"Stream",rc,ln,dan,int(rc is not None),int(ln is not None),"simulated",0,"map",json.dumps({"score_key":key,"audit":"x"*3000}))
+                db.execute("INSERT INTO plays VALUES("+",".join("?" for _ in row)+")",row)
+                if ssr is not None:db.execute("INSERT INTO skill_scores VALUES(?,?,?)",("Stream",key,ssr+1))
+            for tab,sort,side in [("top","ssr","rc"),("top","dan","rc"),("rated","ssr","rc"),("rated","date","rc"),("dan","dan","rc"),("dan","dan","ln"),("dan","date","ln")]:
+                metric={"top":"p."+sort,"rated":"ss.ssr","dan":"p."+side}[tab]
+                join=" JOIN skill_scores ss ON ss.score_key=p.score_key AND ss.skill='Stream'" if tab=="rated" else ""
+                where="p."+sort+" IS NOT NULL" if tab=="top" else "p.has_"+side+"=1" if tab=="dan" else "p.dominant='Stream'"
+                old="WITH ranked AS (SELECT p.*,"+metric+" AS ranking_metric,ROW_NUMBER() OVER(PARTITION BY p.chart_key,p.rate ORDER BY "+metric+" DESC,p.wife DESC,p.date_time DESC,p.score_key ASC) AS rank_in_chart FROM plays p"+join+" WHERE "+where+")"
+                order="ranking_metric" if sort!="date" else "date_time"
+                total=db.execute(old+" SELECT count(*) FROM ranked WHERE rank_in_chart=1").fetchone()[0]
+                for direction in ("asc","desc"):
+                    for offset in (0,3,1000):
+                        expected=[json.loads(r[0]) for r in db.execute(old+" SELECT payload FROM ranked WHERE rank_in_chart=1 ORDER BY "+order+" IS NULL,"+order+" "+direction+",score_key LIMIT 5 OFFSET ?",(offset,))]
+                        result=query_plays(db,dict(tab=tab,sort=sort,side=side,skill="Stream",direction=direction,limit=5,offset=offset))
+                        self.assertEqual((result["total"],result["items"]),(total,expected))

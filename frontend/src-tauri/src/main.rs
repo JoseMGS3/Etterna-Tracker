@@ -71,10 +71,14 @@ impl Backend {
         if !allowed || !args.is_object() {
             return Err("Unsupported desktop query".into());
         }
-        let request = json!({"command": command, "args": args}).to_string();
+        let request = json!({"command": &command, "args": args}).to_string();
         if request.len() > 32768 {
             return Err("Request too large".into());
         }
+        // A disconnected worker can be restarted once for read-only requests.
+        // Never replay save/update: their result may have been lost after a side effect.
+        let retry_safe = !runtime || matches!(command.as_str(), "status" | "settings" | "discover");
+        for attempt in 0..=1 {
         if runtime { if self.runtime.is_none() { self.runtime=Some(self.start(true)?); } }
         else if self.worker.is_none() { self.worker=Some(self.start(false)?); }
         let slot=if runtime { &mut self.runtime } else { &mut self.worker };
@@ -90,14 +94,16 @@ impl Backend {
             serde_json::from_str(&response).map_err(|e| format!("Invalid worker response: {e}"))
         })();
         match exchange {
-            Ok(response) if response["ok"] == true => Ok(response["data"].clone()),
-            Ok(response) => Err(response["error"].as_str().unwrap_or("Unknown backend error").into()),
+            Ok(response) if response["ok"] == true => return Ok(response["data"].clone()),
+            Ok(response) if response["ok"] == false => return Err(response["error"].as_str().unwrap_or("Unknown backend error").into()),
+            Ok(_) => { *slot = None; if !retry_safe || attempt==1 { return Err("Invalid worker response envelope".into()); } },
             Err(e) => {
-                // Drop the failed process. Next query starts a fresh worker.
                 *slot = None;
-                Err(e)
+                if !retry_safe || attempt==1 { return Err(e); }
             }
         }
+        }
+        Err("Worker recovery exhausted".into())
     }
 }
 

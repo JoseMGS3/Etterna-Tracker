@@ -197,3 +197,21 @@ class RuntimeTests(unittest.TestCase):
                 controller.tick()
                 self.assertTrue(controller.monitor["queued"])
 if __name__=="__main__":unittest.main()
+
+
+class InterruptedPublicationTests(unittest.TestCase):
+    def test_recovery_never_writes_while_update_lock_held(self):
+        from tracker.desktop_runtime import Controller,status_path,read_json
+        with tempfile.TemporaryDirectory() as tmp:
+            db=Path(tmp)/"desktop.db";db.write_bytes(b"published bytes")
+            bootstrap(db,{})
+            original={"state":"running","stage":"Processing scores","done":4,"total":10}
+            atomic_json(status_path(db),original)
+            controller=Controller(db,start_thread=False)
+            with exclusive(update_lock(db)):
+                self.assertFalse(controller.recover_interrupted())
+                self.assertEqual(read_json(status_path(db)),original)
+            self.assertTrue(controller.recover_interrupted())
+            self.assertEqual(read_json(status_path(db))["state"],"error")
+            self.assertFalse(controller.recover_interrupted())
+            self.assertEqual(db.read_bytes(),b"published bytes")

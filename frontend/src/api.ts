@@ -1,8 +1,17 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
-import {debugRequest,debugResponse} from "./debug-log";
+import {debugRequest,debugResponse,debugLog} from "./debug-log";
+import {QueryCache} from "./query-cache";
+const queryCache=new QueryCache();
+export function setQueryPublication(stamp:string|null){queryCache.publication(stamp)}
+export function invalidateQueries(){queryCache.publication(null);queryCache.clear()}
 async function invoke<T>(channel:string,payload:{command:string;args:Record<string,unknown>|object}):Promise<T>{
  const ticket=debugRequest(payload.command,payload.args as Record<string,unknown>);
- try{const result=await tauriInvoke<T>(channel,payload);debugResponse(ticket,result);return result}
+ try{
+  if(channel==="desktop_runtime"&&(payload.command==="save"||payload.command==="update"))invalidateQueries();
+  const load=()=>tauriInvoke<T>(channel,payload);
+  const result=await (channel==="desktop_query"?queryCache.run(payload.command,payload.args,load,kind=>debugLog("Query cache "+kind,{command:payload.command})):load());
+  debugResponse(ticket,result);return result
+ }
  catch(e){debugResponse(ticket,null,e);throw e}
 }
 export const skills = ["Overall","Stream","Jumpstream","Handstream","Stamina","JackSpeed","Chordjack","Technical"] as const;

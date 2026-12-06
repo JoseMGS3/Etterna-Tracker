@@ -633,3 +633,44 @@ data are not logged. Score status, identifiers, internal audit details and
 update timing details are hidden in normal mode; game metrics and functional
 error messages remain visible. No rating or accreditation policy changes.
 Native console appearance and lifecycle require Windows validation.
+
+### 6L.4 — Desktop query and UI performance (first pass)
+
+Ranked play pages count exact chart/rate groups without a window sort and
+rank narrow keys before retrieving the page's JSON payloads. Existing ranking,
+tie-breaks, filters, pagination and read transaction are retained. A bounded
+frontend snapshot cache (64 entries, approximately 8 MiB UTF-16 serialized
+size, 15-second TTL) coalesces identical concurrent read queries and discards
+entries on publication identity changes, updates, failed status polling and
+settings changes. Live judgments, artwork, profile/avatar and runtime commands
+are excluded. It does not persist to disk. Polling retains the existing two-second
+cadence; unchanged displayed status and artwork preferences retain identity.
+Inactive score feeds do not fetch; library pagination no longer waits for a
+search debounce when search is empty. Artwork memory has a 12 MiB approximate
+encoded-string budget in addition to its existing 40-entry cap; decoded image
+memory is not measured. Debug logs identify cache hits and joined requests.
+No measured latency or resource improvement is claimed yet.
+
+### 6L.5 — Worker and interrupted-update recovery (first pass)
+
+The Rust bridge retries a disconnected or malformed worker response once for
+read queries only. Runtime save and update are never automatically replayed.
+Backend application errors remain visible, and a hanging worker is not yet
+handled by a timeout. The controller persists an interrupted running status
+only after obtaining the update lock; it does not delete locks, rebuild data,
+or change the previous publication. Normal update policy remains in force.
+
+### 6L.6 — Regression gates (first pass)
+
+CI runs snapshot-cache invalidation, failure, eviction and in-flight tests;
+ranked query equivalence against the original full-row SQL; locked interruption
+recovery and existing desktop tests, plus Dan/player-Dan/hybrid-credit suites.
+Full Windows/native engine parity and representative local performance
+benchmarks remain required. Runtime changes may trigger the existing
+conservative calculation namespace rebuild once on upgrade.
+
+Use `python scripts/desktop_benchmark.py --samples 15` with the existing
+published desktop database and no concurrent update. This reports first-call,
+median and p95 backend dispatch time; it does not measure WebView rendering,
+IPC, decoded image memory or end-to-end interactions. Compare the same
+publication and hardware. Debug mode provides separate IPC observations.

@@ -26,6 +26,9 @@ jobs:
       - run: python -m unittest discover -s tests -p test_reform_archive.py -v
       - run: python -m unittest discover -s tests -p test_desktop_judgments.py -v
       - run: python -m unittest discover -s tests -p test_desktop_dan_plot.py -v
+      - run: python -m unittest discover -s tests -p test_player_dan.py -v
+      - run: python -m unittest discover -s tests -p test_hybrid_credit.py -v
+      - run: python -m unittest discover -s tests -p test_dan.py -v
   desktop:
     runs-on: windows-latest
     steps:
@@ -36,7 +39,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm install --no-audit --no-fund
         working-directory: frontend
-      - run: node --experimental-strip-types --test tests/dan-plot-geometry.test.mjs tests/list-filters.test.mjs tests/debug-log.test.mjs
+      - run: node --experimental-strip-types --test tests/dan-plot-geometry.test.mjs tests/list-filters.test.mjs tests/debug-log.test.mjs tests/query-cache.test.mjs
         working-directory: frontend
       - run: npm run build
         working-directory: frontend

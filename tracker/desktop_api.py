@@ -342,12 +342,16 @@ def query_plays(db,args):
         # metric even in date order. The side is validated above.
         metric="ss.ssr" if tab=="rated" else "p."+side if tab=="dan" else col
         order="p.ranking_metric" if sort in ("ssr","dan") else col
-        ranked=("WITH ranked AS (SELECT p.*,"+metric+" AS ranking_metric,"
+        ranked=("WITH ranked AS (SELECT p.score_key,p.date_time,"+metric+" AS ranking_metric,"
                 "ROW_NUMBER() OVER (PARTITION BY p.chart_key,p.rate ORDER BY "
                 +metric+" DESC,p.wife DESC,p.date_time DESC,p.score_key ASC) AS rank_in_chart"+base+")")
         best=" FROM ranked p WHERE p.rank_in_chart=1"
-        total=db.execute(ranked+" SELECT count(*)"+best,values).fetchone()[0]
-        result=db.execute(ranked+" SELECT p.payload"+best+" ORDER BY "+order+" IS NULL,"+order+" "+direction+",p.score_key LIMIT ? OFFSET ?",values+[limit,offset])
+        # Count exact groups without ranking or carrying large JSON payloads.
+        total=db.execute("SELECT count(*) FROM (SELECT p.chart_key,p.rate"+base+" GROUP BY p.chart_key,p.rate)",values).fetchone()[0]
+        # Only materialize ranking keys; fetch payloads after page selection.
+        order_by=order+" IS NULL,"+order+" "+direction+",p.score_key"
+        page_sql=ranked+", page AS (SELECT p.score_key,p.date_time,p.ranking_metric"+best+" ORDER BY "+order_by+" LIMIT ? OFFSET ?)"
+        result=db.execute(page_sql+" SELECT original.payload FROM page p JOIN plays original ON original.score_key=p.score_key ORDER BY "+order_by,values+[limit,offset])
     else:
         total=db.execute("SELECT count(*)"+base,values).fetchone()[0]
         result=db.execute("SELECT p.payload"+base+" ORDER BY "+col+" IS NULL,"+col+" "+direction+",p.score_key LIMIT ? OFFSET ?",values+[limit,offset])

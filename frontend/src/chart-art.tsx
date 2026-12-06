@@ -3,6 +3,14 @@ export const ArtPreferences=createContext({small:true,large:true,revision:0});
 import {getArt} from "./api";
 type Size="small"|"large";
 const memory=new Map<string,string>();
+const MAX_MEMORY=12*1024*1024;
+let memoryBytes=0;
+function remember(key:string,value:string){
+ const size=value.length*2;if(size>MAX_MEMORY)return;
+ const previous=memory.get(key);if(previous!==undefined){memoryBytes-=previous.length*2;memory.delete(key)}
+ memory.set(key,value);memoryBytes+=size;
+ while(memory.size>40||memoryBytes>MAX_MEMORY){const first=memory.keys().next().value;if(first===undefined)break;memoryBytes-=memory.get(first)!.length*2;memory.delete(first)}
+}
 const inflight=new Map<string,Promise<string|null>>();
 let running=0;
 const queue:Array<()=>void>=[];
@@ -12,7 +20,7 @@ function load(id:string,size:Size,revision:number){
   if(cached){memory.delete(key);memory.set(key,cached);return Promise.resolve(cached)}
   const existing=inflight.get(key);if(existing)return existing;
   const promise=new Promise<string|null>(resolve=>{
-    queue.push(()=>{getArt(id,size).then(value=>{if(value){memory.set(key,value);while(memory.size>40){const first=memory.keys().next().value;if(first)memory.delete(first);else break}}resolve(value)},()=>resolve(null)).finally(()=>{running--;inflight.delete(key);pump()})});pump();
+    queue.push(()=>{getArt(id,size).then(value=>{if(value)remember(key,value);resolve(value)},()=>resolve(null)).finally(()=>{running--;inflight.delete(key);pump()})});pump();
   });inflight.set(key,promise);return promise;
 }
 export function ChartArt({id,size,className=""}:{id?:string|null;size:Size;className?:string}){
