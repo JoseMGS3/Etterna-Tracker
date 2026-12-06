@@ -1,0 +1,44 @@
+name: Phase 6 desktop UI
+on:
+  push:
+    branches: [feat/desktop-ui]
+    paths: ['frontend/**', 'tracker/desktop_api.py', 'tracker/desktop_publish.py', 'tests/test_desktop_publish.py', 'tracker/profile_view.py', 'tests/test_verified_clears.py', 'tracker/incremental.py', 'tracker/cache_namespace.py', 'tracker/incremental_credentials.py', 'tracker/reform_archive.py', 'tracker/verified_clears.py', 'tracker/credential_no_match.py', 'tests/test_credential_no_match.py', 'tests/test_incremental.py', 'tracker/incremental_fast.py', 'tests/test_incremental_fast.py', 'tracker/desktop_snapshot.py', 'tracker/desktop_dan_plot.py', 'scripts/desktop-dan-plot.mjs', 'tests/test_desktop_dan_plot.py', 'tracker/desktop_judgments.py', 'tests/test_desktop_judgments.py', 'tracker/desktop_runtime.py', 'tracker/desktop_charts.py', 'tests/test_desktop_runtime.py', 'tracker/desktop_progression.py', 'tracker/desktop_clears.py', 'tracker/desktop_contributions.py', 'tracker/desktop_presentation.py', 'scripts/desktop_dev.py', 'tests/test_desktop_api.py', '.github/workflows/desktop-ui.yml']
+  pull_request:
+    paths: ['frontend/**', 'tracker/desktop_api.py', 'tracker/desktop_publish.py', 'tests/test_desktop_publish.py', 'tracker/profile_view.py', 'tests/test_verified_clears.py', 'tracker/incremental.py', 'tracker/cache_namespace.py', 'tracker/incremental_credentials.py', 'tracker/reform_archive.py', 'tracker/verified_clears.py', 'tracker/credential_no_match.py', 'tests/test_credential_no_match.py', 'tests/test_incremental.py', 'tracker/incremental_fast.py', 'tests/test_incremental_fast.py', 'tracker/desktop_snapshot.py', 'tracker/desktop_dan_plot.py', 'scripts/desktop-dan-plot.mjs', 'tests/test_desktop_dan_plot.py', 'tracker/desktop_judgments.py', 'tests/test_desktop_judgments.py', 'tracker/desktop_runtime.py', 'tracker/desktop_charts.py', 'tests/test_desktop_runtime.py', 'tracker/desktop_progression.py', 'tracker/desktop_clears.py', 'tracker/desktop_contributions.py', 'tracker/desktop_presentation.py', 'scripts/desktop_dev.py', 'tests/test_desktop_api.py', '.github/workflows/desktop-ui.yml']
+jobs:
+  backend:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_desktop_api.py -v
+      - run: python -m unittest discover -s tests -p test_desktop_publish.py -v
+      - run: python -m unittest discover -s tests -p test_desktop_runtime.py -v
+      - run: python -m unittest discover -s tests -p test_incremental.py -v
+      - run: python -m unittest discover -s tests -p test_incremental_fast.py -v
+      - run: python -m unittest discover -s tests -p test_credential_no_match.py -v
+      - run: python -m unittest discover -s tests -p test_verified_clears.py -v
+      - run: python -m unittest discover -s tests -p test_reform_archive.py -v
+      - run: python -m unittest discover -s tests -p test_desktop_judgments.py -v
+      - run: python -m unittest discover -s tests -p test_desktop_dan_plot.py -v
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm install --no-audit --no-fund
+        working-directory: frontend
+      - run: node --experimental-strip-types --test tests/dan-plot-geometry.test.mjs
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python frontend/tools/icon.py
+      - run: cargo check --manifest-path frontend/src-tauri/Cargo.toml

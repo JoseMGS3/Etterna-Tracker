@@ -1,0 +1,100 @@
+import React, {useEffect,useState} from "react";
+import {createRoot} from "react-dom/client";
+import {getProfile,getPlays,getScore,skills,runtimeStatus,updateProfile} from "./api";
+import type {RuntimeStatus} from "./api";
+import {SettingsPage,UpdateStrip} from "./settings";
+import type {Profile,Play,Page,Tab,Sort,Skill,Side,Chart} from "./api";
+import {ChartArt,ArtPreferences} from "./chart-art";
+import {ChartDetail} from "./chart-detail";
+import type {DetailContext} from "./chart-detail";
+import {ChartLibrary} from "./chart-library";
+import {ProgressionPage} from "./progression";
+import {ClearsPage} from "./clears";
+import {DanBadge,msdColor,danColors} from "./presentation";
+import {InsightCards} from "./insights";
+import "./styles.css";
+
+const tabs: Array<[Tab,string]>=[["tracked","Tracked"],["top","Top plays"],["rated","Rated plays"],["dan","Dan plays"],["unrated","Unrated"]];
+const sorts: Record<Tab,Sort[]>={tracked:["date","msd","dan","wife"],top:["ssr","dan"],rated:["date","ssr"],dan:["date","dan"],unrated:["date"]};
+const sortLabels:Record<Sort,string>={date:"Date",msd:"MSD",dan:"Contributed Dan",wife:"Wife accuracy (J4)",ssr:"SSR"};
+const colors=["#8f6bd8","#6f87d8","#b06bc0","#ad6b5d","#c66f84","#c59a5c","#83a86f"];
+const fmt=(n:number|null|undefined,d=2)=>n==null?"—":n.toFixed(d);
+const acc=(n:number|null|undefined)=>n==null?"—":(n*100).toFixed(2)+"%";
+const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
+const count=(n:number)=>n.toLocaleString("en-US");
+
+function RatingPanel({profile,selectSkill,selectSide}:{profile:Profile;selectSkill:(s:Skill)=>void;selectSide:(s:Side)=>void}) {
+  const axes=skills.slice(1).map((s,i)=>({s,color:colors[i],value:profile.ratings[s]})).sort((a,b)=>(b.value??-1)-(a.value??-1));
+  const best=axes[0]?.value!=null?axes[0].s:null;
+  const max=Math.max(1,...axes.map(x=>x.value??0));
+  return <section className="panel insights"><h2><i/>Skill rating</h2>
+    <div className="rating-head"><div><small>Overall rating</small><strong>{fmt(profile.ratings.Overall)}</strong></div><div><small>Best skillset</small><strong className="best">{best??"—"}</strong></div></div>
+    <div className="dan-grid">{(["rc","ln"] as Side[]).map(side=>{const d=profile.final_ratings[side==="rc"?"rice":"ln"];return <button key={side} className="dan-card" onClick={()=>selectSide(side)} title="Open Dan plays"><small>{side==="rc"?"Regular Dan":"LN Dan"}</small><DanBadge label={d?.final_label} side={side}/><span>{fmt(d?.final_raw)}</span></button>})}</div>
+    <div className="skill-bars">{axes.map(({s,color,value})=><button className="skill-bar-row" key={s} onClick={()=>selectSkill(s)} title={s+" — "+fmt(value)}><span>{s}</span><span className="skill-track"><span style={{width:(value==null?0:Math.max(0,Math.min(100,value/max*100)))+"%",background:color}}/></span><b>{fmt(value)}</b></button>)}</div>
+    <p className="muted foot">Saved Etterna player ratings. Dan values from the last validated publication.</p>
+  </section>
+}
+
+function ScoreRow({play,tab,skill,side,sort,onOpen}:{play:Play;tab:Tab;skill:Skill;side:Side;sort:Sort;onOpen:()=>void}) {
+  const ssr=tab==="rated"?play.ssrs[skill]:play.ssr;
+  const danSide:Side=tab==="dan"?side:(play.ln!=null&&(play.rc==null||play.ln>play.rc)?"ln":"rc");
+  const dan=play[danSide],label=play.dan_labels?.[danSide];
+  const main=sort==="msd"||sort==="dan"||sort==="ssr"?sort:"wife";
+  const wife=<span className="wife-value">{play.wife_grade&&<b className="grade">{play.wife_grade}</b>} {acc(play.wife)} <small>J4</small></span>;
+  const metrics={wife,msd:<span style={{color:msdColor(play.msd)}}>MSD {fmt(play.msd)}</span>,ssr:<span style={{color:msdColor(ssr)}}>SSR {fmt(ssr)}</span>,dan:<span className="dan-value">{label&&<DanBadge label={label} side={danSide}/>} Dan {fmt(dan)}</span>};
+  const tiles=side==="ln"?["ln"]:(play.dan_tiles??[]);
+  return <button className="score-row" onClick={onOpen}>
+    <ChartArt id={play.art_id??play.library_id} size="small" className="chart-icon"/>
+    <div className="song-info"><b title={play.title}>{play.title}</b>
+      <span>{[play.artist,play.charter&&"by "+play.charter,play.difficulty].filter(Boolean).join(" · ")||play.pack||play.chart_key}</span>
+      <small>{play.date_time??"Unknown date"} · {fmt(play.rate)}x · {play.status.replaceAll("_"," ")}</small>
+      {tab==="dan"&&<div className="dan-tags">{tiles.length?tiles.map(t=><span key={t} style={{color:danColors[t]??"inherit"}}>{t.toUpperCase()}</span>):<span>Skillset unavailable</span>}</div>}
+      {tab==="unrated"&&<div className="unrated-reason" title={(play.unrated_reasons??[]).join(" · ")}>{(play.unrated_reasons?.length?play.unrated_reasons:[play.reason??play.status]).join(" · ")}</div>}
+    </div>
+    <div className="score-metrics"><div className={"primary-metric metric-"+main}>{metrics[main]}</div>
+      <div className="secondary-metrics">{(["wife","msd","ssr","dan"] as const).filter(k=>k!==main).map(k=><div key={k}>{metrics[k]}</div>)}</div>
+    </div>
+  </button>
+}
+
+function App(){
+  const [profile,setProfile]=useState<Profile|null>(null),[profileError,setProfileError]=useState("");
+  const [revision,setRevision]=useState(0);
+  const [runtime,setRuntime]=useState<RuntimeStatus|null>(null),[runtimeError,setRuntimeError]=useState("");
+  const publication=React.useRef<string|null>(null);
+  async function pollRuntime(){try{const x=await runtimeStatus();const stamp=x.published?.published_at??null;if(publication.current!==stamp){publication.current=stamp;setRevision(n=>n+1)}setRuntime(x);setRuntimeError("")}catch(e){setRuntimeError(errorText(e))}}
+  useEffect(()=>{let active=true,busy=false;async function poll(){if(!active||busy)return;busy=true;try{await pollRuntime()}finally{busy=false}}void poll();const t=window.setInterval(()=>void poll(),2000);return()=>{active=false;window.clearInterval(t)}},[]);
+  async function reload(){try{const result=await updateProfile();if(!result.accepted)setRuntimeError(result.reason??"Update unavailable");await pollRuntime()}catch(e){setRuntimeError(errorText(e))}}
+  const [tab,setTab]=useState<Tab>("tracked"),[sort,setSort]=useState<Sort>("date"),[direction,setDirection]=useState<"asc"|"desc">("desc"),[skill,setSkill]=useState<Skill>("Overall"),[side,setSide]=useState<Side>("rc");
+  const [query,setQuery]=useState(""),[offset,setOffset]=useState(0),[page,setPage]=useState<Page|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState("");
+  const [detail,setDetail]=useState<Play|null>(null),[detailError,setDetailError]=useState("");
+  const [screen,setScreen]=useState<"stats"|"charts"|"progression"|"clears"|"settings">("stats"),[chart,setChart]=useState<Chart|null>(null),[detailContext,setDetailContext]=useState<DetailContext>({tab:"tracked",skill:"Overall",side:"rc"});
+  useEffect(()=>{let active=true;setProfileError("");getProfile().then(x=>{if(active){if(x.ui_revision!==7){setProfileError("Desktop data needs preparation. Use Settings and Reload.");setProfile(null)}else setProfile(x)}},e=>{if(active)setProfileError(errorText(e))});return()=>{active=false}},[revision]);
+  useEffect(()=>{let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,limit:30,offset}).then(x=>{if(active)setPage(x)},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id)}},[tab,sort,direction,skill,side,query,offset,revision]);
+  function changeTab(next:Tab){setTab(next);setSort(sorts[next][0]);setDirection("desc");setQuery("");setOffset(0)}
+  function selectSkill(s:Skill){changeTab("rated");setSkill(s);setSort("ssr")}
+  function selectSide(s:Side){changeTab("dan");setSide(s);setSort("dan")}
+  async function openScore(p:Play,context:DetailContext={tab,skill,side}){setChart(null);setDetailContext(context);setDetailError("");setDetail(p);try{const next=await getScore(p.score_key);setDetail(old=>old?.score_key===p.score_key?next:old)}catch(e){setDetailError(errorText(e))}}
+  function openChart(c:Chart){setDetail(null);setDetailError("");setChart(c);setDetailContext({tab:"tracked",skill:"Overall",side:"rc"})}
+  return <><header className="nav"><div className="brand"><span className="logo">▥</span>Etterna-Tracker</div><button className={screen==="stats"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("stats")}>my stats</button><button className={screen==="charts"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("charts")}>charts</button><button className={screen==="progression"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("progression")}>progression</button><button className={screen==="clears"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("clears")}>clears</button><button className={screen==="settings"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("settings")} aria-label="Settings">⚙</button><button disabled={runtime?.busy} onClick={()=>void reload()} title="Check and update local profile">{runtime?.busy?"Updating…":"↻ Reload"}</button></header><UpdateStrip status={runtime} error={runtimeError}/>
+    <ArtPreferences.Provider value={{small:runtime?.preferences.thumbnails??true,large:runtime?.preferences.backgrounds??true,revision}}><main>{screen==="settings"?<SettingsPage status={runtime} onSaved={()=>void pollRuntime()}/>:screen==="clears"?<ClearsPage revision={revision} onOpen={p=>void openScore(p,{tab:"tracked",skill:"Overall",side:"rc"})}/>:screen==="progression"?<ProgressionPage revision={revision} onOpen={p=>void openScore(p,{tab:"tracked",skill:"Overall",side:"rc"})}/>:screen==="charts"?<ChartLibrary onOpen={openChart} revision={revision}/>:<><h1>my stats</h1>
+    {profileError?<section className="panel error">{profileError}<p>Configure your installation in Settings, then Reload.</p></section>:!profile?<section className="panel">Loading local profile…</section>:<section className="profile"><div className="avatar">{profile.avatar?<img src={profile.avatar} alt="Etterna profile avatar"/>:"▥"}</div><div className="profile-name"><h2>{profile.name}</h2><small>Etterna · 4K · local profile</small></div><div className="header-stat"><b>{count(profile.plays)}</b><small>plays</small></div><div className="header-stat"><b>{count(profile.active_days)}</b><small>active days</small></div><div className="header-stat"><b>{count(profile.selected_scores)}</b><small>Dan clears</small></div><div className="profile-footer"><div className="header-stat" title={profile.best_day??"No dated plays"}><b>{count(profile.best_day_plays??0)}</b><small>Best day · {profile.best_day??"—"}</small></div><div className="header-stat" title={[profile.streak_start,profile.streak_end].filter(Boolean).join(" – ")}><b>{count(profile.longest_streak??0)}d</b><small>Longest streak</small></div></div></section>}
+    <div className="layout"><section className="feed"><div className="tabs" role="tablist" aria-label="Plays">{tabs.map(([id,label])=><button key={id} role="tab" aria-selected={tab===id} className={tab===id?"active":""} onClick={()=>changeTab(id)}>{label}</button>)}</div>
+    <div className="controls">
+      {tab!=="top"&&<input aria-label="Search plays" value={query} maxLength={300} onChange={e=>{setQuery(e.target.value);setOffset(0)}} placeholder="Search map, charter or artist…"/>}
+      {tab==="rated"&&<select aria-label="Skillset" value={skill} onChange={e=>{setSkill(e.target.value as Skill);setOffset(0)}}>{skills.map(s=><option key={s}>{s}</option>)}</select>}
+      {tab==="dan"&&<select aria-label="Dan family" value={side} onChange={e=>{setSide(e.target.value as Side);setOffset(0)}}><option value="rc">Regular (Rice)</option><option value="ln">LN</option></select>}
+      <select aria-label="Sort by" value={sort} onChange={e=>{setSort(e.target.value as Sort);setOffset(0)}}>{sorts[tab].map(s=><option key={s} value={s}>{sortLabels[s]}</option>)}</select>
+      <button aria-label="Reverse sort order" onClick={()=>{setDirection(x=>x==="asc"?"desc":"asc");setOffset(0)}}>{direction==="desc"?"↓":"↑"}</button>
+    </div>
+    <div className="muted results" aria-live="polite">{loading?"Loading…":error?error:page?count(page.total)+" plays":""}</div>
+    {!loading&&!error&&page?.items.length===0&&<section className="panel muted">No matching plays.</section>}
+    {tab==="top"&&sort==="ssr"&&<small className="muted">Best Overall SSR per chart and rate.</small>}
+    <div className="score-list">{page?.items.map(play=><ScoreRow key={play.score_key} play={play} tab={tab} skill={skill} side={side} sort={sort} onOpen={()=>void openScore(play)}/>)}</div>
+    {page&&<div className="pagination"><button disabled={offset===0} onClick={()=>setOffset(x=>Math.max(0,x-page.limit))}>‹ Previous</button><span>{Math.floor(offset/page.limit)+1} / {Math.max(1,Math.ceil(page.total/page.limit))}</span><button disabled={offset+page.limit>=page.total} onClick={()=>setOffset(x=>x+page.limit)}>Next ›</button></div>}
+    </section><aside>{profile&&<RatingPanel profile={profile} selectSkill={selectSkill} selectSide={selectSide}/>}{profile?.insights&&<InsightCards data={profile.insights} total={profile.plays}/>}</aside></div>
+    <footer>{profile&&<span title={`Last published local snapshot. ${count(profile.metadata_coverage)} of ${count(profile.plays)} plays have native MSD metadata.`}>Last updated {new Date(profile.published_at).toLocaleString()} · Local snapshot</span>}</footer></>}</main>
+    {(detail||chart)&&<ChartDetail key={detailContext.tab+":"+(detail?.library_id??chart?.chart_id??detail?.score_key)} play={detail} chart={chart} context={detailContext} player={profile?.name} error={detailError} onClose={()=>{setDetail(null);setChart(null)}} onSelect={p=>void openScore(p,detailContext)}/> }</ArtPreferences.Provider>
+  </>
+}
+createRoot(document.getElementById("root")!).render(<App/>);

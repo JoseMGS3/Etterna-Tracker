@@ -24,3 +24,7 @@ See [phase 1 notes](docs/phase-1.md) for source provenance and limitations.
 ## Phase 2: native SSR and optional incremental cache
 
 See [phase 2 notes and parity commands](docs/phase-2.md). This branch is experimental; native SSR numerical parity must be validated before merge.
+
+## Phase 6: desktop development
+
+See [My Stats desktop UI](docs/desktop-ui.md) for the initial read model, Tauri development shell, requirements and local launcher. The stable scoring backend remains separate from the desktop feature branch.

@@ -22,6 +22,10 @@ from .player_dan import REV, LABELS, jsround, interpolate, load_report
 CATALOG=Path(__file__).with_name("verified_clear_catalog.json")
 EXTENSIONS={".osu",".sm",".ssc"}
 REGISTERED={"upstream_registry","upstream_documented"}
+PUBLIC_PRACTICE_PACKS={"jack":2316976,"tech":2316993,"speed":2320002,"stamina":2317095}
+LOCAL_PRACTICE_SCOPE="local_reform_public_practice"
+LOCAL_RATE_SCOPE="local_reform_public_practice_rate"
+LOCAL_PRACTICE_SCOPES={LOCAL_PRACTICE_SCOPE,LOCAL_RATE_SCOPE}
 COURSE_ABOVE=((0,0),(.015,.11),(.02,.31),(.035,.45))
 COURSE_BELOW=((0,-.26),(.5,-.29),(1,-.5))
 EPS=1e-9
@@ -251,6 +255,51 @@ def public_practice_candidates(raw,set_id,skill):
     return entries
 
 
+def public_practice_eligible(entry):
+    """Explicit local policy, not a claim of upstream registry membership."""
+    skill=entry.get("skillset")
+    level=entry.get("level",entry.get("registered_level"))
+    if (entry.get("registration")!="public_pack_candidate"
+            or entry.get("kind")!="practice" or entry.get("side")!="rc"
+            or skill not in PUBLIC_PRACTICE_PACKS or level not in LABELS
+            or type(entry.get("beatmap_id")) is not int or entry["beatmap_id"]<=0):
+        return False
+    # One explicit fixed catalog entry predates dynamic pack metadata.
+    if (entry["beatmap_id"],skill,level)==(4969879,"speed","alpha"):
+        return True
+    return (entry.get("beatmapset_id")==PUBLIC_PRACTICE_PACKS[skill]
+            and re.fullmatch(r"[0-9a-f]{64}",str(entry.get("pack_metadata_sha256",""))) is not None)
+
+
+def local_practice_status(row):
+    """Validate new local practice evidence; old candidates remain candidates."""
+    scope=row.get("credential_scope")
+    if (scope not in LOCAL_PRACTICE_SCOPES or not public_practice_eligible(row)
+            or row.get("ordinary_simulation_reproduced") is not True
+            or row.get("player_dan_credit") is not None
+            or row.get("verified_registry_credential") is not False):
+        return None
+    rate=row.get("played_rate")
+    if not finite(rate) or not 1<=rate<2.5:return None
+    if scope==LOCAL_RATE_SCOPE:
+        spec=REFORM_V1_RATE_REFERENCES.get(row["beatmap_id"])
+        proof=row.get("rate_equivalence") or {}
+        if (spec is None or (row["skillset"],row["registered_level"])!=(spec[1],spec[2])
+                or proof.get("required_original_rate")!=spec[0]
+                or proof.get("rounding_compatible") is not True
+                or proof.get("upstream_registry_verified") is not False
+                or rate+EPS<spec[0]
+                or row.get("identity_relation")!="documented_rate_rounding_compatible"):
+            return None
+    elif row.get("identity_relation") not in ("local_simfile_geometry","exact_note_od","practice_od_variant"):
+        return None
+    try:
+        expected=credit({"side":"rc","kind":"practice","level":row["registered_level"]},row["accuracy"])
+    except (ValueError,KeyError,TypeError,ArithmeticError):return None
+    if expected is None or any(row.get(k)!=expected[k] for k in ("bar","currency","course_raw_dan")):return None
+    return "local_practice_clear" if expected["status"]=="verified_clear" else "local_practice_near_clear"
+
+
 def fetch_osu(url):
     req=urllib.request.Request(url,headers={"User-Agent":"Etterna-Tracker/verified-clear-audit"})
     with urllib.request.urlopen(req,timeout=20) as response:
@@ -441,7 +490,7 @@ def rejudge(path,index,shape,entry,trial,score,timeline,judge,*,root=None):
     return sim,clock
 
 
-def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None):
+def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None,negative_store=None):
     from .profile import read_profile
     from .player_dan import validate_trial
     profile_hash=sha(profile.read_bytes())
@@ -462,6 +511,15 @@ def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None):
         for e,ref in mapped_refs:
             if e["beatmap_id"] in REFORM_V1_RATE_REFERENCES:
                 rate_refs[len(ref.notes)].append((e,ref))
+    negative=None
+    if negative_store is not None:
+        from .credential_no_match import NoMatchCache
+        from .cache_namespace import credential_namespace
+        # Records carry the locked source SHA; include exact note data as
+        # well so direct callers with an altered reference cannot hit.
+        reference_identity=[(fp,e,ref.notes,ref.od,ref.hp,ref.format,ref.beatmap_id)
+                            for fp,items in sorted(refs.items()) for e,ref in items]
+        negative=NoMatchCache(negative_store,credential_namespace(),"registry",reference_identity)
     for key,t in eligible.items():
         try:
             validate_trial(t)
@@ -471,6 +529,10 @@ def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None):
                 if path is None: raise ValueError("source hash not found in scan scope")
                 index=variant.split(":")[-1]
                 if sha(path.read_bytes())!=t["file_sha256"]: raise ValueError("source hash changed")
+                negative_key=negative.key(path,t["file_sha256"],index) if negative is not None else None
+                if negative is not None and negative.contains(negative_key):
+                    shapes[variant]=(path,index,None,[])
+                    counts["no_reference_geometry_match"]+=1;continue
                 shape=source_shape(path,index)
                 if sha(path.read_bytes())!=t["file_sha256"]: raise ValueError("source changed during parse")
                 mapped=[(e,ref,None) for e,ref in refs.get(fingerprint(shape,with_od=False),[])]
@@ -480,6 +542,7 @@ def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None):
                     for e,ref in rate_refs.get(len(shape.notes),[]):
                         proof=documented_rate_equivalence(shape,ref,e)
                         if proof is not None: mapped.append((e,ref,proof))
+                if not mapped and negative is not None:negative.remember(negative_key)
                 shapes[variant]=(path,index,shape,mapped)
             path,index,shape,mapped=shapes[variant]
             if not mapped: counts["no_reference_geometry_match"]+=1;continue
@@ -511,14 +574,19 @@ def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None):
                     acc=sim[metric]/100
                     c=credit(e,acc)
                     if c is None: counts["below_course_window"]+=1;continue
-                    scope=("local_reform_rate_candidate" if rate_proof is not None else
+                    local=public_practice_eligible(e)
+                    scope=((LOCAL_RATE_SCOPE if rate_proof is not None else LOCAL_PRACTICE_SCOPE) if local else
+                           "local_reform_rate_candidate" if rate_proof is not None else
                            "unconfirmed_catalog_candidate" if e["registration"] not in REGISTERED else
                            "local_etterna_equivalent" if relation=="local_simfile_geometry" else "registered_osu_geometry")
-                    if scope in ("unconfirmed_catalog_candidate","local_reform_rate_candidate"):
+                    if local:
+                        c["status"]="local_practice_clear" if c["status"]=="verified_clear" else "local_practice_near_clear"
+                    elif scope in ("unconfirmed_catalog_candidate","local_reform_rate_candidate"):
                         c["status"]="candidate_clear" if c["status"]=="verified_clear" else "candidate_near_clear"
                     extra=({"rate_equivalence":rate_proof,
                             "relative_rate":t["rate"]/rate_proof["required_original_rate"]} if rate_proof is not None else {})
-                    results.append(dict(c,**extra,verified_registry_credential=(scope not in ("unconfirmed_catalog_candidate","local_reform_rate_candidate") and c["status"]=="verified_clear"),
+                    provenance={k:e[k] for k in ("beatmapset_id","pack_metadata_sha256") if k in e}
+                    results.append(dict(c,**extra,**provenance,verified_registry_credential=(e["registration"] in REGISTERED and rate_proof is None and c["status"]=="verified_clear"),
                         ordinary_simulation_reproduced=True,score_key=key,chart_key=t["chart_key"],variant_key=variant,
                         played_rate=t["rate"],ordinary_od=t["od"],reference_od=e["reference_od"],
                         reference_hp=e["reference_hp"],native_hp=shape.hp,source_sha256=t["file_sha256"],
@@ -541,7 +609,8 @@ def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None):
             "eligible_full_rate_candidates":len(eligible),
             "excluded_ambiguous_variants":sum(t.get("status")=="simulated_ambiguous_variant" for t in scores.values()),
             "scan":scan,"profile_issues":issues,"recognized_installed_noteskins":list(noteskins),"audit_counts":dict(counts),"pending":pending,
-            "all_qualifying_attempts":results,"best_per_reference":list(best.values())}
+            "all_qualifying_attempts":results,"best_per_reference":list(best.values()),
+            **({"negative_match_cache":negative.metrics()} if negative is not None else {})}
 
 
 def main():

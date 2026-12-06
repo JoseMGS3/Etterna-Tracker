@@ -1,0 +1,553 @@
+# Phase 6 desktop UI: initial 6A–6C vertical slice
+
+Stable scoring backend: main, merge 2daaa0809e5939b9209b4e0cdbbbeb9736e86115.
+Do not modify Dan, replay or credential eligibility to accommodate presentation.
+Reference UI: Mania Hub My Stats at ed96e5341fa5d73d13dbccbb2556c1aedee14a68.
+See frontend/THIRD_PARTY_NOTICES.md for the upstream MIT notice.
+
+## Architecture
+
+React + TypeScript / Vite, dark theme using the upstream palette and a 2:1
+feed/sidebar layout, a Tauri 2 WebView2 shell, a persistent Python JSON-lines
+worker (spawned once on demand, no HTTP data server), and a separate SQLite
+desktop read model. Tauri exposes only profile, plays and score read commands,
+with bounded pagination, whitelisted sorts and parameterized query inputs.
+The Vite development server binds to loopback; production packaging is disabled.
+Do not give the webview arbitrary shell, filesystem or network permissions.
+
+The read model is prepared explicitly from a trusted, locally generated Phase 5
+report (JSON or the validation ZIP containing profile-fast.json), the matching
+published inventory view, and the exact native XML profile hash. It reuses
+player_dan.aggregate and profile_view.compose to confirm the calculated values
+and credential floor, but never starts Rust/Node scoring engines or writes to
+Etterna. It is not a cryptographic attestation of an edited report. Publication
+of the desktop data is transactional. It remains a last-published view until a
+new prepare succeeds. Reading the UI does not revalidate native inputs.
+
+Native stored SSR is separate from MSD. Display chart MSD comes from native
+cache rows corroborated by source SHA and chart metadata; the pinned native
+Steps::GetMSD rate interpolation/extrapolation is used on the serialized
+14-by-8 MSD table (the cache itself truncates numbers). No missing values are
+fabricated and unsupported or unmatched charts have null MSD. Native player
+ratings come from saved GeneralData/PlayerSkillsets and PlayerRating, not
+a new rating calculation. Native XML and cache are read-only. Chart metadata
+may be incomplete where no exact cache row matches; current cache data is
+presentation-only, not new proof of historical score eligibility.
+
+## Initial My Stats
+
+- Tracked: all 4K or unresolved-in-scope records (explicit non-4K excluded),
+  search by title, artist/composer field and charter; date, MSD, Dan, Wife
+  accuracy and both sort directions.
+- Top: SSR or Dan contribution (not chart difficulty).
+- Rated: Overall or dominant native chart skillset at played rate; sort
+  by date or that skillset's recorded SSR.
+- Dan: regular (RC) / LN selection, date or side-specific contribution.
+  Complete validated simulated sides are separate from contribution and
+  selected-side flags; below-bar plays can have no contribution.
+- Unrated: no eligible complete Dan-side simulation; audit details remain
+  inspectable. Native SSR availability is a separate fact.
+- Initial profile and Skill Rating: native saved Overall and skillsets,
+  best skillset, seven-axis radar, final Regular and LN Dan with direct filters.
+- The feed sends 30 rows at a time (max 100 per request), not full score reports.
+  Search uses case-folded substring tokens, including across the three
+  metadata fields, with a debounce. No search-engine dependency yet.
+
+These are preliminary components to validate in 6A–6C, not full 6D–6F completion.
+No third-party fonts bundled; local Dan artwork is described below. Actual song covers,
+further visual fidelity, evidence windows, and other insight cards follow.
+
+## Agreed remaining product scope
+
+### Phase 6F — My Stats insights (revised user specification)
+
+- 6F.1 Skill Rating: already implemented; retain the existing native rating
+  bars and Dan displays. No redesign requested.
+- 6F.2 What you play: five most played skillsets, sorted by play count, with
+  horizontal bars, percentage and count. Proposed Etterna adaptation: use
+  the existing dominant native MSD skillset at played rate, count each
+  tracked 4K score once (repeated chart plays count separately), use classified
+  plays as denominator, and disclose coverage. Do not invent classifications
+  or use the Dan rating as a proxy.
+- 6F.3 When you play: match the pinned upstream RhythmChart, 24 vertical hourly
+  bars with count/percentage on hover/focus and peak hour/weekday summary.
+  Respect local recorded timestamps; exclude missing dates. Defer the heatmap
+  to a later activity view.
+- 6F.4 Mods: four most-used non-visual gameplay modifiers, with percentage of
+  scores for each. Deduplicate a modifier within each score; exclude visual
+  and scroll-speed settings. Use a documented native modifier allowlist and
+  disclose unknown coverage; percentages can overlap. No extra No Mod row
+  requested. Rate remains a separate score field.
+- 6F.5 Sessions: average duration, average scores per session and longest
+  session (duration, with score count and date if available), in compact
+  stat columns as upstream. Proposed reconstruction: use native DateTime and
+  PlayedSeconds after validating timestamp semantics, split sessions at a
+  30-minute inactivity gap, distinguish elapsed session span from active
+  playtime, and mark reconstructed durations as estimates. Missing duration
+  must not silently become zero; disclose coverage.
+- 6F.6 Judgements: only MAX:300 ratio, misses per 1,000 notes, and V1 and V2
+  accuracy (both visible). Use verified osu!mania simulation judgement
+  counts and version-specific scoring denominators where supported, not a
+  direct equivalence with native Etterna W1/W2. Aggregate numerator and
+  denominator over eligible available evidence; do not average ratios or
+  fabricate unavailable judgements. Confirm coverage, exact note/hold
+  semantics and whether version-specific counts differ before implementation.
+  Undefined ratios or absent evidence display unavailable, not zero.
+
+Implementation should compute compact aggregates in the desktop presentation
+read model at publication, reuse existing validated evidence without rerunning
+scoring, and avoid rescans on frontend render. Keep UI in the existing sidebar,
+with responsive scrolling for tall cards. The proposed metric details above
+are implementation defaults, not new scoring or eligibility rules.
+
+Map art is deferred to 6I (chart library/details): shared on-demand compressed
+thumbnail cache, lazy loading and bounded disk usage; evaluate performance in
+6L. No art-cache implementation requested in 6F.
+Dan Progression is a separate page. Verified Clears is separate, not a sidebar
+card; Reform V1/V2 unified, Mania Hub independently identified. Charts, live incremental update, settings, packaging and end-to-end performance
+benchmarks remain later work. API contracts for these additional pages will
+be added along with their respective features.
+
+## Windows development
+
+Requirements: Python (existing installation), Node 22+, npm, Rust/Cargo,
+MSVC C++ Build Tools and WebView2. The launcher reuses a single database and
+Rust target directory in pruebasgpt/cache, plus frontend/node_modules.
+First compilation may consume substantial disk space. No new scoring cache
+copies are made.
+
+From the repository root:
+
+    git fetch origin
+    git switch feat/desktop-ui
+    git pull --ff-only origin feat/desktop-ui
+    python scripts/desktop_dev.py --prepare-only
+    python scripts/desktop_dev.py
+
+The launcher defaults to the previously validated local Phase 5J inventory,
+profile and report. Override --root, --profile, --index, --report or --db if
+moved. It can read the validation ZIP directly without extracting it. On
+subsequent starts the existing read model is reused. Use --refresh only when
+a matching current Phase 5 report and published view are available. If the
+native profile changed before the first prepare, the launcher rejects the
+mismatch rather than blending old and new results. A normal incremental
+backend update (not a full regression benchmark) can create the new report.
+Do not delete the previous inventory until a new publication is confirmed.
+
+Backend checks:
+
+    python -m unittest discover -s tests -p test_desktop_api.py -v
+
+Windows CI additionally builds the TypeScript/Vite frontend and cargo checks
+the Tauri shell, using a generated original icon. A successful compile is not
+proof that the window or the real profile works on the user's machine.
+Dependency lockfiles and installer are not yet finalized.
+
+## First real-window feedback
+
+The first local desktop window opened successfully according to the user.
+UI revision 2 uses the saved Wife3 SSRNormPercent (J4) for display, sort and
+grade, not raw WifeScore at the played judge. Raw Wife and JudgeScale remain
+in details. A Wife3 score played at J4 can use the original value if a usable
+normalization is absent; failed scores do not have a comparable normalized
+accuracy. Missing values stay null and sort last. Grade thresholds and all
+intermediate tiers follow native Grade.cpp (midgrades enabled).
+MSD/SSR colors follow Rebirth's native colorByMSD HSV formula, not a Dan palette.
+
+The header counts dated local 4K plays by calendar day, with earliest date
+as deterministic tie-break for peak day / longest consecutive-day streak.
+Avatar lookup follows the pinned native AssetsConfig and settings system:
+profile GUID in Save/<theme>_settings/assetsConfig.lua, parsed as text, never
+executed; only local PNG/JPEG files inside Assets/Avatars up to 2 MiB, with
+native fallback. The launcher passes the trusted native root for current
+avatar refresh independently of the score snapshot. Other formats and
+unusual custom theme paths are not supported yet.
+
+The compact sorted skill bars use the upstream My Stats shape and colors.
+Dan artwork is sourced locally or fetched from the pinned upstream on launch
+using the manifest of 185 4K files (~1.3 MB) and exact Git blob SHA verification.
+The files remain untracked locally; no claim is made about independent rights
+to redistribute course art. Badge text is the fallback for missing files.
+Artwork lookup preserves Tracker's existing integer-start labels without
+upstream's numeric display offset. Rice skill tags use actual validated
+tile evidence; 4K LN has only the LN family label, no invented subskill.
+Unrated reasons distinguish native invalidation, failed attempts, missing
+charts and no-credit diagnostics. The simplified footer shows local time of
+last publication and keeps coverage/freshness in the tooltip.
+
+The launcher detects an old desktop read model and rebuilds it once from
+the same matching Phase 5 report, without starting scoring engines; if the
+native profile changed, an incremental update is required first. All later
+launches reuse the read model. A narrow window stacks the sidebar above
+the feed, rather than letting it cover score metrics.
+
+## Phase 6F implementation (desktop UI revision 3)
+
+All five additional insight cards are derived once during desktop publication
+and stored as a compact profile summary. No scoring engine is run. Dominant
+MSD coverage and modifier sample size are shown; repeated scores count once
+each. The mod allowlist is conservative and counts exact comma-delimited
+tokens (including 100% enabled), excluding visual and scroll modifiers.
+The session duration estimate treats recorded DateTime as completion time,
+uses PlayedSeconds for the estimated start, splits at more than 30 minutes
+of inactivity, and reports duration coverage (first score must have a known
+start). Native timestamps are treated as local wall-clock values; the
+completion-time assumption needs verification against actual native records.
+Judgements uses only the validated primary side of each full simulation,
+validates both stored accuracy fields against the same count vector, sums
+counts once per score and applies V1/V2 weighting to that vector. Thus both
+figures describe the same category-selected judging evidence, not a second
+simulation under alternate rules. Misses are per 1,000 judgment events
+(including separate LN releases when applicable); no secondary-side
+duplication or diagnostic replay evidence. Undefined metrics remain null.
+The launcher upgrades revision 2 once using the matching Phase 5 report.
+Tall sidebars scroll naturally with the feed.
+
+## Phase 6I — chart library, score details and local artwork (approved UI scope)
+
+The user's three Mania Hub reference screenshots define the modal layout.
+Use one shared score detail component, not three independent implementations.
+Retain the large faded chart-art header, close control, chart metadata,
+compact score summary, color-coded judgment row and tabs Score / Map info /
+Scores. Preserve the originating list context, selected Rated skill and selected Dan family.
+
+- Tracked: full-width score summary; no supplemental right-hand panel.
+- Rated: same score summary plus a right-hand Skill Rating panel showing
+  the selected score's native SSR by skillset. The large Skill Rating value
+  and its label MUST follow the skill selected in the originating Rated plays
+  filter (Overall, Stream, Jumpstream, Handstream, Stamina, JackSpeed,
+  Chordjack or Technical): use play.ssrs[selectedSkill], exactly the same
+  metric as the Rated list, never the highest/dominant skill as a substitute.
+  Preserve the selected skill when opening a score, regardless of sort order.
+  The seven individual skillset bars remain sorted descending, with the
+  selected skill highlighted where present; Overall is a summary, not an
+  eighth pattern bar. Missing selected SSR is unavailable, not zero or a
+  fallback to Overall/MSD. Chart MSD is a separate difficulty metric.
+- Dan: same score summary plus a right-hand Dan Credit panel comparing
+  chart difficulty and actual credited contribution on the selected family,
+  with the existing Dan labels/art and a local ladder/range marker. Do not
+  substitute diagnostic-only simulations or infer credit.
+- Score: native Wife J4, native Etterna grade, actual played rate, timestamp,
+  gameplay mods, native max combo when available; MAX:300 and six judgment
+  counts from validated replay evidence, labeled as simulated. No invented
+  osu!mania score or ranked/loved status. Missing values stay unavailable.
+- Map info: source-backed chart metadata, category, notes/holds, BPM/duration,
+  native MSD and available chart Dan difficulty. Distinguish chart difficulty
+  from score rating and contribution, and label rate-dependent fields.
+- Scores: paginated personal history for the selected verified chart identity,
+  including rates and sorting. Avoid conflating ambiguous source variants.
+- Large header numeric value: proposed context-dependent MSD / SSR / Dan,
+  always labeled. Final styling to be checked against reference screenshots.
+
+6I.1 chart library; 6I.2 shared chart/score detail and context panels;
+6I.3 safe local background/banner/jacket resolution; 6I.4 two on-demand
+WebP derivative sizes; 6I.5 visual integration and acceptance checks.
+Small artwork (initial width 360 px) is loaded lazily in all score feeds;
+large artwork (initial width 960 px) only when opening details. These
+dimensions are provisional, not upstream Mania Hub specifications. Reuse
+the same derivatives across scores sharing a verified source image; key
+cache entries by image identity/version and derivative parameters. No image
+blobs in the score database, no original file copies, bounded external LRU
+cache (provisional 250 MB), dark gradient for legibility, safe fallback.
+Only access permitted local song assets, bound decoding resources, and
+invalidate derivatives when the source changes. Measure disk/RAM/scrolling
+in 6L. No changes to scoring or Dan eligibility.
+
+The user reported that the 6F cards look good locally. 6G Dan Progression
+and 6H Verified Clears remain next before 6I. 6J standalone replay viewer
+is removed from current scope; replay processing and evidence remain
+required for scoring. Preserve phase numbering. 6K integrates the existing
+incremental backend, update status, configurable installation/profile and
+cache settings without relying on hardcoded paths; 6L regression/performance,
+6M Windows packaging. This section is a specification, not implementation.
+
+### Phase 6I initial implementation (revision 4)
+
+Added a cache-backed 4K Charts page, paginated search, dominant skill and
+linked-play filters, and sorting by title, 1x MSD or linked score count.
+Pack is searchable. Library entries are current native cache candidates,
+not newly recalculated charts; history links require a unique source match
+to existing report evidence. Ambiguous selected variants are not merged.
+The common modal has Score / Map info / Scores and context-specific SSR
+or Dan panels; selected Rated SSR is preserved. Native max combo and
+validated judgment counts are available when present. BPM, exact chart
+duration, per-chart Dan for unplayed maps and additional filters still
+require reliable source metadata and are not synthesized. Unlinked plays show history unavailable; if the current native ChartKey
+has exactly one resolvable cache identity, its current art may be used as
+presentation-only fallback (not proof of historical source). Large and small WebP derivatives
+are generated independently on request (Pillow optional, install locally
+with python -m pip install Pillow). Artwork resolves explicit SM/SSC
+background/banner/jacket or osu event background inside its own song
+folder; unsupported formats, missing artwork or decoder failures use the
+fallback. Cache lives beside the desktop DB, capped at 250 MiB with
+best-effort mtime LRU. Only opaque chart IDs cross the IPC boundary;
+bounded compressed data URIs are returned on demand, never persisted in
+SQLite. No extra filesystem permissions. Local visual, coverage and
+performance acceptance remain outstanding.
+
+### Score-row artwork feedback
+
+Small thumbnails replace the music-note icon immediately to the left of the
+chart title in score feeds and the chart library, retaining the original
+pink/plum row background and compact row dimensions. The fallback remains
+the music-note icon. Large art continues to fill the detail header only.
+No read-model migration or change to derivative sizes is required.
+
+### Dan Credit rail feedback
+
+The horizontal credit scale is replaced by a vertical rail adapted from the
+pinned upstream DanProgressRail.tsx. It shows nearby course artwork, ranges,
+map diamond, credited-play circle, change-only connector, tier colors and
+hover labels. Tracker's integer-start Dan labels and unshifted native credit
+values remain authoritative; the upstream centered axis/display offset is
+not applied. No database migration or scoring changes.
+
+## Phase 6G — historical progression (desktop revision 5)
+
+A separate Progression page has Dan and native profile rating (MSD) modes,
+current rating cards, selectable axes, 30/90/365-day/all ranges, daily
+hover/keyboard slider, and links to changed selected scores. Uses compact
+historical points published once in a separate SQLite meta record.
+Dan uses player_dan.progression (all dated candidate clears, fixed final
+source family policy, existing terminal parity assertion); current verified
+course floors are deliberately not backdated. Daily changed selections are
+not causal per-play rating deltas.
+
+Native history is a retrospective estimate from dated, complete saved SSRs
+for loaded 4K chart keys, with prefix PB selection and current-style top two
+per chart, conservative explicit validity/non-CC, one inferred calc version
+(latest eligible dated score), and Etterna's pinned MinaCalcHelpers
+aggregate_skill (erfc, eleven iterations, 1.05 multiplier; float precision
+approximation), then mean of seven axes. Source: pinned Etterna
+ScoreManager.cpp CalcPlayerRating / SetTopScores / SortTopSSRPtrs and
+MinaCalcHelpers.h. Unlike native GetPlayerRatingOverTime, it does not use
+only present-day PBs to describe the past. It cannot recover deleted scores,
+past calc versions, past installed chart inventory, native tie insertion
+order or former validity flags. Stored GeneralData current rating remains
+authoritative; terminal difference is reported rather than forced to agree.
+No engine replay, no rating policy change. Actual historical snapshots and
+runtime/performance validation remain future work.
+
+## Phase 6H — independent Verified Clears (desktop revision 6)
+
+The Clears page publishes a compact read-only projection of the matching
+Phase 5 report's reform_audit and mania_hub_audit. No download, rejudge,
+credential grant or change to ordinary ratings/history. Reform calls the
+canonical unify function: one row per category/level, clear ahead of near,
+best attempt plus all original V1/V2 evidence. Matched noncredit attempts
+and pending reasons remain visible. Full historical catalog is not
+embedded in the report; absent Reform tiers are not invented. Mania Hub
+shows pinned known references and actual loaded reference metadata plus
+qualifying/pending evidence, verifies presentation rows against existing
+credit() and preserves local-equivalence and candidate provenance.
+Candidate status never counts as verified; unavailable and no qualifying
+evidence are distinct from failed. Public/private catalog coverage is
+incomplete. Current calculated/floor/final values come from the published
+profile, not recalculation in the UI. Category/status/search filters,
+expandable references and attempts, official-reference accuracy/bar/OD/HP,
+course credit, played and required rates, source labels, and score-modal
+links. No exact visual parity claim; validate against the user's actual
+Phase 5J report and local window.
+
+### Progression selection feedback
+
+Click locks an end-of-recorded-day point; pointer drag in either direction
+selects a comparison interval, with highlighted extent and endpoint values
+plus deltas for enabled axes. Date inputs snap to the next recorded point
+(or the last available point); clear selection restores hover. Period events
+cover (start day, end day] to match the difference between closing ratings.
+Point events cover that day. Rename selected side clears to eligible chart
+contributions and selected clear changes to new/improved Dan contributions;
+these are family winners before the rating window, not official course clears
+or attribution of rating gains. Frontend-only change, no cache revision.
+
+### Progression top ten contributions (revision 7)
+
+Replace selection counts/change list with the ten highest positive marginal
+gains for the chosen visible axis. Clicking a date compares incorporation
+of scores on that day; an interval includes scores after start-day close
+through end-day close. The default is the latest recorded day. Hover and
+drag preview do not issue calculation requests. Persist compact dated Dan
+candidates (with existing family identity) and native PB competitors,
+including invalid/other-version competitors, separately from history.
+On request build the preceding selection, then apply each score in the
+same chronological/tie order as the existing historical reconstruction.
+Recompute the selected axis using aggregate_side or native_aggregate and
+chart_selection. Rank positive two-decimal increments, exclude undefined
+rating transitions, retain before/after values. This is order-dependent,
+not a Shapley allocation, not individual raw credit and not an assertion
+of historical native snapshots. Opening scores reuses existing detail.
+No replay reprocessing or scoring-policy changes. Long interval latency
+and profile-specific endpoint agreement need local acceptance.
+
+## 6K — runtime update integration (initial development release)
+
+Desktop runtime is a separate Python service and update child, with
+OS-held controller/update locks, persisted JSON settings beside the
+desktop DB, five-second profile polling and two stable observations.
+The frontend polls runtime status independently of read queries. Reload
+runs the actual existing Phase 5J incremental CLI; the old SQLite
+publication remains readable until prepare commits the new transaction.
+Known prior Reform, registry, manifest, and engine dependencies are
+retained from the seed report; missing required paths block updates.
+No automatic reference downloads. Use existing validated inventory/state
+DBs; a code namespace change can invalidate score checkpoints once.
+Settings support installation/profile, paths, optional strict mode,
+workers, artwork toggles/cache limit and minimize to tray. Detection is
+bounded to known locations and manually entered paths; not a disk crawl.
+Tray Open/Quit; closing hides only when enabled. A launched update child
+can finish publication after UI exit; no new automatic checks after exit.
+Progress reports measured score counts when available, otherwise stage,
+not fabricated percentages. Logs/reports under updates/ retained for
+recovery and audit; retention/performance/packaging in 6L/6M. Automatic
+watcher observes saved profile changes, not independent replay/map
+arrivals (use Reload). Windows startup registration and packaged
+runtime/dependency installation deferred to 6M. Real profile validation
+and failure recovery testing remain required.
+
+Migration guard: a previous desktop publication without matching seed report
+requires explicit selection of that report and its matching inventory before
+updates are enabled. Shared inventory/state caches also have independent
+runtime locks. Do not run the standalone incremental CLI concurrently.
+
+The incremental CLI emits explicit stage labels for Dan aggregation,
+credential audit and backend publication (logging only). Development
+launcher uses legacy paths only as migration hints and --refresh uses
+the configured last report by default.
+
+Automatic monitor status is separate from the last update result. A blocked
+or failed pre-launch check does not consume the profile token; checks retry
+with a 15-second cooldown, and saving settings resets the cooldown. A failed
+full update is not relaunched repeatedly for the same saved profile; use Reload
+or save settings to retry. Bootstrap also searches the repository root for
+exact-hash external manifests.
+
+Update strip shows seven reported pipeline stages. The stage count is not
+a time-weighted completion estimate. Only measured score counts produce a
+percentage; all other active stages use indeterminate activity. Frontend-only
+presentation change, no scoring or checkpoint namespace changes.
+
+Concurrent profile saves: known pipeline publication conflicts with a confirmed
+changed profile hash are deferred, not reported as hard failures. The previous
+desktop snapshot remains visible. The watcher rearms the profile token, waits
+for stable metadata and a 15-second cooldown, then retries the latest saved
+profile if automatic updates are enabled. Other errors remain explicit failures.
+No change to credential or scoring rules; automatic convergence requires a
+sufficient interval without further input changes.
+
+Native judgments in score details: original TapNoteScores and HoldNoteScores
+are separate from Dan simulation counts (available in an expandable section).
+ReplaysV2 is loaded on demand, never rejudged for Dan. The plot uses native
+beat rows, J4 offset windows, selected ranges and optional lane filtering.
+Section Wife3 is reconstructed using the pinned native curve and V2 H/mine
+penalties; coverage is compared to saved J4 totals. Missing or discrepant
+replays are explicitly marked. Older desktop snapshots can read matching
+score metadata from the saved XML. No change to scoring policies.
+
+Dan Simulation mode: on-demand trace of the exact published variant using
+physical InputData and the pinned Mania Hub rules. Requires ordinary strict
+geometry and clock validation and exact per-side count/component parity.
+Historical recovery/ambiguous sources may remain unavailable rather than
+inventing a trace. Plot uses 1x song seconds, sectional V1/V2 accuracy, and
+hold timeout/break details. The native plot remains independent.
+
+### 6L.1 — immutable profile update input
+
+The desktop updater captures a verified byte-for-byte copy of the selected
+native XML (including gzip) in a private temporary directory under updates.
+All backend and desktop profile reads use the copy, while inventory keys and
+published native_profile retain the original path. Native saves during scoring
+do not invalidate that copy; the monitor coalesces newer saves into a subsequent
+stable update. Existing chart/replay/cache/credential validation remains in
+force; a changed native cache or preferences also blocks desktop publication.
+No installation files are written. Snapshot files are removed on normal exit;
+an interrupted process may leave a private temporary directory. A capture race
+retries after stabilization. Successful updates report stage timings and reuse
+counts in the update strip for the 6L benchmark. The first update after code
+changes may invalidate existing whole-score checkpoints; compare warm runs.
+
+### 6L.2 — first credential audit optimization
+
+When Fast metadata is enabled and --force is absent, Reform and registry
+source lookup use the existing complete-scope inventory proof (all recorded
+file and directory tokens). Changed scopes fall back to the normal scan;
+selected source bytes are still rehashed and reference/geometry/replay gates
+are unchanged. Strict mode retains full directory scanning. Update metrics
+now include separate reform_seconds and registry_seconds (subtotals of
+credential_seconds). Compare warm runs; the first run seeds scope proofs.
+
+### 6L.2 — negative credential geometry evidence
+
+Fast metadata mode now memoizes successful exhaustive non-matches only, keyed
+by parser namespace/Python version, audit policy, verified source SHA, format,
+variant selector and reference inventory (plus Reform source inventory checks).
+Source bytes are still rehashed before lookup. Matching variants, invalid
+sources and pending attempts are never skipped by this cache. Strict/force
+runs bypass the new negative cache. No credential or rating is cached here.
+The two no_match_hits counters count source-variant lookups, not scores.
+
+### 6L.2 — differential desktop publication
+
+The complete validated read model is still recomputed. SQLite compares exact
+rows by primary key, inserts/updates only changed rows, and removes obsolete
+rows inside one immediate transaction with foreign keys enabled. Global
+selection changes can update old scores, so backend score deltas are not
+used to skip presentation rows. No schema migration or rating change.
+Timings separate row preparation, library, statistics and SQLite publication;
+play/library delta counts expose unchanged versus written rows. This reduces
+writes, not necessarily preparation CPU time. Existing UI databases are supported.
+
+### 6L.2 — publication-scoped path and metadata memo
+
+One resolver is shared between played rows, artwork identities and the library.
+Root/Songs resolution and each distinct source path are checked once per
+publication; identities are keyed by the original difficulty fields. Played
+metadata lookups include source SHA, chart key, name and description; exact
+native MSD interpolation results are memoized by input and rate. No path or
+metadata memo survives an update. Native cache and source hash checks remain
+in place. The new path counters count checks and reuse within a publication.
+
+### 6L.2 — shared credential lookup and timing coverage
+
+In fast metadata mode, when both audits are enabled, the first complete
+source lookup can serve a subsequent request for a subset of the same hashes
+and roots. Different roots or new requested hashes repeat the lookup. Both
+audits still validate selected source bytes and their independent geometry,
+reference and replay evidence. No sharing between updates or in strict mode.
+New timings expose dependency checks, external source preparation, checkpoint
+lookup and validation, final validation, subprocess duration and report load.
+Credential source time is a subtotal of credential_seconds; backend duration
+and elapsed-before-write also overlap other metrics and must not be summed.
+
+### 6L.2 — signature path resolution and reuse diagnostics
+
+Each signature pass resolves each original path once, including replay
+containment checks, and passes canonical paths to FileProof. Each new pass
+resolves independently; token checks, absent-file detection, strict hashing,
+group identity comparison and final proof checks are retained. FileProof
+uses one stat result for its regular-file check and metadata token.
+New counts distinguish whole-group reuse, groups satisfied by individual
+checkpoints, dirty groups and scores actually sent to the replay pipeline.
+The backend report also records statuses of evaluated scores.
+
+### Top SSR and simulated judgment plot
+
+Top plays sorted by SSR choose the highest native Overall SSR for each
+(ChartKey, exact rate) pair before pagination. Different rates remain visible. Ties prefer higher displayed Wife,
+then newer date and stable ScoreKey. Other tabs, Dan sorting and history
+are unchanged. The simulated judgment canvas and SVG now share the same
+760x200 display aspect and coordinate space. Marker edges stay inside the
+plot (including misses); actual timing and judgment values are unchanged.
+
+### 6L.3.1 — isolate presentation-only changes from calculation caches
+
+The new backend namespace excludes an explicit, reviewed list of desktop
+presentation modules and the display-only trace script. All other Python
+modules and scripts remain conservatively included, including runtime,
+snapshot capture, scoring, aggregation and credential policy. The credential
+namespace additionally binds the packaged reference catalog; existing exact
+reference identity keys remain. Unknown modules are included by default.
+The independent inventory namespace and engine request cache are untouched.
+Expect a one-time checkpoint/credential matching cache rebuild on upgrading;
+subsequent presentation-only changes do not invalidate these namespaces.
+This is not yet independent invalidation of every calculation subsystem.

@@ -1,0 +1,59 @@
+import { invoke } from "@tauri-apps/api/core";
+export const skills = ["Overall","Stream","Jumpstream","Handstream","Stamina","JackSpeed","Chordjack","Technical"] as const;
+export type Skill = typeof skills[number];
+export type Tab = "tracked" | "top" | "rated" | "dan" | "unrated";
+export type Sort = "date" | "msd" | "wife" | "ssr" | "dan";
+export type Side = "rc" | "ln";
+export interface Rating { calculated_raw: number|null; verified_clear_raw: number|null; final_raw: number|null; final_label: string|null; final_source: string|null }
+export interface Insights {
+  diet: { analyzed: number; rows: {skill: Skill; plays: number; pct: number}[] };
+  rhythm: { sample: number; hours: number[]; peak_hour: number|null; peak_weekday: number|null };
+  mods: { sample: number; rows: {mod: string; plays: number; pct: number}[] };
+  sessions: { total: number; dated_plays: number; duration_sessions: number; avg_seconds: number|null; avg_plays: number|null; longest: {seconds: number; plays: number; day: string}|null; gap_minutes: number };
+  judgements: { plays: number; events: number; max_ratio: number|null; miss_per_1k: number|null; accuracy_v1: number|null; accuracy_v2: number|null };
+}
+export interface Profile { insights?: Insights; schema: string; ui_revision?: number; avatar?: string|null; best_day?: string|null; best_day_plays?: number; longest_streak?: number; streak_start?: string|null; streak_end?: string|null; name: string; ratings: Record<Skill,number|null>; plays: number; active_days: number; selected_scores: number; final_ratings: Record<string,Rating>; published_at: string; freshness: string; metadata_coverage: number; native_rating_source: string }
+export interface Play { library_id?: string|null; art_id?: string|null; max_combo?: number|null; played_seconds?: number|null; judgments?: number[]|null; side_judgments?: Partial<Record<Side,number[]>>; dan_detail?: Partial<Record<Side,{raw:number;raw_label:string;credit?:number;credit_label?:string}>>; category?:string|null; note_count?:number|null; holds?:number|null; msds?:Record<Skill,number|null>|null; score_key: string; chart_key: string; title: string; artist: string|null; charter: string|null; difficulty: string|null; pack: string|null; date_time: string|null; rate: number; wife: number|null; wife_original?: number|null; judge_scale?: number|null; wife_grade?: string|null; dan_tiles?: string[]; dan_labels?: Partial<Record<Side,string>>; unrated_reasons?: string[]; msd: number|null; ssr: number|null; ssrs: Record<Skill,number|null>; dominant: Skill|null; rc: number|null; ln: number|null; dan: number|null; raw_dan: number|null; od: number|null; grade: string|null; status: string; reason: string|null; selected_sides: Side[]; dan_sides: Side[]; accuracy_v1: number|null; accuracy_v2: number|null; modifiers: string|null; variant_key: string|null; dan_audit: unknown }
+export interface Page { items: Play[]; total: number; limit: number; offset: number }
+export interface PlayQuery { tab: Tab; sort: Sort; direction: "asc"|"desc"; skill: Skill; side: Side; query: string; limit: number; offset: number }
+export const getProfile = () => invoke<Profile>("desktop_query",{command:"profile",args:{}});
+export const getPlays = (args: PlayQuery) => invoke<Page>("desktop_query",{command:"plays",args});
+export const getScore = (score_key:string) => invoke<Play>("desktop_query",{command:"score",args:{score_key}});
+
+export interface Chart { chart_id:string; chart_key:string; title:string; artist:string|null; charter:string|null; difficulty:string|null; pack:string|null; msd:number|null; msds:Record<Skill,number|null>|null; dominant:Skill|null; plays:number }
+export interface ChartPage {items:Chart[];total:number;limit:number;offset:number}
+export const getCharts=(args:{query:string;skill:Skill;played:string;sort:string;direction:string;limit:number;offset:number})=>invoke<ChartPage>("desktop_query",{command:"charts",args});
+export const getHistory=(chart_id:string,sort:string,offset:number)=>invoke<Page>("desktop_query",{command:"history",args:{chart_id,sort,offset,limit:20}});
+export const getArt=(chart_id:string,size:"small"|"large")=>invoke<string|null>("desktop_query",{command:"artwork",args:{chart_id,size}});
+
+export interface HistoryPoint {date:string;ratings:Record<string,number|null>;labels?:Record<string,string|null>;changes:{score_key:string;side?:Side;replaces_score_key?:string|null}[];selected:number;added?:number}
+export interface Progression {dan:{points:HistoryPoint[];undated:number;terminal_matches_current:boolean;policy:string;current:Record<string,Rating>};native:{points:HistoryPoint[];undated:number;calc_version:number|null;reference_calc_version:number;terminal_delta:Record<string,number|null>;terminal_matches_current:boolean;current:Record<string,number|null>;eligible_dated_scores:number;policy:string}}
+export const getProgression=()=>invoke<Progression>("desktop_query",{command:"progression",args:{}});
+
+export interface ClearAttempt {score_key:string|null;score_available:boolean;reference_id:string;name:string|null;title:string|null;date_time:string|null;art_id:string|null;version:string|null;status:string;accuracy:number|null;bar:number|null;credit:number|null;rate:number|null;required_rate:number|null;relative_rate:number|null;reference_od:number|null;reference_hp:number|null;ordinary_od:number|null;currency:string|null;scope:string|null;relation:string|null;registration:string|null;reason:string|null;registry_verified:boolean}
+export interface ClearReference {id:string;name:string;version:string|null;registration:string|null;loaded:boolean|null;reference_od:number|null}
+export interface ClearGroup {category:string;level:string;status:string;attempts:ClearAttempt[];references:ClearReference[];best:ClearAttempt|null;versions?:string[];clear_versions?:string[]}
+export interface ClearSection {evaluated:boolean;catalog_complete:boolean;groups:ClearGroup[];pending:ClearAttempt[];issues:string[];headline:Record<string,{highest_clear:string|null;higher_near_clear:string|null}>;unique_clear_scores?:number;clear_credentials?:number}
+export interface Clears {reform:ClearSection;registry:ClearSection;final:Record<string,Rating>;published_at:string}
+export const getClears=()=>invoke<Clears>("desktop_query",{command:"clears",args:{}});
+
+export interface Contribution {score_key:string;date_time:string;before:number;after:number;gain:number;play:Play|null}
+export interface Contributions {mode:"dan"|"native";axis:string;start:string;end:string;before:number|null;after:number|null;positive_count:number;negative_count:number;unrated_transitions:number;items:Contribution[];policy:string}
+export const getContributions=(mode:"dan"|"native",axis:string,start:string,end:string)=>invoke<Contributions>("desktop_query",{command:"contributions",args:{mode,axis,start,end}});
+
+export interface DesktopSettings {seed_report?:string;root:string;profile:string;index:string;state:string;engine:string;upstream:string;manifest:string;reform_catalog:string;reform_sha256:string;verified_references:string;theory:string;source_dirs:string[];auto_update:boolean;update_on_startup:boolean;thumbnails:boolean;backgrounds:boolean;minimize_to_tray:boolean;verified_practice:boolean;fast_metadata:boolean;cache_mib:number;workers:number;last_report?:string}
+export interface RuntimeStatus {monitor?:{state:string;detail:string;checked_at?:string;trigger?:string;queued?:boolean};busy:boolean;blockers:string[];published:{name:string;published_at:string;profile_sha256:string;native_profile?:string;plays:number}|null;preferences:Pick<DesktopSettings,"thumbnails"|"backgrounds"|"auto_update"|"update_on_startup"|"minimize_to_tray"|"cache_mib">;update:{state:string;stage:string;done?:number|null;total?:number|null;error?:string;delta?:Record<string,number>;finished?:string;log?:string;warning?:string;timings?:Record<string,number>}}
+export const runtimeStatus=()=>invoke<RuntimeStatus>("desktop_runtime",{command:"status",args:{}});
+export const runtimeSettings=()=>invoke<DesktopSettings>("desktop_runtime",{command:"settings",args:{}});
+export const discoverEtterna=(root:string)=>invoke<{roots:string[];profiles:string[]}>("desktop_runtime",{command:"discover",args:{root}});
+export const saveSettings=(args:Partial<DesktopSettings>)=>invoke<{saved:boolean;blockers:string[]}>("desktop_runtime",{command:"save",args});
+export const updateProfile=()=>invoke<{accepted:boolean;reason?:string}>("desktop_runtime",{command:"update",args:{}});
+
+export interface NativeJudgments {counts:(number|null)[];normalized:(number|null)[];held:number|null;let_go:number|null;hold_missed:number|null;mines:number|null;wife:number|null;wife_version:number|null;judge_scale:number|null}
+export type JudgmentEvent=[row:number,offset:number|null,lane:number,kind:number,points:number];
+export interface JudgmentDetail {native:NativeJudgments|null;events:JudgmentEvent[];complete:boolean;reason:string|null}
+export const getJudgments=(score_key:string)=>invoke<JudgmentDetail>("desktop_query",{command:"judgments",args:{score_key}});
+
+export interface DanEvent {index:number;lane:number;kind:string;judgment:number;offset:number;time:number;note_time:number;start_ms:number;end_ms:number|null;head_offset:number|null;tail_offset:number|null;release_time:number|null;tail_time:number|null;timeout:boolean;held_at_timeout:boolean;body_break:number|null}
+export interface DanJudgmentDetail {complete:boolean;reason?:string;events?:DanEvent[];mode?:string;counts?:number[];od?:number;rate?:number;accuracy_v1?:number;accuracy_v2?:number}
+export const getDanJudgments=(score_key:string,side:Side)=>invoke<DanJudgmentDetail>("desktop_query",{command:"dan_judgments",args:{score_key,side}});

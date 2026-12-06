@@ -20,3 +20,11 @@ import-report*.json
 
 # Local validation inputs, databases and reports (never commit)
 /pruebasgpt/
+
+/frontend/node_modules/
+/frontend/dist/
+/frontend/src-tauri/target/
+/frontend/src-tauri/gen/
+/frontend/src-tauri/icons/
+
+/frontend/public/images/dans/
