@@ -20,9 +20,10 @@ def evaluate_credentials(a,report,store,*,timings=None):
                 catalog=a.reform_catalog,catalog_sha256=a.reform_sha256,
                 source_dir=roots,upstream=a.upstream,audit_only=False,
                 inventory_store=store,judge_state=state,index_workers=a.index_workers,
-                quick_inventory=quick)
+                quick_inventory=quick,cache_negative_matches=quick)
             reform=reform_archive.evaluate(opts,live_report=report)
             timings["reform_seconds"]=round(time.perf_counter()-start,6)
+            timings["reform_no_match_hits"]=reform.get("negative_match_cache",{}).get("hits",0)
         if a.verified_references:
             start=time.perf_counter()
             # No download, registry inference or implicit external access.
@@ -32,7 +33,9 @@ def evaluate_credentials(a,report,store,*,timings=None):
             with ReplayJudge(a.upstream,a.node) as worker:
                 judge=CachedReplayJudge(worker,state)
                 registry=verified_clears.evaluate(report,a.root,a.profile,roots,refs,judge,
-                    source_provider=partial(indexed_sources,store,workers=a.index_workers,quick=quick))
+                    source_provider=partial(indexed_sources,store,workers=a.index_workers,quick=quick),
+                    negative_store=store if quick else None)
             registry.update(reference_catalog=loaded,reference_errors=errors,catalog_complete=False)
             timings["registry_seconds"]=round(time.perf_counter()-start,6)
+            timings["registry_no_match_hits"]=registry.get("negative_match_cache",{}).get("hits",0)
     return reform,registry

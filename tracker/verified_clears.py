@@ -441,7 +441,7 @@ def rejudge(path,index,shape,entry,trial,score,timeline,judge,*,root=None):
     return sim,clock
 
 
-def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None):
+def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None,negative_store=None):
     from .profile import read_profile
     from .player_dan import validate_trial
     profile_hash=sha(profile.read_bytes())
@@ -462,6 +462,15 @@ def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None):
         for e,ref in mapped_refs:
             if e["beatmap_id"] in REFORM_V1_RATE_REFERENCES:
                 rate_refs[len(ref.notes)].append((e,ref))
+    negative=None
+    if negative_store is not None:
+        from .credential_no_match import NoMatchCache
+        from .incremental_index import namespace
+        # Records carry the locked source SHA; include exact note data as
+        # well so direct callers with an altered reference cannot hit.
+        reference_identity=[(fp,e,ref.notes,ref.od,ref.hp,ref.format,ref.beatmap_id)
+                            for fp,items in sorted(refs.items()) for e,ref in items]
+        negative=NoMatchCache(negative_store,namespace(),"registry",reference_identity)
     for key,t in eligible.items():
         try:
             validate_trial(t)
@@ -471,6 +480,10 @@ def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None):
                 if path is None: raise ValueError("source hash not found in scan scope")
                 index=variant.split(":")[-1]
                 if sha(path.read_bytes())!=t["file_sha256"]: raise ValueError("source hash changed")
+                negative_key=negative.key(path,t["file_sha256"],index) if negative is not None else None
+                if negative is not None and negative.contains(negative_key):
+                    shapes[variant]=(path,index,None,[])
+                    counts["no_reference_geometry_match"]+=1;continue
                 shape=source_shape(path,index)
                 if sha(path.read_bytes())!=t["file_sha256"]: raise ValueError("source changed during parse")
                 mapped=[(e,ref,None) for e,ref in refs.get(fingerprint(shape,with_od=False),[])]
@@ -480,6 +493,7 @@ def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None):
                     for e,ref in rate_refs.get(len(shape.notes),[]):
                         proof=documented_rate_equivalence(shape,ref,e)
                         if proof is not None: mapped.append((e,ref,proof))
+                if not mapped and negative is not None:negative.remember(negative_key)
                 shapes[variant]=(path,index,shape,mapped)
             path,index,shape,mapped=shapes[variant]
             if not mapped: counts["no_reference_geometry_match"]+=1;continue
@@ -541,7 +555,8 @@ def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None):
             "eligible_full_rate_candidates":len(eligible),
             "excluded_ambiguous_variants":sum(t.get("status")=="simulated_ambiguous_variant" for t in scores.values()),
             "scan":scan,"profile_issues":issues,"recognized_installed_noteskins":list(noteskins),"audit_counts":dict(counts),"pending":pending,
-            "all_qualifying_attempts":results,"best_per_reference":list(best.values())}
+            "all_qualifying_attempts":results,"best_per_reference":list(best.values()),
+            **({"negative_match_cache":negative.metrics()} if negative is not None else {})}
 
 
 def main():

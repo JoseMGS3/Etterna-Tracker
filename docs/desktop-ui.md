@@ -475,3 +475,13 @@ selected source bytes are still rehashed and reference/geometry/replay gates
 are unchanged. Strict mode retains full directory scanning. Update metrics
 now include separate reform_seconds and registry_seconds (subtotals of
 credential_seconds). Compare warm runs; the first run seeds scope proofs.
+
+### 6L.2 — negative credential geometry evidence
+
+Fast metadata mode now memoizes successful exhaustive non-matches only, keyed
+by parser namespace/Python version, audit policy, verified source SHA, format,
+variant selector and reference inventory (plus Reform source inventory checks).
+Source bytes are still rehashed before lookup. Matching variants, invalid
+sources and pending attempts are never skipped by this cache. Strict/force
+runs bypass the new negative cache. No credential or rating is cached here.
+The two no_match_hits counters count source-variant lookups, not scores.
