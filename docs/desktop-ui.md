@@ -561,3 +561,18 @@ Chunk input validation, deterministic ordering and publication checks remain.
 The session closes before final validation and credential audits; no idle
 workers are kept between updates. Real engine parity needs a configured pinned
 reference checkout in addition to the mock lifetime tests.
+
+### 6L.3.3–6L.3.6 — Windows resource controls
+
+Settings presets: Low power (1 worker, 15% cap, idle); Balanced (2, 25%,
+below normal); High performance (4, unlimited, normal). All controls can be
+adjusted separately. Existing worker preferences survive; old settings default
+to below-normal priority and no hard cap. The dedicated update process creates
+an unnamed Windows Job Object before spawning descendants, with a hard cap
+when requested. Failure to apply an explicit cap aborts the update without
+publishing new results; unavailable uncapped accounting produces a warning.
+The controller and game are not attached. Index workers are bounded to 1–2.
+Update performance reports cumulative CPU time, average machine-wide CPU,
+peak job committed memory (not resident RAM), total processes and cap. These
+measurements do not include the separate UI, and do not measure temperature.
+The cap and priority affect the next update after saving settings.

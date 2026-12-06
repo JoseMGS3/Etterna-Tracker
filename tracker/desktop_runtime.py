@@ -25,7 +25,7 @@ PATH_FIELDS=("root","profile","index","state","engine","upstream","manifest","re
 BOOL_FIELDS=("auto_update","update_on_startup","thumbnails","backgrounds","minimize_to_tray","verified_practice","fast_metadata")
 DEFAULTS={"auto_update":True,"update_on_startup":True,"thumbnails":True,"backgrounds":True,
           "minimize_to_tray":False,"verified_practice":False,"fast_metadata":True,"cache_mib":250,
-          "workers":2,"source_dirs":[],"reform_sha256":""}
+          "workers":2,"cpu_limit":0,"process_priority":"below_normal","source_dirs":[],"reform_sha256":""}
 
 def now():return datetime.now(timezone.utc).isoformat()
 def config_path(db):return Path(db).parent/"desktop-settings.json"
@@ -182,7 +182,7 @@ def bootstrap(db,seed,report_path=None):
 def settings(db):
     c=read_json(config_path(db))
     if not isinstance(c,dict) or c.get("schema")!=1:raise ValueError("Desktop settings not initialized")
-    return c
+    return dict(DEFAULTS,**c)
 
 def normalize_changes(old,args):
     if not isinstance(args,dict):raise ValueError("Settings must be an object")
@@ -200,6 +200,10 @@ def normalize_changes(old,args):
             c[k]=v
         elif k=="workers":
             if type(v) is not int or not 1<=v<=4:raise ValueError("Workers must be 1–4")
+            c[k]=v
+        elif k in ("cpu_limit","process_priority"):
+            from .desktop_resources import validate
+            validate(v if k=="cpu_limit" else c.get("cpu_limit",0),v if k=="process_priority" else c.get("process_priority","below_normal"))
             c[k]=v
         elif k=="source_dirs":
             if not isinstance(v,list) or len(v)>32 or any(not isinstance(p,str) or len(p)>4096 or not Path(p).is_absolute() for p in v):raise ValueError("Invalid extra source directories")
@@ -277,6 +281,7 @@ def command_for(c,output,profile_snapshot=None):
     cmd=[sys.executable,"-u","-m","tracker.incremental"]
     for k in ("root","profile","index","state","engine","upstream"):cmd.extend(["--"+k,c[k]])
     cmd.extend(["--output",str(output),"--workers",str(c["workers"]),"--discovery","pack","--reuse-groups","--reuse-scores","--reuse-diagnostics"])
+    cmd.extend(["--index-workers",str(min(2,c["workers"]))])
     if profile_snapshot is not None:cmd.extend(["--profile-snapshot",str(profile_snapshot)])
     if c["fast_metadata"]:cmd.append("--fast-metadata")
     for k in ("manifest","reform_catalog","reform_sha256","verified_references"):
@@ -307,7 +312,7 @@ def profile_conflict(error,profile,initial_sha):
     try:return file_hash(Path(profile))!=initial_sha
     except OSError:return True
 
-def perform(db,trigger):
+def perform(db,trigger,*,resource_control=False):
     db=Path(db)
     with exclusive(update_lock(db)):
         c=settings(db)
@@ -315,11 +320,15 @@ def perform(db,trigger):
         def emit(**kw):
             status.update(kw);atomic_json(status_path(db),status)
         emit()
-        locks=ExitStack();initial_sha=None;capturing=False;started=time.perf_counter()
+        locks=ExitStack();initial_sha=None;capturing=False;started=time.perf_counter();resources=None
         from .desktop_snapshot import capture,SnapshotChanged
         try:
             problems=blockers(c,db,strict=True)
             if problems:raise ValueError("; ".join(problems))
+            if resource_control:
+                from .desktop_resources import UpdateResources
+                resources=UpdateResources(c["cpu_limit"],c["process_priority"])
+                locks.callback(resources.close)
             for k in ("index","state"):Path(c[k]).parent.mkdir(parents=True,exist_ok=True)
             # Shared cache paths can be configured by different app instances.
             # Acquire both database-specific update locks before invoking 5J.
@@ -376,8 +385,11 @@ def perform(db,trigger):
             try:atomic_json(config_path(db),c)
             except OSError as e:warning="Desktop data published, but settings metadata could not be saved: "+str(e)
             perf=report.get("performance",{})
-            timings={k:perf[k] for k in ("dependency_seconds","external_sources_seconds","reuse_lookup_seconds","checkpoint_validation_seconds","final_validation_seconds","credential_source_seconds","credential_source_reuses","elapsed_seconds_before_write","import_seconds","signature_seconds","pilot_seconds","aggregation_seconds","credential_seconds","reform_seconds","registry_seconds","reform_no_match_hits","registry_no_match_hits","scores_reused","groups_total","groups_reused","groups_reused_individually","groups_dirty","scores_to_evaluate") if k in perf}
+            timings={k:perf[k] for k in ("dependency_seconds","external_sources_seconds","reuse_lookup_seconds","checkpoint_validation_seconds","final_validation_seconds","credential_source_seconds","credential_source_reuses","elapsed_seconds_before_write","import_seconds","signature_seconds","pilot_seconds","aggregation_seconds","credential_seconds","reform_seconds","registry_seconds","reform_no_match_hits","registry_no_match_hits","scores_reused","groups_total","groups_reused","groups_reused_individually","groups_dirty","scores_to_evaluate","replay_batches") if k in perf}
             timings.update(result.get("timings",{}))
+            if resources is not None:
+                timings.update(resources.metrics())
+                if resources.warning:warning="; ".join(x for x in (warning,resources.warning) if x)
             timings.update(backend_seconds=backend_seconds,report_load_seconds=report_load_seconds)
             timings.update(snapshot_seconds=snapshot_seconds,desktop_seconds=result["seconds"],total_seconds=round(time.perf_counter()-started,3))
             emit(state="success",stage="Updated",finished=now(),delta=report.get("incremental",{}).get("delta"),plays=result["plays"],publication=result["profile_sha256"],warning=warning,timings=timings)
@@ -548,5 +560,5 @@ def main():
     p.add_argument("--trigger",choices=("manual","automatic"),default="manual")
     a=p.parse_args()
     if a.command=="serve":serve(a.db);return 0
-    return perform(a.db,a.trigger)
+    return perform(a.db,a.trigger,resource_control=True)
 if __name__=="__main__":raise SystemExit(main())

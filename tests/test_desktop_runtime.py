@@ -16,6 +16,21 @@ class RuntimeTests(unittest.TestCase):
             self.assertFalse(settings(db)["auto_update"])
             for args in ({"baseline":{}},{"workers":0},{"cache_mib":1},{"root":"relative"},{"auto_update":"false"}):
                 with self.assertRaises(ValueError):normalize_changes(new,args)
+    def test_resource_preferences_migrate_and_validate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db=Path(tmp)/"desktop.db";c=bootstrap(db,{})
+            c.pop("cpu_limit");c.pop("process_priority")
+            atomic_json(config_path(db),c)
+            old=settings(db)
+            self.assertEqual(old["cpu_limit"],0)
+            self.assertEqual(old["process_priority"],"below_normal")
+            new=normalize_changes(old,{"workers":1,"cpu_limit":15,"process_priority":"idle"})
+            self.assertEqual(new["cpu_limit"],15)
+            self.assertEqual(new["process_priority"],"idle")
+            cmd=command_for(new,Path(tmp)/"output.json")
+            self.assertEqual(cmd[cmd.index("--index-workers")+1],"1")
+            for args in ({"cpu_limit":1},{"cpu_limit":101},{"cpu_limit":True},{"process_priority":"realtime"}):
+                with self.assertRaises(ValueError):normalize_changes(old,args)
     def test_lock_and_command(self):
         with tempfile.TemporaryDirectory() as tmp:
             db=Path(tmp)/"desktop.db";c=bootstrap(db,{})
