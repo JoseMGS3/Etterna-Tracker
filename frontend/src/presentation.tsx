@@ -32,3 +32,10 @@ export function msdColor(x:number|null|undefined){
   return "rgb("+rgb.map(n=>Math.round((n+m)*255)).join(",")+")";
 }
 export const danColors:Record<string,string>={jack:"#ec6a9c",tech:"#83cf6b",speed:"#5ab2f2",stamina:"#ad6b5d",ln:"#f07474"};
+
+/** The actual played rate, not the reference/course rate. */
+export function RateBadge({rate}:{rate:number|null|undefined}){
+ if(rate==null||!Number.isFinite(rate)||rate<=0)return null;
+ const tone=rate<1?"slow":rate>1?"fast":"normal";
+ return <span className={"rate-badge rate-"+tone} title={"Played rate: "+rate+"x"}>{rate.toFixed(2)}x</span>;
+}

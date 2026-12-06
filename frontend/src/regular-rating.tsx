@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {getRegularRating,getScore} from "./api";
 import type {RegularSkill,RegularRatingDetails,Play,Rating} from "./api";
-import {DanBadge,danColors} from "./presentation";
+import {DanBadge,danColors,RateBadge} from "./presentation";
 import {ChartArt} from "./chart-art";
 const fmt=(n:number|null|undefined)=>n==null?"—":n.toFixed(2);
 const names:Record<RegularSkill,string>={jack:"Jack",tech:"Tech",speed:"Speed",stamina:"Stamina"};
@@ -33,7 +33,7 @@ export function RegularRating({active,revision,onClose,onOpen,onBrowse}:{active:
  <p className="muted foot">Exact counted scores in the current calculated rating window, in contribution order. {selected.ignored_strays>0?selected.ignored_strays+" low outliers excluded by the rating policy. ":""}{selected.counted<20?"Only counted scores are shown.":""}</p>
  {floor(r)&&<div className="regular-floor"><span>Calculated {fmt(r?.calculated_raw)} · accredited floor {fmt(r?.verified_clear_raw)}. The floor is separate from the score average.</span>{r?.best_clear&&<button onClick={()=>void openFloor(r.best_clear!.score_key)}>Open accredited clear</button>}</div>}
  {!data.items.length&&<p className="muted">No calculated rating window available for this skill.</p>}
- {data.items.map((p,i)=><button className="regular-window-row" key={p.score_key} onClick={()=>onOpen(p)}><span className="regular-rank">{i+1}</span><ChartArt id={p.art_id??p.library_id} size="small" className="chart-icon"/><div className="song-info"><b>{p.title}</b><span>{[p.artist,p.difficulty].filter(Boolean).join(" · ")}</span><small>{fmt(p.rate)}x · {p.date_time??"Unknown date"}</small></div><div className="regular-credit"><DanBadge label={p.dan_labels?.rc} side="rc"/><b>{fmt(p.rc)}</b></div></button>)}</section>}
+ {data.items.map((p,i)=><button className="regular-window-row" key={p.score_key} onClick={()=>onOpen(p)}><span className="regular-rank">{i+1}</span><ChartArt id={p.art_id??p.library_id} size="small" className="chart-icon"/><div className="song-info"><b>{p.title}</b><span>{[p.artist,p.difficulty].filter(Boolean).join(" · ")}</span><small><RateBadge rate={p.rate}/> · {p.date_time??"Unknown date"}</small></div><div className="regular-credit"><DanBadge label={p.dan_labels?.rc} side="rc"/><b>{fmt(p.rc)}</b></div></button>)}</section>}
  {!skill&&<p className="muted foot">Select a skillset to inspect up to 20 scores that form its calculated rating.</p>}
  </>}
  <button className="regular-browse" onClick={onBrowse}>Browse all Regular Dan plays</button>

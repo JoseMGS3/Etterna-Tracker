@@ -11,7 +11,7 @@ import {ChartLibrary} from "./chart-library";
 import {RegularRating} from "./regular-rating";
 import {ProgressionPage} from "./progression";
 import {ClearsPage} from "./clears";
-import {DanBadge,msdColor,danColors} from "./presentation";
+import {DanBadge,msdColor,danColors,RateBadge} from "./presentation";
 import {InsightCards} from "./insights";
 import {sorts,playFilters,readFilters,writeFilters,PLAY_KEY} from "./list-filters";
 import type {PlayFilters} from "./list-filters";
@@ -49,7 +49,7 @@ function ScoreRow({play,tab,skill,side,sort,onOpen}:{play:Play;tab:Tab;skill:Ski
     <ChartArt id={play.art_id??play.library_id} size="small" className="chart-icon"/>
     <div className="song-info"><b title={play.title}>{play.title}</b>
       <span>{[play.artist,play.charter&&"by "+play.charter,play.difficulty].filter(Boolean).join(" · ")||play.pack||play.chart_key}</span>
-      <small>{play.date_time??"Unknown date"} · {fmt(play.rate)}x · {play.status.replaceAll("_"," ")}</small>
+      <small>{play.date_time??"Unknown date"} · <RateBadge rate={play.rate}/> · {play.status.replaceAll("_"," ")}</small>
       {tab==="dan"&&<div className="dan-tags">{tiles.length?tiles.map(t=><span key={t} style={{color:danColors[t]??"inherit"}}>{t.toUpperCase()}</span>):<span>Skillset unavailable</span>}</div>}
       {tab==="unrated"&&<div className="unrated-reason" title={(play.unrated_reasons??[]).join(" · ")}>{(play.unrated_reasons?.length?play.unrated_reasons:[play.reason??play.status]).join(" · ")}</div>}
     </div>
