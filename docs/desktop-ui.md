@@ -617,3 +617,14 @@ position, and opening a score from map history pushes its preceding detail
 view so Back restores the Scores tab. X or clicking outside the score details
 closes the complete detail flow. The parent native dialog is closed while the
 child is shown (not left in the browser top layer). No rating/cache changes.
+
+### Debug console
+
+Settings > Preferences > Debug mode opens a local, non-modal development
+console immediately. Its toggle persists in webview storage separately from
+backend settings (no Save or Reload). The bounded in-memory log records
+selected chart/score IDs, published status, category and audit, navigation,
+query latency, actual Dan plot mode when reconstructed, and changed update
+status/timings. Successful artwork requests and raw image/replay data are
+not logged. Copy, clear, minimize or disable the console; disabling clears
+its log. No shell execution, telemetry or computation policy changes.

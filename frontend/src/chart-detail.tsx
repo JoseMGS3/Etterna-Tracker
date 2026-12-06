@@ -6,6 +6,7 @@ import type {Chart,Page,Play,Skill,Side,Tab,JudgmentDetail} from "./api";
 import {msdColor,RateBadge} from "./presentation";
 import {DanCreditRail} from "./dan-credit-rail";
 import {ChartArt} from "./chart-art";
+import {debugLog} from "./debug-log";
 const fmt=(x:number|null|undefined,d=2)=>x==null?"—":x.toFixed(d);
 const acc=(x:number|null|undefined)=>x==null?"—":fmt(x*100)+"%";
 const count=(x:number|null|undefined)=>x==null?"—":x.toLocaleString("en-US");
@@ -28,6 +29,7 @@ export function ChartDetail({play,chart,context,player,onClose,onBack,onSelect,e
  const [tab,setTab]=useState<DetailTab>(initialTab??(play?"score":"map"));
  const [plotMode,setPlotMode]=useState<"native"|"dan">("native");
  useEffect(()=>setPlotMode("native"),[play?.score_key]);
+ useEffect(()=>{if(play)debugLog("Judgment view",{score_key:play.score_key,chart_key:play.chart_key,view:tab,plot_mode:plotMode,side:context.side,published_status:play.status})},[play?.score_key,tab,plotMode,context.side]);
  const [judgmentData,setJudgmentData]=useState<JudgmentDetail|null>(null),[judgmentError,setJudgmentError]=useState("");
  useEffect(()=>{let active=true;setJudgmentData(null);setJudgmentError("");if(play&&tab==="score")getJudgments(play.score_key).then(d=>{if(active)setJudgmentData(d)},e=>{if(active)setJudgmentError(String(e))});return()=>{active=false}},[play?.score_key,tab]);
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){e.preventDefault();onBack()}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[onBack]);

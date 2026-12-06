@@ -1,4 +1,10 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import {debugRequest,debugResponse} from "./debug-log";
+async function invoke<T>(channel:string,payload:{command:string;args:Record<string,unknown>|object}):Promise<T>{
+ const ticket=debugRequest(payload.command,payload.args as Record<string,unknown>);
+ try{const result=await tauriInvoke<T>(channel,payload);debugResponse(ticket,result);return result}
+ catch(e){debugResponse(ticket,null,e);throw e}
+}
 export const skills = ["Overall","Stream","Jumpstream","Handstream","Stamina","JackSpeed","Chordjack","Technical"] as const;
 export type Skill = typeof skills[number];
 export type Tab = "tracked" | "top" | "rated" | "dan" | "unrated";

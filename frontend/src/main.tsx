@@ -9,6 +9,8 @@ import {ChartDetail} from "./chart-detail";
 import type {DetailContext,DetailTab} from "./chart-detail";
 import {ChartLibrary} from "./chart-library";
 import {RegularRating} from "./regular-rating";
+import {DebugConsole} from "./debug-console";
+import {debugLog,scoreDebug} from "./debug-log";
 import {ProgressionPage} from "./progression";
 import {ClearsPage} from "./clears";
 import {DanBadge,msdColor,danColors,RateBadge} from "./presentation";
@@ -90,15 +92,16 @@ function App(){
     const request=++detailRequest.current;
     if(!fromHistory)setDetailHistory([]);
     setDetailTab(undefined);setChart(null);setDetailContext(context);setDetailError("");setDetail(p);
+    debugLog("Selected score",{context,score:scoreDebug(p)});
     try{const next=await getScore(p.score_key);if(request===detailRequest.current)setDetail(old=>old?.score_key===p.score_key?next:old)}
     catch(e){if(request===detailRequest.current)setDetailError(errorText(e))}
   }
-  function openChart(c:Chart){++detailRequest.current;setDetailHistory([]);setDetailTab(undefined);setDetail(null);setDetailError("");setChart(c);setDetailContext({tab:"tracked",skill:"Overall",side:"rc"})}
+  function openChart(c:Chart){debugLog("Selected chart",{chart_key:c.chart_key,chart_id:c.chart_id,title:c.title,difficulty:c.difficulty,dominant:c.dominant,msd:c.msd});++detailRequest.current;setDetailHistory([]);setDetailTab(undefined);setDetail(null);setDetailError("");setChart(c);setDetailContext({tab:"tracked",skill:"Overall",side:"rc"})}
   function closeDetails(){
-    ++detailRequest.current;setDetail(null);setChart(null);setDetailError("");setDetailHistory([]);setDetailTab(undefined);setRegularOpen(false);
+    debugLog("Close details",{});++detailRequest.current;setDetail(null);setChart(null);setDetailError("");setDetailHistory([]);setDetailTab(undefined);setRegularOpen(false);
   }
   function backDetails(){
-    ++detailRequest.current;setDetailError("");
+    debugLog("Back to previous menu",{});++detailRequest.current;setDetailError("");
     const previous=detailHistory[detailHistory.length-1];
     if(previous){setDetailHistory(old=>old.slice(0,-1));setDetail(previous.play);setChart(previous.chart);setDetailTab("scores")}
     else{setDetail(null);setChart(null);setDetailTab(undefined)}
@@ -106,6 +109,7 @@ function App(){
   function selectHistoryScore(p:Play){
     setDetailHistory(old=>[...old,{play:detail,chart}]);void openScore(p,detailContext,true)
   }
+  useEffect(()=>{debugLog("Navigation",{screen,tab,sort,direction,skill,side})},[screen,tab,sort,direction,skill,side]);
   return <><header className="nav"><div className="brand"><span className="logo">▥</span>Etterna-Tracker</div><button className={screen==="stats"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("stats")}>my stats</button><button className={screen==="charts"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("charts")}>charts</button><button className={screen==="progression"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("progression")}>progression</button><button className={screen==="clears"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("clears")}>clears</button><button className={screen==="settings"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("settings")} aria-label="Settings">⚙</button><button disabled={runtime?.busy} onClick={()=>void reload()} title="Check and update local profile">{runtime?.busy?"Updating…":"↻ Reload"}</button></header><UpdateStrip status={runtime} error={runtimeError}/>
     <ArtPreferences.Provider value={{small:runtime?.preferences.thumbnails??true,large:runtime?.preferences.backgrounds??true,revision}}><main>{screen==="settings"?<SettingsPage status={runtime} onSaved={()=>void pollRuntime()}/>:screen==="clears"?<ClearsPage revision={revision} onOpen={p=>void openScore(p,{tab:"tracked",skill:"Overall",side:"rc"})}/>:screen==="progression"?<ProgressionPage revision={revision} onOpen={p=>void openScore(p,{tab:"tracked",skill:"Overall",side:"rc"})}/>:screen==="charts"?<ChartLibrary onOpen={openChart} revision={revision}/>:<><h1>my stats</h1>
     {profileError?<section className="panel error">{profileError}<p>Configure your installation in Settings, then Reload.</p></section>:!profile?<section className="panel">Loading local profile…</section>:<section className="profile"><div className="avatar">{profile.avatar?<img src={profile.avatar} alt="Etterna profile avatar"/>:"▥"}</div><div className="profile-name"><h2>{profile.name}</h2><small>Etterna · 4K · local profile</small></div><div className="header-stat"><b>{count(profile.plays)}</b><small>plays</small></div><div className="header-stat"><b>{count(profile.active_days)}</b><small>active days</small></div><div className="header-stat"><b>{count(profile.selected_scores)}</b><small>Dan clears</small></div><div className="profile-footer"><div className="header-stat" title={profile.best_day??"No dated plays"}><b>{count(profile.best_day_plays??0)}</b><small>Best day · {profile.best_day??"—"}</small></div><div className="header-stat" title={[profile.streak_start,profile.streak_end].filter(Boolean).join(" – ")}><b>{count(profile.longest_streak??0)}d</b><small>Longest streak</small></div></div></section>}
@@ -126,6 +130,7 @@ function App(){
     <footer>{profile&&<span title={`Last published local snapshot. ${count(profile.metadata_coverage)} of ${count(profile.plays)} plays have native MSD metadata.`}>Last updated {new Date(profile.published_at).toLocaleString()} · Local snapshot</span>}</footer></>}</main>
     {regularOpen&&<RegularRating active={!detail&&!chart} revision={revision} onClose={()=>setRegularOpen(false)} onBrowse={()=>{setRegularOpen(false);browseSide("rc")}} onOpen={p=>void openScore(p,{tab:"dan",skill:"Overall",side:"rc"})}/>}
     {(detail||chart)&&<ChartDetail key={detailContext.tab+":"+(detail?.score_key??chart?.chart_id)+":"+detailHistory.length} initialTab={detailTab} play={detail} chart={chart} context={detailContext} player={profile?.name} error={detailError} onClose={closeDetails} onBack={backDetails} onSelect={selectHistoryScore}/> }</ArtPreferences.Provider>
+    <DebugConsole/>
   </>
 }
 createRoot(document.getElementById("root")!).render(<App/>);
