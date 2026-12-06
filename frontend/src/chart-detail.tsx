@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from "react";
 import {getHistory,getJudgments,skills} from "./api";
+import {perfStart,afterFrame} from "./ui-perf";
 import {NativeJudgmentPlot} from "./judgment-plot";
 import {DanJudgmentPlot} from "./dan-judgment-plot";
 import type {Chart,Page,Play,Skill,Side,Tab,JudgmentDetail} from "./api";
@@ -33,7 +34,7 @@ export function ChartDetail({play,chart,context,player,onClose,onBack,onSelect,e
  useEffect(()=>setPlotMode("native"),[play?.score_key]);
  useEffect(()=>{if(play)debugLog("Judgment view",{score_key:play.score_key,chart_key:play.chart_key,view:tab,plot_mode:plotMode,side:context.side,published_status:play.status})},[play?.score_key,tab,plotMode,context.side]);
  const [judgmentData,setJudgmentData]=useState<JudgmentDetail|null>(null),[judgmentError,setJudgmentError]=useState("");
- useEffect(()=>{let active=true;setJudgmentData(null);setJudgmentError("");if(play&&tab==="score")getJudgments(play.score_key).then(d=>{if(active)setJudgmentData(d)},e=>{if(active)setJudgmentError(String(e))});return()=>{active=false}},[play?.score_key,tab]);
+ useEffect(()=>{const started=perfStart();let cancelFrame=()=>{};let active=true;setJudgmentData(null);setJudgmentError("");if(play&&tab==="score")getJudgments(play.score_key).then(d=>{if(active){setJudgmentData(d);cancelFrame=afterFrame("Native judgments ready",started,{events:d.events.length})}},e=>{if(active)setJudgmentError(String(e))});return()=>{active=false;cancelFrame()}},[play?.score_key,tab]);
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){e.preventDefault();onBack()}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[onBack]);
  const source=play??chart;if(!source)return null;
  const id=play?.library_id??chart?.chart_id;

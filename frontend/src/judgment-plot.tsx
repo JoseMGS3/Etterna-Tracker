@@ -1,5 +1,8 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import type {JudgmentDetail,JudgmentEvent} from "./api";
+import {section,nearest} from "./plot-range";
+import {perfStart,perfEnd} from "./ui-perf";
+const rowKey=(e:JudgmentEvent)=>e[0];
 const labels=["Marvelous","Perfect","Great","Good","Boo","Miss","Hold drop","Mine"];
 const colors=["#a3e0e9","#f3d064","#9bdd67","#659ce3","#b3a0d3","#e65f76","#f59f64","#bd83e5"];
 const fmt=(n:number|null|undefined,d=2)=>n==null?"—":n.toFixed(d);
@@ -18,7 +21,7 @@ export function NativeJudgmentPlot({data}:{data:JudgmentDetail}){
  const selected=drag?[Math.min(...drag),Math.max(...drag)] as [number,number]:range;
  const visible=useMemo(()=>events.filter(e=>lane==="all"||e[2]===Number(lane)),[events,lane]);
  const stats=useMemo(()=>{
-  const rows=visible.filter(e=>e[0]>=selected[0]&&e[0]<=selected[1]);const counts=Array(8).fill(0) as number[];
+  const rows=section(visible,selected[0],selected[1],rowKey);const counts=Array(8).fill(0) as number[];
   let points=0,sum=0,squares=0,hits=0;
   for(const e of rows){counts[e[3]]++;points+=e[4];if(e[1]!=null&&e[3]<5){sum+=e[1];squares+=e[1]*e[1];hits++}}
   const taps=counts.slice(0,6).reduce((a,b)=>a+b,0);const mean=hits?sum/hits:null;
@@ -26,10 +29,10 @@ export function NativeJudgmentPlot({data}:{data:JudgmentDetail}){
  },[visible,selected[0],selected[1],data.native?.wife_version]);
  useEffect(()=>{
   const c=canvas.current;if(!c)return;const ctx=c.getContext("2d");if(!ctx)return;
-  ctx.clearRect(0,0,W,H);
+  const started=perfStart();ctx.clearRect(0,0,W,H);
   for(const e of visible){ctx.fillStyle=colors[e[3]];const x=xof(e[0],max);const y=e[3]===5?T+plotH:e[3]===6?T+plotH-5:e[3]===7?T+5:yof(e[1]??0);
    ctx.globalAlpha=.8;ctx.fillRect(x-1.25,y-1.25,2.5,2.5);
-  }ctx.globalAlpha=1;
+  }ctx.globalAlpha=1;perfEnd("Native plot draw",started,{events:visible.length});
  },[visible,max]);
  if(!events.length)return <p className="muted foot">{data.reason??"No native replay recorded."}</p>;
  function rowAt(e:React.PointerEvent<SVGSVGElement>){const rect=e.currentTarget.getBoundingClientRect();return Math.round(Math.max(0,Math.min(max,((e.clientX-rect.left)/rect.width*W-L)/plotW*max)))}
@@ -38,7 +41,7 @@ export function NativeJudgmentPlot({data}:{data:JudgmentDetail}){
  <small>Drag to select a section. X: chart beats (48 rows/beat), Y: recorded offset in ms. Misses and hold drops appear at the bottom; mines at the top.</small>
  <div className="judgment-plot-graph">
  <canvas ref={canvas} width={W} height={H}/>
- <svg viewBox={ "0 0 "+W+" "+H } aria-label="Select replay beat range" onPointerDown={e=>{if(e.button!==0)return;const row=rowAt(e);anchor.current=row;setDrag([row,row]);e.currentTarget.setPointerCapture(e.pointerId)}} onPointerMove={e=>{const row=rowAt(e);if(anchor.current!=null){setDrag([anchor.current,row]);return}let closest:JudgmentEvent|null=null,dist=Infinity;for(const v of visible){const d=Math.abs(v[0]-row);if(d<dist){dist=d;closest=v}}setHover(dist<=max*.018?closest:null)}} onPointerUp={e=>{if(anchor.current!=null){const row=rowAt(e);setRange(anchor.current===row?[0,max]:[Math.min(row,anchor.current),Math.max(row,anchor.current)])}anchor.current=null;setDrag(null)}} onPointerCancel={()=>{anchor.current=null;setDrag(null)}} onPointerLeave={()=>setHover(null)}>
+ <svg viewBox={ "0 0 "+W+" "+H } aria-label="Select replay beat range" onPointerDown={e=>{if(e.button!==0)return;const row=rowAt(e);anchor.current=row;setDrag([row,row]);e.currentTarget.setPointerCapture(e.pointerId)}} onPointerMove={e=>{const row=rowAt(e);if(anchor.current!=null){setDrag([anchor.current,row]);return}const closest=nearest(visible,row,rowKey);setHover(closest&&Math.abs(closest[0]-row)<=max*.018?closest:null)}} onPointerUp={e=>{if(anchor.current!=null){const row=rowAt(e);setRange(anchor.current===row?[0,max]:[Math.min(row,anchor.current),Math.max(row,anchor.current)])}anchor.current=null;setDrag(null)}} onPointerCancel={()=>{anchor.current=null;setDrag(null)}} onPointerLeave={()=>setHover(null)}>
  {[-180,-135,-90,-45,-22.5,0,22.5,45,90,135,180].map(v=><g key={v}><line x1={L} x2={W-R} y1={yof(v)} y2={yof(v)} stroke={v===0?"#c4afcc":"#625369"} strokeOpacity={v===0?.8:.35}/>{[-180,-90,0,90,180].includes(v)&&<text x={L-4} y={yof(v)+3} textAnchor="end">{v}</text>}</g>)}
  {[0,.25,.5,.75,1].map(f=><text key={f} x={xof(max*f,max)} y={H-5} textAnchor={f===0?"start":f===1?"end":"middle"}>{(max*f/48).toFixed(0)}</text>)}
  <rect x={xof(selected[0],max)} y={T} width={Math.max(1,xof(selected[1],max)-xof(selected[0],max))} height={plotH} fill="#e173a6" fillOpacity={selected[0]===0&&selected[1]===max?0:.14} stroke="#e173a6" strokeOpacity={.7}/>

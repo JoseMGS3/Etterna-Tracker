@@ -11,6 +11,7 @@ import {ChartLibrary} from "./chart-library";
 import {RegularRating} from "./regular-rating";
 import {DebugBridge,useDebugEnabled} from "./debug-console";
 import {debugLog,scoreDebug,playerUnratedReason} from "./debug-log";
+import {perfStart,afterFrame} from "./ui-perf";
 import {ProgressionPage} from "./progression";
 import {ClearsPage} from "./clears";
 import {DanBadge,msdColor,danColors,RateBadge} from "./presentation";
@@ -96,7 +97,7 @@ function App(){
   const detailRequest=React.useRef(0);
   const [screen,setScreen]=useState<"stats"|"charts"|"progression"|"clears"|"settings">("stats"),[chart,setChart]=useState<Chart|null>(null),[detailContext,setDetailContext]=useState<DetailContext>({tab:"tracked",skill:"Overall",side:"rc"});
   useEffect(()=>{let active=true;setProfileError("");getProfile().then(x=>{if(active){if(x.ui_revision!==7){setProfileError("Desktop data needs preparation. Use Settings and Reload.");setProfile(null)}else setProfile(x)}},e=>{if(active)setProfileError(errorText(e))});return()=>{active=false}},[revision]);
-  useEffect(()=>{if(screen!=="stats")return;let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,limit:30,offset}).then(x=>{if(active)setPage(x)},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id)}},[screen,tab,sort,direction,skill,side,query,offset,revision]);
+  useEffect(()=>{if(screen!=="stats")return;const started=perfStart();let cancelFrame=()=>{};let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,limit:30,offset}).then(x=>{if(active){setPage(x);cancelFrame=afterFrame("Score list ready",started,{tab,items:x.items.length,offset})}},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id);cancelFrame()}},[screen,tab,sort,direction,skill,side,query,offset,revision]);
   function changeTab(next:Tab){setTab(next);setOffset(0)}
   function selectSkill(s:Skill){changeTab("rated");updateFilter({skill:s,sort:"ssr"},"rated")}
   function browseSide(s:Side){changeTab("dan");updateFilter({side:s,sort:"dan"},"dan")}

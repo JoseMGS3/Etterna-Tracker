@@ -6,19 +6,28 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{mpsc, Arc, Mutex},
+    thread,
+    time::Duration,
 };
 use tauri::{Manager, State};
 
 struct Worker {
     child: Child,
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
+    requests: mpsc::SyncSender<(String,mpsc::Sender<Result<Value,String>>)>,
 }
 impl Drop for Worker {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+fn receive_response(receiver:&mpsc::Receiver<Result<Value,String>>,timeout:Duration)->Result<Value,String>{
+    match receiver.recv_timeout(timeout){
+        Ok(result)=>result,
+        Err(mpsc::RecvTimeoutError::Timeout)=>Err("Worker response timed out".into()),
+        Err(mpsc::RecvTimeoutError::Disconnected)=>Err("Worker response disconnected".into()),
     }
 }
 
@@ -63,7 +72,26 @@ impl Backend {
         let mut child = cmd.spawn().map_err(|e| format!("Starting Python: {e}"))?;
         let input = child.stdin.take().ok_or("Missing Python stdin")?;
         let output = BufReader::new(child.stdout.take().ok_or("Missing Python stdout")?);
-        Ok(Worker { child, input, output })
+        let (requests,receiver)=mpsc::sync_channel::<(String,mpsc::Sender<Result<Value,String>>)>(1);
+        thread::spawn(move || {
+            let mut input=input;
+            let mut output:BufReader<ChildStdout>=output;
+            while let Ok((request,reply))=receiver.recv(){
+                let result=(|| -> Result<Value,String> {
+                    input.write_all(request.as_bytes()).map_err(|e|e.to_string())?;
+                    input.write_all(b"\n").map_err(|e|e.to_string())?;
+                    input.flush().map_err(|e|e.to_string())?;
+                    let mut response=String::new();
+                    if output.read_line(&mut response).map_err(|e|e.to_string())?==0 {
+                        return Err("Python worker disconnected".into());
+                    }
+                    serde_json::from_str(&response).map_err(|e|format!("Invalid worker response: {e}"))
+                })();
+                let failed=result.is_err();
+                if reply.send(result).is_err()||failed{break;}
+            }
+        });
+        Ok(Worker { child, requests })
     }
 
     fn query(&mut self, command: String, args: Value, runtime: bool) -> Result<Value, String> {
@@ -82,16 +110,16 @@ impl Backend {
         if runtime { if self.runtime.is_none() { self.runtime=Some(self.start(true)?); } }
         else if self.worker.is_none() { self.worker=Some(self.start(false)?); }
         let slot=if runtime { &mut self.runtime } else { &mut self.worker };
+        // Dan reconstruction already has a 45-second subprocess deadline.
+        // Other requests have shorter, conservative transport deadlines.
+        let timeout=if command=="dan_judgments"{Duration::from_secs(75)}
+            else if command=="artwork"||command=="judgments"||command=="save"{Duration::from_secs(30)}
+            else{Duration::from_secs(15)};
         let exchange = (|| -> Result<Value, String> {
             let worker = slot.as_mut().ok_or("Worker unavailable")?;
-            worker.input.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
-            worker.input.write_all(b"\n").map_err(|e| e.to_string())?;
-            worker.input.flush().map_err(|e| e.to_string())?;
-            let mut response = String::new();
-            if worker.output.read_line(&mut response).map_err(|e| e.to_string())? == 0 {
-                return Err("Python worker terminated; reload to retry".into());
-            }
-            serde_json::from_str(&response).map_err(|e| format!("Invalid worker response: {e}"))
+            let (reply,receiver)=mpsc::channel();
+            worker.requests.try_send((request.clone(),reply)).map_err(|e|format!("Worker transport: {e}"))?;
+            receive_response(&receiver,timeout)
         })();
         match exchange {
             Ok(response) if response["ok"] == true => return Ok(response["data"].clone()),
@@ -274,4 +302,18 @@ fn main() {
             if let Ok(mut state)=managed.inner().0.lock(){if let Ok(backend)=state.as_mut(){backend.runtime=None;}};
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+ use super::*;
+ #[test]
+ fn deadline_and_disconnection_are_reported(){
+  let (tx,rx)=mpsc::channel();
+  assert_eq!(receive_response(&rx,Duration::from_millis(5)).unwrap_err(),"Worker response timed out");
+  tx.send(Ok(json!({"ok":true}))).unwrap();
+  assert_eq!(receive_response(&rx,Duration::from_secs(1)).unwrap()["ok"],true);
+  drop(tx);
+  assert_eq!(receive_response(&rx,Duration::from_secs(1)).unwrap_err(),"Worker response disconnected");
+ }
 }

@@ -137,8 +137,15 @@ def library_query(db,args):
         where.append("EXISTS(SELECT 1 FROM play_charts pc WHERE pc.chart_id=c.chart_id)" if played=="played" else "NOT EXISTS(SELECT 1 FROM play_charts pc WHERE pc.chart_id=c.chart_id)")
     base=" FROM library c"+(" WHERE "+" AND ".join(where) if where else "")
     total=db.execute("SELECT count(*)"+base,params).fetchone()[0]
-    col={"msd":"c.msd","title":"c.title COLLATE NOCASE","plays":"play_count"}[sort]
-    rows=db.execute("SELECT c.payload,(SELECT count(*) FROM play_charts pc WHERE pc.chart_id=c.chart_id) AS play_count"+base+" ORDER BY "+col+" IS NULL,"+col+" "+direction+",c.chart_id LIMIT ? OFFSET ?",params+[limit,offset])
+    # Rank narrow library keys; count linked plays only for the selected page
+    # unless the requested ordering itself depends on that count.
+    count="(SELECT count(*) FROM play_charts pc WHERE pc.chart_id=c.chart_id)"
+    field={"msd":"c.msd","title":"c.title COLLATE NOCASE","plays":count}[sort]
+    key_order=field+" IS NULL,"+field+" "+direction+",c.chart_id"
+    order="p.sort_value IS NULL,p.sort_value"+(" COLLATE NOCASE" if sort=="title" else "")+" "+direction+",p.chart_id"
+    page="WITH page AS (SELECT c.chart_id,"+field+" AS sort_value"+base+" ORDER BY "+key_order+" LIMIT ? OFFSET ?)"
+    linked="p.sort_value" if sort=="plays" else count
+    rows=db.execute(page+" SELECT c.payload,"+linked+" FROM page p JOIN library c ON c.chart_id=p.chart_id ORDER BY "+order,params+[limit,offset])
     return {"items":[dict(json.loads(r[0]),plays=r[1]) for r in rows],"total":total,"limit":limit,"offset":offset}
 
 def history_query(db,args):

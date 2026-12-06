@@ -674,3 +674,52 @@ published desktop database and no concurrent update. This reports first-call,
 median and p95 backend dispatch time; it does not measure WebView rendering,
 IPC, decoded image memory or end-to-end interactions. Compare the same
 publication and hardware. Debug mode provides separate IPC observations.
+
+### 6L.4.8–6L.4.11 — Library, artwork, plots and local measurement
+
+Library sorting selects narrow IDs and sort values first; only the selected
+page retrieves payloads and linked play counts (unless sorting by plays).
+Existing filters, null order, case-insensitive title sort and stable ID tie
+break remain unchanged. No schema migration. Artwork requests share a
+bounded two-operation queue; unused queued work is removed, and detail
+backgrounds have priority. Already-dispatched IPC cannot be cancelled and
+may finish in the cache. Both plots use binary search on backend-sorted event
+coordinates for inclusive range selection and nearest-event lookup, preserving
+first tie, original order, all judgments, penalties and accuracy formulas.
+No downsampling. Debug mode reports score list, library and native/Dan
+judgment readiness (two animation-frame approximation), and canvas drawing
+CPU elapsed time. These are not GPU or click-to-photon measurements.
+
+Run scripts/desktop_resources.ps1 with Tracker running, once idle and once
+while navigating; reports approximate machine-wide CPU percentage and
+summed working/private memory of observed descendants. It can miss short-lived
+or detached processes; shared pages can be double counted. Compare runs on
+same hardware and profile. Use the existing desktop_benchmark.py for SQL
+latency; first call depends on OS cache state.
+
+### 6L.5.2 — Transport deadlines
+
+Worker pipes are owned by a separate I/O thread with bounded request channel.
+The waiting Rust command has a 15-second deadline (30 for artwork, native
+judgments and save; 75 for Dan reconstruction, whose Node subprocess has its
+own 45-second timeout). A transport timeout drops/kills the stuck Python
+worker; read requests may be retried once, but save/update are not replayed.
+Deadlines are per dispatched attempt, not queue-wide or whole-update limits.
+The independent publication job may continue; runtime lock policy is intact.
+Windows process-tree cleanup and forced-hang behavior need local validation.
+
+### 6L.6.2–6L.7 — Validation and audit gate
+
+CI adds library query equivalence, artwork cancellation/deduplication,
+indexed plot equivalence, transport deadline and audit comparison tests.
+The read-only desktop_audit.py checks database integrity and referential
+integrity, row/payload identities and counts, and hashes exact table content
+and canonical metadata (only top-level publication timestamps are ignored
+for profile/clears). Save its JSON output before and after rebuilding the
+same native profile with unchanged source/dependency files, then compare
+using --compare. Different native profile hashes are not comparable. Any
+other differences, even unrelated presentation metadata, are reported and
+must be inspected; no database or reference is repaired automatically.
+This checks desktop publication parity, not independent simulator parity.
+A clean CI run, local UI/resource/timeout smoke tests and full pinned-engine
+validation on the real profile are required before declaring 6L.7 closed.
