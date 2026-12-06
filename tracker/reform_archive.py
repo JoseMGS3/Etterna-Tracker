@@ -152,6 +152,7 @@ def evaluate(a,*,live_report=None):
     for k,t in eligible.items():grouped[t["variant_key"]].append((k,t))
     counts=Counter();matches=[];pending=[];attempts=[];below=[];precision=[]
     sim_cache={}
+    positive=getattr(a,"positive_evidence",None)
     judge_state=getattr(a,"judge_state",None)
     with (nullcontext(None) if a.audit_only else ReplayJudge(a.upstream.resolve(strict=True))) as raw_judge:
         judge=CachedReplayJudge(raw_judge,judge_state) if raw_judge is not None and judge_state is not None else raw_judge
@@ -238,7 +239,11 @@ def evaluate(a,*,live_report=None):
                             timeline,inp_sha=validate_native(score,t,root,noteskins=noteskins)
                             cache_key=(sk,ref.od)
                             if cache_key not in sim_cache:
-                                sim,clock=rejudge(path,index,shape,{"reference_od":ref.od,"side":"rc"},t,score,timeline,judge,root=root)
+                                entry={"reference_od":ref.od,"side":"rc"}
+                                if positive is None:
+                                    sim,clock=rejudge(path,index,shape,entry,t,score,timeline,judge,root=root)
+                                else:
+                                    sim,clock=positive.run(rejudge,path,index,shape,entry,t,score,timeline,judge,root=root,input_sha=inp_sha)
                                 sim_cache[cache_key]=(sim,clock,inp_sha)
                             sim,clock,previous_input_sha=sim_cache[cache_key]
                             if inp_sha!=previous_input_sha:raise ValueError("input changed between archive references")

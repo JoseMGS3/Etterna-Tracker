@@ -490,7 +490,7 @@ def rejudge(path,index,shape,entry,trial,score,timeline,judge,*,root=None):
     return sim,clock
 
 
-def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None,negative_store=None):
+def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None,negative_store=None,positive_evidence=None):
     from .profile import read_profile
     from .player_dan import validate_trial
     profile_hash=sha(profile.read_bytes())
@@ -569,7 +569,10 @@ def evaluate(report,root,profile,roots,refs,judge,*,source_provider=None,negativ
                 if relation is None:
                     pending.append({"score_key":key,"beatmap_id":e["beatmap_id"],"reason":"OD/HP mismatch"});continue
                 try:
-                    sim,clock=rejudge(path,index,shape,e,t,score,timeline,judge,root=root)
+                    if positive_evidence is None:
+                        sim,clock=rejudge(path,index,shape,e,t,score,timeline,judge,root=root)
+                    else:
+                        sim,clock=positive_evidence.run(rejudge,path,index,shape,e,t,score,timeline,judge,root=root,input_sha=replay_sha)
                     metric="accuracy_v1_percent" if e["side"]=="rc" else "accuracy_v2_percent"
                     acc=sim[metric]/100
                     c=credit(e,acc)

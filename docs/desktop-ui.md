@@ -576,3 +576,15 @@ Update performance reports cumulative CPU time, average machine-wide CPU,
 peak job committed memory (not resident RAM), total processes and cap. These
 measurements do not include the separate UI, and do not measure temperature.
 The cap and priority affect the next update after saving settings.
+
+### 6L.3.7 — positive credential rejudge evidence
+
+Fast metadata mode may reuse successful reference-OD rejudge evidence after
+fresh source hashing, native identity/pass/modifier validation and input SHA,
+reference correspondence and trial validation. Keys include exact ordinary
+trial, score metadata, source geometry, source/replay identity, engine namespace,
+reference OD/side and backend dependencies. Cache payload digest and judgment
+response/clock validation guard accidental corruption. Recovery paths requiring
+cached OSU timing or input edge recovery are deliberately excluded. Strict
+mode and standalone audits do not use this cache. No eligibility, credential
+status or rating is cached here; current credit rules run normally.

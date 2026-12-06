@@ -385,7 +385,7 @@ def perform(db,trigger,*,resource_control=False):
             try:atomic_json(config_path(db),c)
             except OSError as e:warning="Desktop data published, but settings metadata could not be saved: "+str(e)
             perf=report.get("performance",{})
-            timings={k:perf[k] for k in ("dependency_seconds","external_sources_seconds","reuse_lookup_seconds","checkpoint_validation_seconds","final_validation_seconds","credential_source_seconds","credential_source_reuses","elapsed_seconds_before_write","import_seconds","signature_seconds","pilot_seconds","aggregation_seconds","credential_seconds","reform_seconds","registry_seconds","reform_no_match_hits","registry_no_match_hits","scores_reused","groups_total","groups_reused","groups_reused_individually","groups_dirty","scores_to_evaluate","replay_batches") if k in perf}
+            timings={k:perf[k] for k in ("dependency_seconds","external_sources_seconds","reuse_lookup_seconds","checkpoint_validation_seconds","final_validation_seconds","credential_source_seconds","credential_source_reuses","credential_positive_hits","credential_positive_writes","elapsed_seconds_before_write","import_seconds","signature_seconds","pilot_seconds","aggregation_seconds","credential_seconds","reform_seconds","registry_seconds","reform_no_match_hits","registry_no_match_hits","scores_reused","groups_total","groups_reused","groups_reused_individually","groups_dirty","scores_to_evaluate","replay_batches") if k in perf}
             timings.update(result.get("timings",{}))
             if resources is not None:
                 timings.update(resources.metrics())
