@@ -37,7 +37,7 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(dispatch(path,"score",{"score_key":"a"})["title"],"Song A")
             self.assertEqual(dispatch(path,"profile",{}),{})
 
-    def test_top_ssr_one_best_per_chart_across_rates(self):
+    def test_top_ssr_one_best_per_chart_and_rate(self):
         from tracker.desktop_api import query_plays
         with sqlite3.connect(":memory:") as db:
             db.executescript(SCHEMA)
@@ -56,12 +56,13 @@ class DesktopReadModelTests(unittest.TestCase):
                 db.execute("INSERT INTO plays VALUES("+",".join("?" for _ in row)+")",row)
             def page(**kw):return query_plays(db,dict(tab="top",sort="ssr",**kw))
             def keys(p):return [r["score_key"] for r in p["items"]]
-            self.assertEqual(keys(page()),["d","f"])
-            self.assertEqual(page()["total"],2)
-            self.assertEqual(keys(page(direction="asc")),["f","d"])
+            self.assertEqual(keys(page()),["d","f","b"])
+            self.assertEqual(page()["total"],3)
+            self.assertEqual(keys(page(direction="asc")),["b","f","d"])
             self.assertEqual(keys(page(limit=1,offset=1)),["f"])
-            self.assertEqual(page(limit=1,offset=1)["total"],2)
-            self.assertEqual(keys(page(query="same")),["d","f"])
+            self.assertEqual(keys(page(limit=1,offset=2)),["b"])
+            self.assertEqual(page(limit=1,offset=1)["total"],3)
+            self.assertEqual(keys(page(query="same")),["d","f","b"])
             self.assertEqual(query_plays(db,{"tab":"tracked","sort":"date"})["total"],7)
             self.assertEqual(query_plays(db,{"tab":"top","sort":"dan"})["total"],7)
 
