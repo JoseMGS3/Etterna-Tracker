@@ -157,3 +157,33 @@ charts all match. Do not migrate SSR Gain yet; inspect actual results,
 extend parser coverage, validate MSD and rating aggregation. Unit tests
 exercise synthetic timing/format paths; actual Windows profile remains
 the acceptance reference.
+
+
+## 6O.3.2–4 — OSU loader expansion and precision diagnostics
+
+v1 user validation: 70/71 exact SSR, 64/71 exact serialized geometry,
+7 unsupported, one parser error, one unresolved reference. v2 implements
+std::stoi integer prefix, variable/inherited timing using native
+GetBeatInternal conversion and stored BPS, sibling timing equivalence,
+and non-overlapping hold heads with optional lifts (official preference
+LiftsOnOsuHolds defaults false). Conflicting shared BPM sources, ambiguous
+timing points and overlapping/adjacent holds fail closed. Native cache
+timing can be tested separately to resolve shared song timing; this
+does not count as standalone source parity.
+
+SongCacheIndex.cpp v0.75.1 stores timing strings with six decimal places
+and reloads them via SSC timing parsers; this is a plausible explanation
+for residual float32 differences, not yet a confirmed cause. A separate
+read-only --cache-timing diagnostic loads chart-local timing when present,
+otherwise song timing, using schema version 248 and exact ChartKey/path.
+No native cache is edited. Cache freshness is not proven by identity
+alone. The native cache is not used automatically by the standalone path.
+Run both modes against the same existing export:
+
+    python scripts/native_mina_normalizer_audit.py --folder pruebasgpt/mina-native-rows --output pruebasgpt/mina-offline-v2.json
+    python scripts/native_mina_normalizer_audit.py --folder pruebasgpt/mina-native-rows --cache-timing --output pruebasgpt/mina-cache-timing-v2.json
+
+If Save/Preferences.ini has LiftsOnOsuHolds=1, add --osu-lifts to both.
+Inspect both reports, especially X6115611993f682e7df5341c723585ae0e8829d68.
+No change to SM float32 fast-path pending evidence; no fitted correction.
+Legacy negative SM timing remains pending. No Dan or production migration.

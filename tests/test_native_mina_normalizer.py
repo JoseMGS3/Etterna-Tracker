@@ -67,3 +67,48 @@ class NativeNormalizerTests(unittest.TestCase):
         self.assertFalse(geometry([(0,1,0.)],[[0,2,0.]])["row_masks_equal"])
         self.assertEqual(ordinal({"variant_key":"V1:"+"a"*64+":3","source_sha256":"a"*64}),3)
         with self.assertRaises(ValueError):ordinal({"variant_key":"V1:"+"a"*64+":3","source_sha256":"b"*64})
+
+
+    def test_osu_stoi_and_variable_timing(self):
+        from scripts.native_mina_normalizer import stoi,osu_bpm_timing,osu_ms_row
+        self.assertEqual(stoi("-15.3469"),-15)
+        self.assertEqual(stoi("1250:0:0:0:0:"),1250)
+        self.assertEqual(stoi("4.0"),4)
+        timing=osu_bpm_timing({"TimingPoints":["-15.3469,500,4","1000,250,4","1500,-50,4"]})
+        self.assertEqual(timing.bps,{0:2.,96:4.,192:2.})
+        self.assertEqual([osu_ms_row(ms,timing) for ms in (0,1000,1250,1500,1750)],[0,96,144,192,216])
+
+    def test_osu_shared_timing_holds_and_lifts(self):
+        from scripts.native_mina_normalizer import normalize
+        header="osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n-15.3469,500,4,2,0,100,1,0\n[HitObjects]\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);a=root/"a.osu";b=root/"b.osu"
+            a.write_text(header+"64,192,1000,128,0,1500:0:0:0:0:\n64,192,1250,1,0\n192,192,1750,1,0\n")
+            b.write_text(header+"64,192,2000,1,0\n")
+            self.assertEqual(normalize(a,None)["rows"],[[1,0.],[2,.75]])
+            lifts=normalize(a,None,use_lifts=True)
+            self.assertEqual(lifts["raw_rows"],[[0,1,1.],[48,0,1.5],[72,2,1.75]])
+            self.assertEqual(lifts["rows"],[[1,0.],[2,.75]])
+            b.write_text(header.replace(",500,",",250,")+"64,192,2000,1,0\n")
+            with self.assertRaises(NotImplementedError):normalize(a,None)
+            self.assertEqual(normalize(a,None,timing_override=Timing([(0.,120.)]))["rows"],[[1,0.],[2,.75]])
+
+    def test_cache_timing_readonly_and_identity(self):
+        import sqlite3
+        from scripts.native_mina_cache_timing import cache_timing
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/"Cache").mkdir();path=root/"Cache"/"cache.db"
+            with sqlite3.connect(path) as db:
+                db.executescript("""CREATE TABLE dbinfo(VERSION); INSERT INTO dbinfo VALUES(248);
+                CREATE TABLE songs(ID,OFFSET,BPMS,STOPS,DELAYS,WARPS,FAKES);
+                INSERT INTO songs VALUES(1,0.125,'0=180.000001','','','','');
+                CREATE TABLE timingdatas(ID,OFFSET,BPMS,STOPS,DELAYS,WARPS,FAKES);
+                CREATE TABLE steps(STEPFILENAME,TIMINGDATAID,SONGID,CHARTKEY,STEPSTYPE);
+                INSERT INTO steps VALUES('a.sm',NULL,1,'X1','dance-single');""")
+            class Resolver:
+                def source(self,p):return root/p
+            before=path.read_bytes()
+            timing=cache_timing(root,root/"a.sm","X1",Resolver())
+            self.assertEqual(timing.offset,.125)
+            with self.assertRaises(ValueError):cache_timing(root,root/"b.sm","X1",Resolver())
+            self.assertEqual(path.read_bytes(),before)

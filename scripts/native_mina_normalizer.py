@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import struct
 
-POLICY="native-simfile-527-v1"
+POLICY="native-simfile-527-v2"
 MAX_ROWS=250000
 MAX_ROW=48*100000
 MAX_BYTES=32*1024*1024
@@ -231,56 +231,130 @@ def sm_ssc(text,fmt,ordinal):
         if version<f32(.7):warps=[(b,sub(v,b) if v>b else v) for b,v in warps]
     return note_masks(data),Timing(bpms,offset,stops,delays,warps,fakes)
 
-def osu(text,path):
-    # The native loader shares song timing across .osu files. Do not guess
-    # which sibling supplied timing/offset. Single-file folders only in v1.
-    if sum(p.suffix.lower()==".osu" for p in path.parent.iterdir() if p.is_file())!=1:
-        raise NotImplementedError("Shared osu song timing not yet resolved")
+def stoi(value):
+    """std::stoi accepts an integer prefix, including decimal timestamps."""
+    m=re.match(r"\s*[+-]?[0-9]+",value)
+    if not m:raise ValueError("Invalid osu integer: "+value)
+    n=int(m.group())
+    if not -(2**31)<=n<2**31:raise ValueError("osu integer out of range")
+    return n
+
+def osu_sections(text):
     sections={};section=""
     for line in text.splitlines():
         line=line.strip()
         if not line or line.startswith("//"):continue
         if line.startswith("[") and line.endswith("]"):section=line[1:-1]
         else:sections.setdefault(section,[]).append(line)
-    def fields(k):return dict(tuple(map(str.strip,l.split(":",1))) for l in sections.get(k,[]) if ":" in l)
-    if fields("General").get("Mode")!="3" or fields("Difficulty").get("CircleSize")!="4":raise ValueError("Not 4K osu mania")
-    tp=[];last=None
-    timing_lines=set(sections.get("TimingPoints",[]))
-    if len({int(l.split(",")[0]) for l in timing_lines})!=len(timing_lines):
-        raise NotImplementedError("osu timing points share timestamp")
-    for line in sorted(timing_lines,key=lambda l:int(l.split(",")[0])):
-        v=line.split(",");offset=max(0,int(v[0]));period=f32(float(v[1]))
+    return sections
+
+def osu_fields(sections,key):
+    return dict(tuple(map(str.strip,l.split(":",1))) for l in sections.get(key,[]) if ":" in l)
+
+def osu_bpm_timing(sections):
+    # std::map orders raw keys; std::sort only compares integer offsets.
+    # Equal offsets with distinct effective BPM are ambiguous across builds.
+    tp=[]
+    for line in sorted(set(sections.get("TimingPoints",[]))):
+        v=line.split(",");tp.append((stoi(v[0]),f32(float(v[1]))))
+    tp.sort(key=lambda x:x[0])
+    last=None;bpms={}
+    for offset,period in tp:
         if period>0:last=div(60000.,period);bpm=last
         elif last is not None and period<0:bpm=mul(last,abs(div(period,100.)))
-        else:raise NotImplementedError("Unsupported osu timing")
-        tp.append((offset,bpm))
-    # The native loader converts milliseconds into rows using song timing,
-    # not original millisecond timestamps. Restrict v1 to a constant BPM.
-    if tp and (any(b<=0 for _,b in tp) or any(abs(sub(div(b,60.),div(tp[0][1],60.)))>1e-6 for _,b in tp)):
-        raise NotImplementedError("osu variable or inherited timing changes")
-    bpm=tp[0][1] if tp else 120.
-    bps=div(bpm,60.)
-    objects=[]
-    for line in set(sections.get("HitObjects",[])):
-        v=line.split(",");x=int(v[0]);ms=int(v[2]);kind=int(v[3])
-        if not 0<=x<512:raise ValueError("Invalid osu lane")
-        if kind==128:raise NotImplementedError("osu holds need LiftsOnOsuHolds and overlap verification")
-        if kind&1:objects.append((ms,x//128))
-        else:raise NotImplementedError("Unsupported osu object")
-    if not objects:raise ValueError("No osu taps")
-    first=min(t for t,_ in objects);out={}
-    for t,lane in objects:
-        r=row(mul(div(f32(t-first),1000.),bps))
-        out[r]=out.get(r,0)|(1<<lane)
-    return out,Timing([(0.,bpm)],div(f32(-first),1000.))
+        else:raise NotImplementedError("Unsupported osu timing period")
+        if bpm<=0 or bpm>9999999:raise NotImplementedError("Extreme osu BPM")
+        offset=max(0,offset)
+        if offset in bpms and bpms[offset]!=bpm:
+            # Distinct original offsets that clamp to zero are ordered, but
+            # ties in std::sort are not guaranteed; cache timing can resolve.
+            raise NotImplementedError("Conflicting osu timing at same offset")
+        bpms[offset]=bpm
+    timing=Timing([(0.,next(iter(bpms.values()),120.))])
+    for ms,bpm in bpms.items():
+        r=osu_ms_row(ms,timing)
+        if r==0:continue
+        bps=div(bpm,60.)
+        last_row=next(reversed(timing.bps))
+        if r<last_row:raise NotImplementedError("Nonmonotonic osu BPM rows")
+        if r==last_row and timing.bps[r]!=bps:raise NotImplementedError("Conflicting osu BPM rows")
+        if abs(sub(bps,timing.bps[last_row]))>1e-6:timing.bps[r]=bps
+    return timing
 
-def normalize(path,ordinal):
+def osu_ms_row(ms,timing):
+    # GetBeatInternal with offset temporarily zero, starting at BPM row 0.
+    # Uses stored BPS after each event, NOT the GetBPM()/60 fast-path BPS.
+    if timing.stops or timing.delays or timing.warps:
+        raise NotImplementedError("Nonlinear cached osu timing")
+    seconds=div(f32(ms),1000.)
+    last_time=0.;last_row=0;bps=timing.bps[0]
+    for r,b in list(timing.bps.items())[1:]:
+        next_time=add(last_time,div(beat(r-last_row),bps))
+        if seconds<next_time:break
+        last_time=next_time;last_row=r;bps=b
+    return row(abs(add(beat(last_row),mul(sub(seconds,last_time),bps))))
+
+def osu(text,path,*,timing_override=None,use_lifts=False):
+    sections=osu_sections(text)
+    if stoi(osu_fields(sections,"General").get("Mode","0"))!=3 or stoi(osu_fields(sections,"Difficulty").get("CircleSize","0"))!=4:
+        raise ValueError("Not 4K osu mania")
+    # Native Song owns shared BPM segments. Independent path only accepts
+    # sibling timing equivalence, not a guessed first-loaded file.
+    snapshots={}
+    if timing_override is None:
+        timing=osu_bpm_timing(sections)
+        for sibling in sorted(path.parent.iterdir()):
+            if sibling==path or not sibling.is_file() or sibling.suffix.lower()!=".osu":continue
+            if sibling.stat().st_size>MAX_BYTES:raise ValueError("Sibling simfile too large")
+            raw=sibling.read_bytes();snapshots[sibling]=raw
+            other=osu_bpm_timing(osu_sections(raw.decode("utf-8-sig")))
+            if other.bps!=timing.bps:raise NotImplementedError("Conflicting shared osu timing; compare cache timing separately")
+    else:
+        timing=timing_override
+    taps=[];holds=[]
+    for line in sorted(set(sections.get("HitObjects",[]))):
+        v=line.split(",");x=stoi(v[0]);ms=stoi(v[2]);kind=stoi(v[3])
+        if not 0<=x<512:raise ValueError("Invalid osu lane")
+        if kind==128:holds.append((ms,stoi(v[5]),x//128))
+        elif kind&1:taps.append((ms,x//128))
+        else:raise NotImplementedError("Unsupported osu object")
+    if not taps and not holds:raise ValueError("No osu notes")
+    first=min([t for t,_ in taps]+[s for s,_,_ in holds])
+    timing.offset=div(f32(-first),1000.)
+    lanes=[{} for _ in range(4)]
+    for t,lane in taps:
+        lanes[lane][osu_ms_row(t-first,timing)]=1
+    # Taps are loaded first, then holds. A hold removes taps in its inclusive
+    # range. Refuse ambiguous overlapping/adjacent holds instead of guessing
+    # the NoteData::AddHoldNote merge behavior.
+    ranges=[[] for _ in range(4)]
+    for s,e,lane in sorted(holds):
+        start=osu_ms_row(s-first,timing);end=osu_ms_row(e-first,timing)
+        if end>start and use_lifts:end-=1
+        if end<=start:
+            lanes[lane][start]=1;continue
+        if any(start<=hi+1 and end>=lo-1 for lo,hi in ranges[lane]):
+            raise NotImplementedError("Adjacent or overlapping osu holds")
+        ranges[lane].append((start,end))
+        for r in list(lanes[lane]):
+            if start<=r<=end:del lanes[lane][r]
+        lanes[lane][start]=1
+        if use_lifts:lanes[lane][end+1]=0
+    out={}
+    for lane,notes in enumerate(lanes):
+        for r,mask in notes.items():out[r]=out.get(r,0)|(mask<<lane)
+    if any(s.read_bytes()!=raw for s,raw in snapshots.items()):
+        raise ValueError("Sibling source changed")
+    return out,timing
+
+def normalize(path,ordinal,*,timing_override=None,use_lifts=False):
     path=Path(path);fmt=path.suffix.lower().lstrip(".")
     if path.stat().st_size>MAX_BYTES:raise ValueError("Simfile too large")
     raw=path.read_bytes();text=raw.decode("utf-8-sig")
     if fmt in ("sm","ssc"):masks,timing=sm_ssc(text,fmt,ordinal)
-    elif fmt=="osu" and ordinal is None:masks,timing=osu(text,path)
+    elif fmt=="osu" and ordinal is None:masks,timing=osu(text,path,timing_override=timing_override,use_lifts=use_lifts)
     else:raise NotImplementedError("Unsupported native format or variant")
+    if timing_override is not None and fmt!="osu":timing=timing_override
     rows=[r for r in sorted(masks) if timing.judgable(r)]
     if not rows or len(rows)>MAX_ROWS:raise ValueError("Native row count out of bounds")
     absolute=[[r,masks[r],t] for r,t in zip(rows,timing.elapsed(rows))]
@@ -289,4 +363,5 @@ def normalize(path,ordinal):
     if not serialized or any(t<0 or t>3600 for _,t in serialized) or any(b[1]<a[1] for a,b in zip(serialized,serialized[1:])):
         raise ValueError("Invalid serialized native times")
     if raw!=path.read_bytes():raise ValueError("Source changed during normalization")
-    return {"policy":POLICY,"format":fmt,"raw_rows":absolute,"rows":serialized}
+    return {"policy":POLICY,"format":fmt,"raw_rows":absolute,"rows":serialized,
+            "timing_source":"native_cache" if timing_override is not None else "simfile"}
