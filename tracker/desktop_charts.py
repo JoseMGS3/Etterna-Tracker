@@ -119,6 +119,35 @@ def chart_id(args):
         raise ValueError("Invalid chart identity")
     return v
 
+def msd_bounds(args):
+    import math
+    lo,hi=args.get("min_msd"),args.get("max_msd")
+    for v in (lo,hi):
+        if v is not None and (type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1000):
+            raise ValueError("MSD bounds must be numbers between 0 and 1000")
+    if lo is not None and hi is not None and lo>hi:raise ValueError("Minimum MSD exceeds maximum")
+    return lo,hi
+
+def within_msd(value,bounds):
+    lo,hi=bounds
+    if lo is None and hi is None:return True
+    return value is not None and (lo is None or value>=lo) and (hi is None or value<=hi)
+
+def library_analysis_policy_digest(path):
+    # Query-only chart_page changes must not invalidate existing Dan results.
+    # Preserve the exact 6N.1–6N.6 namespace when the reviewed calculation
+    # code is unchanged, including Windows CRLF checkouts. Future changes to
+    # the calculation code generate a new digest, while query changes do not.
+    raw=Path(path).read_bytes()
+    normalized=raw.replace(b"\r\n",b"\n")
+    start=normalized.find(b"def chart_page(db,args):")
+    end=normalized.find(b"def main():",start)
+    if start<0 or end<0:return hashlib.sha256(raw).hexdigest()
+    core=hashlib.sha256(normalized[:start]+normalized[end:]).hexdigest()
+    if core=="2d55635de42814992f5dc4c7fb1781e6a1364ce527deda7679b78f2de6eca261":
+        return "2d1517fd3082743240961dae160d58efe52e7f004ed2b9583153f164d8634124" if b"\r\n" in raw else "5c9f54617f37a51bb86a49e4ed31fb8ba92df9389c4ae9af5ce777a4c40c6a78"
+    return core
+
 def library_query(db,args):
     limit,offset=page_args(args)
     query=args.get("query","")
@@ -128,7 +157,10 @@ def library_query(db,args):
     direction=args.get("direction","desc")
     if not isinstance(query,str) or len(query)>300 or skill not in ("Overall","Stream","Jumpstream","Handstream","Stamina","JackSpeed","Chordjack","Technical") or played not in ("all","played","unplayed") or sort not in ("msd","title","plays") or direction not in ("asc","desc"):
         raise ValueError("Invalid library filter")
+    lo,hi=msd_bounds(args)
     where=[];params=[]
+    if lo is not None:where.append("c.msd>=?");params.append(lo)
+    if hi is not None:where.append("c.msd<=?");params.append(hi)
     for token in query.casefold().split():
         where.append("instr(c.search,?)>0");params.append(token)
     if skill!="Overall":

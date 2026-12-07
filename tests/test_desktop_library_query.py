@@ -29,3 +29,19 @@ class LibraryQueryTests(unittest.TestCase):
                                 expected=[dict(json.loads(r[0]),plays=r[1]) for r in rows]
                                 got=library_query(db,dict(sort=sort,direction=direction,played=played,skill=skill,limit=5,offset=offset))
                                 self.assertEqual((got["total"],got["items"]),(total,expected))
+
+    def test_msd_range_before_pagination(self):
+        with sqlite3.connect(":memory:") as db:
+            db.executescript(SCHEMA)
+            for sql in LIBRARY_SCHEMA:db.execute(sql)
+            for i,msd in enumerate((None,24.9,25.,27.5,30.,30.1)):
+                k=str(i)
+                db.execute("INSERT INTO library VALUES(?,?,?,?,?,?,?,?,?)",(k,k,k,"Pack","Stream",msd,"test","source",json.dumps({"chart_id":k})))
+            p=library_query(db,dict(min_msd=25,max_msd=30,limit=2,offset=1))
+            self.assertEqual(p["total"],3)
+            self.assertEqual([x["chart_id"] for x in p["items"]],["3","2"])
+            self.assertEqual(library_query(db,dict(min_msd=25))["total"],4)
+            self.assertEqual(library_query(db,dict(max_msd=25))["total"],2)
+            self.assertEqual(library_query(db,{})["total"],6)
+            for bad in (dict(min_msd=30,max_msd=25),dict(min_msd="25"),dict(max_msd=float("nan")),dict(min_msd=True)):
+                with self.assertRaises(ValueError):library_query(db,bad)

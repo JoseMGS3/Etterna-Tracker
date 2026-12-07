@@ -118,11 +118,12 @@ def namespace(c):
     import shutil
     from .bundled_runtime import node_binary
     from .cache_namespace import backend_namespace,script_namespace
+    from .desktop_charts import library_analysis_policy_digest
     node=shutil.which(node_binary())
     if not node:raise ValueError("Node runtime unavailable")
     st=Path(node).stat()
     return digest(["library-v1",VERSION,OD_POLICY,UPSTREAM_REV,file_digest(c["engine"]),
-                   str(Path(node).resolve()),st.st_size,st.st_mtime_ns,chart_namespace(),backend_namespace(),script_namespace(),file_digest(__file__)])
+                   str(Path(node).resolve()),st.st_size,st.st_mtime_ns,chart_namespace(),backend_namespace(),script_namespace(),library_analysis_policy_digest(__file__)])
 
 def deadline(process,call):
     # The native and Node workers are private to this library slot. A hung
@@ -282,6 +283,8 @@ def chart_page(db,args):
     sort=args.get("sort","msd");direction=args.get("direction","desc");played=args.get("played","all")
     skill=args.get("skill","Overall");query=args.get("query","")
     if type(rate) is not int or not 70<=rate<=200 or rate%5 or category not in ("all","rice","ln","hybrid","unrated","analyzed","missing") or tile not in ("all","speed","stamina","jack","tech") or sort not in ("msd","title","plays","rice","ln") or direction not in ("asc","desc") or played not in ("all","played","unplayed") or skill not in SKILLSETS or not isinstance(query,str) or len(query)>300:raise ValueError("Invalid chart filter")
+    from .desktop_charts import msd_bounds,within_msd
+    bounds=msd_bounds(args)
     config,root=config_root(db);path=folder(db)/"library.db";data={};results={}
     if path.is_file():
         with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=5)) as conn:
@@ -309,7 +312,9 @@ def chart_page(db,args):
             values=msd_at_rate(data.get(cid),rate/100) if cid in data else c.get("msds") if rate==100 else None
             axes={k:x for k,x in (values or {}).items() if k!="Overall" and x is not None};dominant=max(axes,key=axes.get) if axes and max(axes.values())>0 else None
             if skill!="Overall" and dominant!=skill:continue
-            c.update(msd=values.get("Overall") if values else None,msds=values,dominant=dominant,plays=plays,analysis_rate=rate/100,analysis=v)
+            overall=values.get("Overall") if values else None
+            if not within_msd(overall,bounds):continue
+            c.update(msd=overall,msds=values,dominant=dominant,plays=plays,analysis_rate=rate/100,analysis=v)
             items.append(c)
     def field(c):
         if sort=="title":return c["title"].casefold()

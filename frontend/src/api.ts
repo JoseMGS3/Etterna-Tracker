@@ -43,7 +43,7 @@ export interface LibraryDanHalf {family:string;raw_dan:number;label:string|null;
 export interface LibraryDan {category:string;rice:LibraryDanHalf|null;ln:LibraryDanHalf|null;primary:LibraryDanHalf|null;od:number;od_source:string;msds:Record<string,number>;tiles:string[];tile_reason?:string|null;candidate_sides:string[]}
 export interface Chart {analysis?:LibraryDan|null;analysis_rate?:number; chart_id:string; chart_key:string; title:string; artist:string|null; charter:string|null; difficulty:string|null; pack:string|null; msd:number|null; msds:Record<Skill,number|null>|null; dominant:Skill|null; plays:number }
 export interface ChartPage {items:Chart[];total:number;limit:number;offset:number}
-export const getCharts=(args:{query:string;skill:Skill;played:string;sort:string;direction:string;limit:number;offset:number})=>invoke<ChartPage>("desktop_query",{command:"charts",args});
+export const getCharts=(args:{query:string;skill:Skill;played:string;sort:string;direction:string;limit:number;offset:number;min_msd?:number;max_msd?:number})=>invoke<ChartPage>("desktop_query",{command:"charts",args});
 export const getHistory=(chart_id:string,sort:string,offset:number)=>invoke<Page>("desktop_query",{command:"history",args:{chart_id,sort,offset,limit:20}});
 export const getArt=(chart_id:string,size:"small"|"large")=>invoke<string|null>("desktop_query",{command:"artwork",args:{chart_id,size}});
 
@@ -85,4 +85,4 @@ export interface LibraryPreview {charts:number;combinations:number;inventory:num
 export const libraryStatus=()=>invoke<LibraryStatus>("desktop_runtime",{command:"library_status",args:{}});
 export const libraryPreview=(args:LibraryOptions)=>invoke<LibraryPreview>("desktop_query",{command:"library_preview",args});
 export const libraryAction=(action:"start"|"pause"|"resume"|"cancel",args:LibraryOptions|Record<string,never>={})=>invoke<{accepted:boolean}>("desktop_runtime",{command:"library_"+action,args});
-export const getAnalyzedCharts=(args:{query:string;skill:Skill;played:string;sort:string;direction:string;limit:number;offset:number;rate:number;category:string;tile:string})=>invoke<ChartPage&{inventory_ready:boolean}>("desktop_query",{command:"library_charts",args});
+export const getAnalyzedCharts=(args:{query:string;skill:Skill;played:string;sort:string;direction:string;limit:number;offset:number;rate:number;category:string;tile:string;min_msd?:number;max_msd?:number})=>invoke<ChartPage&{inventory_ready:boolean}>("desktop_query",{command:"library_charts",args});
