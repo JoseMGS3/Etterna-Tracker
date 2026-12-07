@@ -68,7 +68,7 @@ class RecommendedTests(unittest.TestCase):
         self.assertAlmostEqual(r["pb"]["accuracy"],.96)
         self.assertIsNone(pb_recommendation(c,a,model(),[dict(p,od=9.)],SHA,None))
     def test_options(self):
-        for a in ({"rate":101},{"pool":"bad"},{"level":"bad"},{"tab":"gain"},{"limit":1000}):
+        for a in ({"rate":101},{"pool":"bad"},{"level":"bad"},{"tab":"gain"},{"limit":1000},{"min_rate":110,"max_rate":100},{"min_rate":71},{"min_increase":0},{"max_increase":20},{"min_increase":15,"max_increase":5},{"rate":100,"min_rate":95}):
             with self.assertRaises(ValueError):recommend_options(a)
 
     def test_installed_dedup_and_paging(self):
@@ -102,3 +102,52 @@ class RecommendedTests(unittest.TestCase):
                 self.assertIn(p["items"][0]["chart"]["chart_key"],("new1","new2"))
                 q=recommend(root/"desktop.db",db,{"limit":1,"offset":1,"played":"unplayed"})
                 self.assertNotEqual(p["items"][0]["chart"]["chart_key"],q["items"][0]["chart"]["chart_key"])
+
+
+    def test_interval_options_and_relative_increment(self):
+        a=recommend_options({"min_rate":95,"max_rate":115,"min_increase":10,"max_increase":15,"tab":"pb","pb_mode":"faster"})
+        self.assertEqual((a["min_rate"],a["max_rate"]),(95,115))
+        self.assertIsNone(pb_recommendation(chart(analysis_rate=1.05),a,model(),[score(wife=.98)],SHA,None))
+        r=pb_recommendation(chart(analysis_rate=1.1),a,model(),[score(wife=.98)],SHA,None)
+        self.assertEqual(r["reason"],"higher_rate")
+        self.assertIsNone(pb_recommendation(chart(analysis_rate=1.2),a,model(),[score(wife=.98)],SHA,None))
+        old=recommend_options({"rate":105})
+        self.assertEqual((old["min_rate"],old["max_rate"]),(105,105))
+
+    def test_range_ranks_across_rates_before_paging(self):
+        import json
+        import sqlite3
+        from contextlib import closing
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from tracker.desktop_api import SCHEMA,msd_at_rate,parse_msd_grid,msd_from_grid
+        from tracker.desktop_charts import LIBRARY_SCHEMA,recommend
+        def raw(base):
+            return ":".join(",".join(str(base+(i-3)*2) for _ in range(8)) for i in range(14))
+        with TemporaryDirectory() as tmp,closing(sqlite3.connect(":memory:")) as db:
+            root=Path(tmp).resolve();(root/"Songs"/"Pack").mkdir(parents=True)
+            db.executescript(SCHEMA)
+            for sql in LIBRARY_SCHEMA:db.execute(sql)
+            for i in range(7):
+                cid="hist"+str(i);key="K"+str(i)
+                p=score(score_key="S"+str(i),chart_key=key,library_id=cid,msds={"Overall":25.,"Stream":24.},ssrs={"Overall":25.,"Stream":24.})
+                db.execute("INSERT INTO plays VALUES("+",".join("?"*22)+")",(p["score_key"],key,cid,None,None,None,"Pack",p["date_time"],1.,.96,25.,25.,"Stream",None,None,None,1,0,"simulated",0,"history",json.dumps(p)))
+                db.execute("INSERT INTO play_charts VALUES(?,?)",(p["score_key"],cid))
+            data={}
+            for i,base in enumerate((24.75,25.75,26.75)):
+                cid="candidate"+str(i);rel="Songs/Pack/"+cid+".sm"
+                (root/rel).write_text("test")
+                data[cid]=(rel,raw(base))
+                c=chart(chart_id=cid,chart_key="new"+str(i),title=cid,msds=msd_at_rate(raw(base),1.))
+                db.execute("INSERT INTO library VALUES(?,?,?,?,?,?,?,?,?)",(cid,c["chart_key"],cid,"Pack","Stream",base,"test",rel,json.dumps(c)))
+                for r in range(70,201,5):
+                    self.assertEqual(msd_at_rate(raw(base),r/100),msd_from_grid(parse_msd_grid(raw(base)),r/100))
+            with patch("tracker.desktop_library_analysis.config_root",return_value=({},root)),patch("tracker.desktop_charts.recommendation_inventory",return_value=(data,{},False)):
+                p=recommend(root/"desktop.db",db,{"min_rate":95,"max_rate":105,"limit":2})
+                self.assertEqual(p["total"],3)
+                self.assertEqual(p["available_rates"],[95,100,105])
+                q=recommend(root/"desktop.db",db,{"min_rate":95,"max_rate":105,"limit":2,"offset":2})
+                all_rows=p["items"]+q["items"]
+                self.assertEqual(len({x["chart"]["chart_key"] for x in all_rows}),3)
+                self.assertEqual({x["chart"]["chart_id"]:x["chart"]["analysis_rate"] for x in all_rows},{"candidate0":1.05,"candidate1":1.,"candidate2":.95})

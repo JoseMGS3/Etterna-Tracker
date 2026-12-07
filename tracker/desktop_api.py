@@ -55,13 +55,20 @@ def dumps(v):
 def finite(v):
     return v if type(v) in (int,float) and math.isfinite(v) else None
 
-def msd_at_rate(serialized,rate):
-    """Native Steps::GetMSD from 14 cached rows (0.7–2.0), display only."""
+def parse_msd_grid(serialized):
+    """Validate the native cache's fourteen eight-axis rows once."""
     try:
         rows=[[float(x) for x in row.split(",")] for row in serialized.split(":")]
         if len(rows)!=14 or any(len(row)!=8 or any(finite(x) is None or x<0 for x in row) for row in rows):
             return None
-        if not math.isfinite(rate) or rate<=0:return None
+        return rows
+    except (AttributeError,ValueError,TypeError,IndexError):
+        return None
+
+def msd_from_grid(rows,rate):
+    """Same native Steps::GetMSD display policy, without repeated parsing."""
+    try:
+        if rows is None or not math.isfinite(rate) or rate<=0:return None
         if rate>2:result=[x*(1+(rate-2)*.5) for x in rows[-1]]
         elif rate<.7:result=[max(x*(1-(.7-rate)),0) for x in rows[0]]
         else:
@@ -69,6 +76,10 @@ def msd_at_rate(serialized,rate):
             result=rows[i] if not f else [a+(b-a)*f for a,b in zip(rows[i],rows[i+1])]
         return dict(zip(SKILLSETS,result))
     except (AttributeError,ValueError,TypeError,IndexError):return None
+
+def msd_at_rate(serialized,rate):
+    """Native Steps::GetMSD from 14 cached rows (0.7–2.0), display only."""
+    return msd_from_grid(parse_msd_grid(serialized),rate)
 
 @contextmanager
 def readonly(path,check=False):

@@ -347,7 +347,7 @@ def library_parity(dbpath,db,args):
 
 
 # 6N.8 / 6N.9 — local recommendation presentation, never score mutation.
-RECOMMEND_POLICY="personal-recommendations-v1"
+RECOMMEND_POLICY="personal-recommendations-v2"
 TRAINING_BANDS={
     "native":{"comfortable":(-2.,-.5),"progressive":(.25,1.25),"challenge":(1.25,3.)},
     "dan":{"comfortable":(-1.,-.25),"progressive":(.15,.75),"challenge":(.75,1.5)}
@@ -357,19 +357,24 @@ DAN_TRAINING_POOLS=("rc","ln","speed","stamina","jack","tech","hybrid_rc","hybri
 
 def recommend_options(args):
     from .desktop_insights import SKILLS
-    allowed={"tab","mode","pool","level","rate","played","pb_mode","query","limit","offset"}
+    allowed={"tab","mode","pool","level","rate","min_rate","max_rate","min_increase","max_increase","played","pb_mode","query","limit","offset"}
     if set(args)-allowed:raise ValueError("Invalid recommendation options")
     mode=args.get("mode","native")
     a=dict(tab="training",mode=mode,pool="Overall" if mode=="native" else "rc",
-           level="progressive",rate=100,played="all",pb_mode="same",query="",limit=20,offset=0)
-    a.update(args)
+           level="progressive",min_rate=100,max_rate=100,min_increase=5,max_increase=15,
+           played="all",pb_mode="same",query="",limit=20,offset=0)
+    if "rate" in args and ("min_rate" in args or "max_rate" in args):raise ValueError("Use a rate or a rate interval, not both")
+    if "rate" in args:a.update(min_rate=args["rate"],max_rate=args["rate"])
+    a.update({k:v for k,v in args.items() if k!="rate"})
     page_args(a)
     if (a["tab"] not in ("training","pb") or mode not in TRAINING_BANDS
         or a["pool"] not in (("Overall",*SKILLS) if mode=="native" else DAN_TRAINING_POOLS)
         or a["level"] not in ("comfortable","progressive","challenge")
         or a["played"] not in ("all","played","unplayed")
         or a["pb_mode"] not in ("same","faster")
-        or type(a["rate"]) is not int or not 70<=a["rate"]<=200 or a["rate"]%5
+        or any(type(a[k]) is not int or a[k]%5 for k in ("min_rate","max_rate","min_increase","max_increase"))
+        or not 70<=a["min_rate"]<=a["max_rate"]<=200
+        or not 5<=a["min_increase"]<=a["max_increase"]<=15
         or not isinstance(a["query"],str) or len(a["query"])>300):
         raise ValueError("Invalid recommendation filter")
     if a["tab"]=="pb" and mode=="dan" and a["pool"].startswith("hybrid"):
@@ -436,6 +441,9 @@ def pb_evidence(p,chart,a,sha):
         if not tiles or tiles[0]!=a["pool"]:return None
     return model_dan_accuracy(p,side)
 
+def increase_allowed(base_rate,target_rate,a):
+    return a["min_increase"]/100-1e-9<=target_rate-base_rate<=a["max_increase"]/100+1e-9
+
 def pb_recommendation(chart,a,pool,plays,sha,as_of):
     from .desktop_insights import estimate_personal,timestamp
     difficulty=recommendation_difficulty(chart,a)
@@ -452,7 +460,7 @@ def pb_recommendation(chart,a,pool,plays,sha,as_of):
         if accuracy is None:continue
         item=(accuracy,p)
         if abs(p["rate"]-rate)<1e-9:same.append(item)
-        elif .049999999<=rate-p["rate"]<=.150000001:lower.append(item)
+        elif increase_allowed(p["rate"],rate,a):lower.append(item)
     if a["pb_mode"]=="same":
         if not same:return None
         acc,best=max(same,key=lambda x:(x[0],x[1].get("date_time") or "",x[1]["score_key"]))
@@ -477,7 +485,7 @@ def pb_recommendation(chart,a,pool,plays,sha,as_of):
                 "date_time":best.get("date_time"),"age_days":age,"attempts":len(same) if same else len(lower),
                 "gain":gain},"_rank":(rank,-estimate["maps"],-(age or 0),chart["chart_id"])}
 
-def recommendation_inventory(dbpath,root,config,rate):
+def recommendation_inventory(dbpath,root,config,min_rate,max_rate):
     """Only read the existing chart cache, no engine calls or database writes."""
     from contextlib import closing
     import sqlite3
@@ -494,17 +502,20 @@ def recommendation_inventory(dbpath,root,config,rate):
         except (OSError,ValueError,KeyError):ns=None
         if ns is not None and meta.get("namespace")==ns:
             ready=True
-            results={cid:(source,sha,json.loads(payload)) for cid,source,sha,payload in conn.execute(
-                "SELECT r.id,i.source,r.sha,r.payload FROM results r JOIN active a ON a.id=r.id AND a.sha=r.sha JOIN inventory i ON i.id=r.id WHERE r.rate=? AND r.namespace=?",(rate,ns))}
+            results={}
+            for cid,rate,source,sha,payload in conn.execute(
+                "SELECT r.id,r.rate,i.source,r.sha,r.payload FROM results r JOIN active a ON a.id=r.id AND a.sha=r.sha JOIN inventory i ON i.id=r.id WHERE r.rate BETWEEN ? AND ? AND r.rate%5=0 AND r.namespace=?",(min_rate,max_rate,ns)):
+                results.setdefault(cid,{})[rate]=(source,sha,payload)
     return data,results,ready
 
 def recommend(dbpath,db,args):
     from collections import defaultdict
-    from .desktop_insights import build_personal_model
-    from .desktop_api import msd_at_rate
+    from .desktop_insights import build_personal_model,estimate_personal
+    from .desktop_api import parse_msd_grid,msd_from_grid
     from .desktop_library_analysis import config_root
     from .state import file_digest
-    a=recommend_options(args);config,root=config_root(dbpath);rate=a["rate"]/100
+    a=recommend_options(args);config,root=config_root(dbpath)
+    rates=tuple(range(a["min_rate"],a["max_rate"]+1,5))
     rows=[];history=defaultdict(list);key_history=defaultdict(list)
     for payload,cid in db.execute("SELECT p.payload,pc.chart_id FROM plays p JOIN play_charts pc ON p.score_key=pc.score_key"):
         p=json.loads(payload)
@@ -514,14 +525,20 @@ def recommend(dbpath,db,args):
     pool=model[a["mode"]][a["pool"]]
     result={"policy":RECOMMEND_POLICY,"items":[],"total":0,"limit":a["limit"],"offset":a["offset"],
             "anchor":pool["anchor"],"anchor_maps":pool["anchor_maps"],"pool_maps":pool["maps"],
-            "reason":None,"as_of":model["as_of"],"cap":RECOMMEND_LIMIT,"capped":False}
+            "reason":None,"as_of":model["as_of"],"cap":RECOMMEND_LIMIT,"capped":False,
+            "requested_rates":list(rates),"available_rates":[]}
     if a["tab"]=="training" and pool["anchor"] is None:
         return dict(result,reason="Not enough independent recent scores for this skillset or family (at least five required)")
-    data,verdicts,dan_ready=recommendation_inventory(dbpath,root,config,a["rate"])
-    if a["mode"]=="dan" and (not dan_ready or not verdicts):
-        return dict(result,reason="No current Dan results at this rate. Run Library Analysis for the relevant MSD/rate range.")
-    if a["mode"]=="native" and a["rate"]!=100 and not data:
-        return dict(result,reason="Rate inventory not available. Run Library Analysis once, or choose 1.00x.")
+    data,verdicts,dan_ready=recommendation_inventory(dbpath,root,config,a["min_rate"],a["max_rate"])
+    if a["mode"]=="dan":
+        available={r for group in verdicts.values() for r in group}
+        result["available_rates"]=[r for r in rates if r in available]
+        if not dan_ready or not available:
+            return dict(result,reason="No current Dan results in this interval. Run Library Analysis for the relevant MSD/rate range.")
+    else:
+        result["available_rates"]=list(rates) if data else [r for r in rates if r==100]
+        if not result["available_rates"]:
+            return dict(result,reason="Rate inventory not available. Run Library Analysis once, or include 1.00x.")
     resolver=LibraryResolver(root);hashes={};candidates=[];known_keys={p["chart_key"] for p in rows}
     def source_hash(source):
         if source not in hashes:
@@ -531,54 +548,58 @@ def recommend(dbpath,db,args):
         return hashes[source]
     for payload,source,search in db.execute("SELECT payload,source,search FROM library"):
         c=json.loads(payload);cid=c["chart_id"];plays=history.get(cid,[])
-        # A duplicate ChartKey with linked history is not a new discovery.
         linked=c["chart_key"] in known_keys
         if any(token not in search for token in a["query"].casefold().split()):continue
         if a["tab"]=="training" and (a["played"]=="played" and not linked or a["played"]=="unplayed" and linked):continue
         if a["tab"]=="pb" and not plays:continue
-        if a["tab"]=="pb" and a["pb_mode"]=="faster" and any(abs(p["rate"]-rate)<1e-9 for p in key_history[c["chart_key"]] if type(p.get("rate")) in (int,float)):continue
         info=data.get(cid);raw=info[1] if info and info[0]==source else None
-        values=msd_at_rate(raw,rate) if raw is not None else c.get("msds") if a["rate"]==100 else None
-        if values is None:continue
-        axes={k:v for k,v in values.items() if k!="Overall" and type(v) in (int,float)}
-        dominant=max(axes,key=axes.get) if axes and max(axes.values())>0 else None
-        evidence=verdicts.get(cid)
-        v=evidence[2] if evidence and evidence[0]==source else None
-        if a["mode"]=="dan" and v is None:continue
-        c.update(msd=values.get("Overall"),msds=values,dominant=dominant,plays=len(plays),
-                 analysis_rate=rate,analysis=v,known_chart_key=linked)
-        if a["tab"]=="training":
-            candidate=training_recommendation(c,a,pool)
-            if candidate:candidates.append((candidate,source,evidence[1] if v else None))
-        else:
-            # Do not hash every library chart for a PB query; first require a
-            # compatible model cell and some history at the requested rate.
-            difficulty=recommendation_difficulty(c,a)
-            if difficulty is None:continue
-            from .desktop_insights import estimate_personal
-            if not estimate_personal(pool,difficulty,rate):continue
-            if not any(abs(p["rate"]-rate)<1e-9 if a["pb_mode"]=="same" else .049999999<=rate-p["rate"]<=.150000001 for p in plays):continue
-            sha=source_hash(source)
-            if sha is None or a["mode"]=="dan" and sha!=evidence[1]:continue
-            candidate=pb_recommendation(c,a,pool,plays,sha,model["as_of"])
-            if candidate:candidates.append((candidate,source,evidence[1] if v else None))
-    # Deduplicate variants by ChartKey after ranking and validate installed
-    # source paths only for shortlisted results. Dan payloads require SHA
-    # equality, not just mtime. Native can omit stale optional Dan evidence.
+        grid=parse_msd_grid(raw)
+        group=verdicts.get(cid,{})
+        best=None
+        for r in rates:
+            rate=r/100
+            evidence=group.get(r)
+            if evidence and evidence[0]!=source:evidence=None
+            if a["mode"]=="dan" and evidence is None:continue
+            if a["tab"]=="pb":
+                if a["pb_mode"]=="faster" and any(abs(p["rate"]-rate)<1e-9 for p in key_history[c["chart_key"]] if type(p.get("rate")) in (int,float)):continue
+                if not any(abs(p["rate"]-rate)<1e-9 if a["pb_mode"]=="same" else increase_allowed(p["rate"],rate,a) for p in plays):continue
+            values=msd_from_grid(grid,rate) if grid is not None else c.get("msds") if r==100 else None
+            if values is None:continue
+            axes={k:v for k,v in values.items() if k!="Overall" and type(v) in (int,float)}
+            dominant=max(axes,key=axes.get) if axes and max(axes.values())>0 else None
+            v=json.loads(evidence[2]) if evidence and a["mode"]=="dan" else None
+            current=dict(c,msd=values.get("Overall"),msds=values,dominant=dominant,plays=len(plays),
+                         analysis_rate=rate,analysis=v,known_chart_key=linked)
+            if a["tab"]=="training":
+                candidate=training_recommendation(current,a,pool)
+            else:
+                difficulty=recommendation_difficulty(current,a)
+                if difficulty is None or not estimate_personal(pool,difficulty,rate):continue
+                sha=source_hash(source)
+                if sha is None or a["mode"]=="dan" and sha!=evidence[1]:continue
+                candidate=pb_recommendation(current,a,pool,plays,sha,model["as_of"])
+            if not candidate:continue
+            # Every active rate for this identity shares the current file SHA.
+            # Validate training candidates only when shortlisted; PB evidence
+            # already requires a current file hash before ranking.
+            candidate["_rank"]=(*candidate["_rank"][:-1],abs(r-100),r,candidate["_rank"][-1])
+            if best is None or candidate["_rank"]<best[0]["_rank"]:
+                best=(candidate,source,evidence)
+        if best is not None:candidates.append(best)
     candidates.sort(key=lambda x:x[0]["_rank"])
     selected=[];seen=set()
-    for item,source,sha in candidates:
+    for item,source,evidence in candidates:
         chart=item["chart"];key=chart["chart_key"]
-        if key in seen:continue
-        if resolver.source(source) is None:continue
-        if sha and source_hash(source)!=sha:
-            if a["mode"]=="dan":continue
-            chart["analysis"]=None
+        if key in seen or resolver.source(source) is None:continue
+        if evidence and source_hash(source)==evidence[1]:
+            if chart["analysis"] is None:chart["analysis"]=json.loads(evidence[2])
+        elif a["mode"]=="dan":continue
         seen.add(key);item.pop("_rank",None);selected.append(item)
         if len(selected)>RECOMMEND_LIMIT:break
     result["capped"]=len(selected)>RECOMMEND_LIMIT
     selected=selected[:RECOMMEND_LIMIT]
     result["total"]=len(selected)
     result["items"]=selected[a["offset"]:a["offset"]+a["limit"]]
-    if not selected:result["reason"]="No supported candidates for these filters. Try a different skillset, difficulty level, or rate."
+    if not selected:result["reason"]="No supported candidates for these filters. Try a different skillset, difficulty level, or rate interval."
     return result
