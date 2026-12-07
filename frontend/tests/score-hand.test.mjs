@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {laneMatches,manipMean} from "../src/score-hand.ts";
 import {section} from "../src/plot-range.ts";
-test("Total/L/D and single lane preserve physical 4K column identities",()=>{
+test("Total/L/R and single lane preserve physical 4K column identities",()=>{
  const lanes=[0,1,2,3];
  assert.deepEqual(lanes.filter(l=>laneMatches(l,"all")),lanes);
  assert.deepEqual(lanes.filter(l=>laneMatches(l,"left")),[0,1]);

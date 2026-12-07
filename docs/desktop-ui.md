@@ -770,7 +770,7 @@ on a read starts a replacement worker; an ambiguous save does not retry.
 
 ### Score analytics: Manip Factor and hand scopes
 
-Native offset plot exposes Total / L (columns 1–2) / D (3–4), preserving
+Native offset plot exposes Total / L (columns 1–2) / R (3–4), preserving
 individual lane filters. Counts, reconstructed Wife3, mean, population SD,
 MF and graph use the same hand and selected row range. Dan simulation uses
 the same hand/lane filter for trace, counts and both accuracies; MF is native
