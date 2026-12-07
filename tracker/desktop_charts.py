@@ -347,10 +347,10 @@ def library_parity(dbpath,db,args):
 
 
 # 6N.8 / 6N.9 — local recommendation presentation, never score mutation.
-RECOMMEND_POLICY="personal-recommendations-v2"
+RECOMMEND_POLICY="personal-recommendations-v3"
 TRAINING_BANDS={
-    "native":{"comfortable":(-2.,-.5),"progressive":(.25,1.25),"challenge":(1.25,3.)},
-    "dan":{"comfortable":(-1.,-.25),"progressive":(.15,.75),"challenge":(.75,1.5)}
+    "native":{"comfortable":(-1.5,-.5),"progressive":(.1,1.2),"challenge":(1.25,2.)},
+    "dan":{"comfortable":(-1.5,-1.),"progressive":(.1,.5),"challenge":(.75,1.)}
 }
 RECOMMEND_LIMIT=200
 DAN_TRAINING_POOLS=("rc","ln","speed","stamina","jack","tech","hybrid_rc","hybrid_ln")
@@ -413,8 +413,8 @@ def training_recommendation(chart,a,pool):
     if difficulty is None:return None
     lower,upper=TRAINING_BANDS[a["mode"]][a["level"]]
     delta=difficulty-anchor
-    # Shared boundary belongs to the harder band only.
-    if not lower<=delta<=upper or a["level"]=="progressive" and delta>=upper:return None
+    # Both endpoints are inclusive; gaps between bands are intentional.
+    if not lower-1e-9<=delta<=upper+1e-9:return None
     midpoint=(lower+upper)/2
     estimate=None if a["pool"].startswith("hybrid") else estimate_personal(pool,difficulty,chart["analysis_rate"])
     return {"chart":chart,"difficulty":difficulty,"anchor":anchor,"delta":delta,"estimate":estimate,

@@ -1,5 +1,5 @@
 import unittest
-from tracker.desktop_charts import recommend_options,recommendation_difficulty,training_recommendation,pb_recommendation
+from tracker.desktop_charts import recommend_options,recommendation_difficulty,training_recommendation,pb_recommendation,TRAINING_BANDS
 
 SHA="a"*64
 def model(anchor=25):
@@ -151,3 +151,20 @@ class RecommendedTests(unittest.TestCase):
                 all_rows=p["items"]+q["items"]
                 self.assertEqual(len({x["chart"]["chart_key"] for x in all_rows}),3)
                 self.assertEqual({x["chart"]["chart_id"]:x["chart"]["analysis_rate"] for x in all_rows},{"candidate0":1.05,"candidate1":1.,"candidate2":.95})
+
+
+    def test_updated_training_bands_inclusive(self):
+        expected={"native":{"comfortable":(-1.5,-.5),"progressive":(.1,1.2),"challenge":(1.25,2.)},
+                  "dan":{"comfortable":(-1.5,-1.),"progressive":(.1,.5),"challenge":(.75,1.)}}
+        self.assertEqual(TRAINING_BANDS,expected)
+        for mode,bands in expected.items():
+            anchor=25. if mode=="native" else 10.
+            for level,(lo,hi) in bands.items():
+                a=recommend_options({"mode":mode,"level":level})
+                for delta,accepted in ((lo,True),(hi,True),((lo+hi)/2,True),(lo-.001,False),(hi+.001,False)):
+                    with self.subTest(mode=mode,level=level,delta=delta):
+                        difficulty=anchor+delta
+                        c=chart(msds={"Overall":difficulty}) if mode=="native" else chart(analysis={
+                            "category":"rice","candidate_sides":["rice"],
+                            "primary":{"family":"rice","raw_dan":difficulty},"tiles":["speed"]})
+                        self.assertEqual(training_recommendation(c,a,model(anchor)) is not None,accepted)
