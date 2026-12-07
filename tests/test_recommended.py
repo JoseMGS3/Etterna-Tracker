@@ -195,3 +195,56 @@ class RecommendedTests(unittest.TestCase):
             m=model()
             m["by_rate"]["base"][0]["median"]=target
             self.assertEqual(pb_recommendation(c,a,m,[p],SHA,None) is not None,accepted)
+
+
+    def test_gain_options_and_target(self):
+        from tracker.desktop_contributions import gain_candidate
+        a=recommend_options({"tab":"ssr_gain","mode":"native"})
+        self.assertEqual(gain_candidate(chart(),a,model())["target_accuracy"],.98)
+        self.assertIsNone(gain_candidate(chart(analysis_rate=.8),a,model()))
+        with self.assertRaises(ValueError):recommend_options({"tab":"dan_gain","mode":"native"})
+        with self.assertRaises(ValueError):recommend_options({"tab":"dan_gain","mode":"dan","pool":"hybrid_rc"})
+
+    def test_native_counterfactual_uses_pb_selection(self):
+        from tracker.desktop_contributions import native_gain_context,native_counterfactual
+        from tracker.ssr import SKILLSETS
+        values={k:25. for k in SKILLSETS}
+        row={"chart_key":"K","score_key":"old","rate":1.,"date_time":"2026-11-01 00:00:00",
+             "calc_version":527,"ssr_norm_percent":.96,"stored_ssrs":values,"valid":True,
+             "no_chord_cohesion":True,"grade":"Tier01"}
+        context=native_gain_context({"calc_version":527,"native":[row]},"Overall")
+        self.assertIsNone(native_counterfactual(context,chart(),.95,{k:40. for k in SKILLSETS},"Overall"))
+        after=native_counterfactual(context,chart(),.98,{k:40. for k in SKILLSETS},"Overall")
+        self.assertGreater(after,context[3])
+        self.assertEqual(context[0]["K"][1.][0].score_key,"old")
+
+    def test_dan_counterfactual_uses_family_and_floor(self):
+        from tracker.desktop_contributions import dan_gain_context,dan_counterfactual
+        from tracker.player_dan import aggregate_side
+        clears=[];variants={}
+        for i in range(5):
+            k="K"+str(i);v="V1:"+format(i,"064x")+":single";variants[k]=v
+            clears.append({"score_key":k,"chart_key":k,"family_key":k,"rate":1.,"side":"rc",
+                           "credited_dan":10.,"tiles":["speed"]})
+        r=aggregate_side(clears,"rc")
+        profile={"calculated_ratings":{"rc":r,"ln":None},"final_ratings":{"rice":{"final_raw":10.,"verified_clear_raw":None}}}
+        context=dan_gain_context({"dan":clears},profile,variants,"rice")
+        c=chart(chart_key="new",analysis={"tiles":["speed"]})
+        self.assertGreater(dan_counterfactual(context,c,"V1:"+"a"*64+":single",12.,"rice"),10.)
+        self.assertIsNone(dan_counterfactual(context,c,variants["K0"],9.,"rice"))
+        self.assertIsNone(dan_counterfactual((context[0],context[1],20.,20.),c,"V1:"+"a"*64+":single",12.,"rice"))
+        self.assertEqual(len(context[0]),5)
+
+
+    def test_dan_gain_context_rejects_incomplete_evidence(self):
+        from tracker.desktop_contributions import dan_gain_context
+        from tracker.player_dan import aggregate_side
+        rows=[{"score_key":str(i),"chart_key":str(i),"family_key":str(i),"rate":1.,"side":"rc",
+               "credited_dan":10.,"tiles":["speed"]} for i in range(5)]
+        variants={str(i):"V1:"+format(i,"064x")+":single" for i in range(5)}
+        profile={"calculated_ratings":{"rc":aggregate_side(rows,"rc"),"ln":None},
+                 "final_ratings":{"rice":{"final_raw":10.,"verified_clear_raw":None}}}
+        with self.assertRaises(ValueError):dan_gain_context({"dan":rows[:-1]},profile,variants,"rice")
+        with self.assertRaises(ValueError):dan_gain_context({"dan":rows},profile,{},"rice")
+        profile["final_ratings"]["rice"]["final_raw"]=11.
+        with self.assertRaises(ValueError):dan_gain_context({"dan":rows},profile,variants,"rice")

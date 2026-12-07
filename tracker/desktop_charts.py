@@ -347,7 +347,7 @@ def library_parity(dbpath,db,args):
 
 
 # 6N.8 / 6N.9 — local recommendation presentation, never score mutation.
-RECOMMEND_POLICY="personal-recommendations-v4"
+RECOMMEND_POLICY="personal-recommendations-v5"
 HIGHER_RATE_MIN_PREVIOUS={"native":.96,"rc":.98,"ln":.97}
 HIGHER_RATE_MIN_ESTIMATE=.95
 
@@ -372,7 +372,7 @@ def recommend_options(args):
     if "rate" in args:a.update(min_rate=args["rate"],max_rate=args["rate"])
     a.update({k:v for k,v in args.items() if k!="rate"})
     page_args(a)
-    if (a["tab"] not in ("training","pb") or mode not in TRAINING_BANDS
+    if (a["tab"] not in ("training","pb","ssr_gain","dan_gain") or mode not in TRAINING_BANDS
         or a["pool"] not in (("Overall",*SKILLS) if mode=="native" else DAN_TRAINING_POOLS)
         or a["level"] not in ("comfortable","progressive","challenge")
         or a["played"] not in ("all","played","unplayed")
@@ -382,8 +382,9 @@ def recommend_options(args):
         or not 5<=a["min_increase"]<=a["max_increase"]<=15
         or not isinstance(a["query"],str) or len(a["query"])>300):
         raise ValueError("Invalid recommendation filter")
-    if a["tab"]=="pb" and mode=="dan" and a["pool"].startswith("hybrid"):
-        raise ValueError("Hybrid PB requires separate side validation")
+    if a["tab"]=="ssr_gain" and mode!="native" or a["tab"]=="dan_gain" and mode!="dan":raise ValueError("Gain category requires its own rating system")
+    if a["tab"] in ("pb","dan_gain") and mode=="dan" and a["pool"].startswith("hybrid"):
+        raise ValueError("Hybrid PB and gain require separate side validation")
     return a
 
 def recommendation_difficulty(chart,a):
@@ -528,6 +529,11 @@ def recommend(dbpath,db,args):
         rows.append(p);history[cid].append(p);key_history[p["chart_key"]].append(p)
     model=build_personal_model(rows)
     pool=model[a["mode"]][a["pool"]]
+    gain_mode=a["tab"] in ("ssr_gain","dan_gain")
+    gain_candidates_total=0
+    if gain_mode:
+        from .desktop_contributions import SSR_GAIN_LIMIT,DAN_GAIN_LIMIT,gain_candidate
+        gain_buffer=4*(SSR_GAIN_LIMIT if a["mode"]=="native" else DAN_GAIN_LIMIT)
     result={"policy":RECOMMEND_POLICY,"items":[],"total":0,"limit":a["limit"],"offset":a["offset"],
             "anchor":pool["anchor"],"anchor_maps":pool["anchor_maps"],"pool_maps":pool["maps"],
             "reason":None,"as_of":model["as_of"],"cap":RECOMMEND_LIMIT,"capped":False,
@@ -555,7 +561,7 @@ def recommend(dbpath,db,args):
         c=json.loads(payload);cid=c["chart_id"];plays=history.get(cid,[])
         linked=c["chart_key"] in known_keys
         if any(token not in search for token in a["query"].casefold().split()):continue
-        if a["tab"]=="training" and (a["played"]=="played" and not linked or a["played"]=="unplayed" and linked):continue
+        if (a["tab"]=="training" or gain_mode) and (a["played"]=="played" and not linked or a["played"]=="unplayed" and linked):continue
         if a["tab"]=="pb" and not plays:continue
         info=data.get(cid);raw=info[1] if info and info[0]==source else None
         grid=parse_msd_grid(raw)
@@ -578,6 +584,8 @@ def recommend(dbpath,db,args):
                          analysis_rate=rate,analysis=v,known_chart_key=linked)
             if a["tab"]=="training":
                 candidate=training_recommendation(current,a,pool)
+            elif gain_mode:
+                candidate=gain_candidate(current,a,pool)
             else:
                 difficulty=recommendation_difficulty(current,a)
                 if difficulty is None or not estimate_personal(pool,difficulty,rate):continue
@@ -585,6 +593,12 @@ def recommend(dbpath,db,args):
                 if sha is None or a["mode"]=="dan" and sha!=evidence[1]:continue
                 candidate=pb_recommendation(current,a,pool,plays,sha,model["as_of"])
             if not candidate:continue
+            if gain_mode:
+                gain_candidates_total+=1
+                candidates.append((candidate,source,evidence))
+                if len(candidates)>=2*gain_buffer:
+                    candidates.sort(key=lambda x:x[0]["_rank"]);del candidates[gain_buffer:]
+                continue
             # Every active rate for this identity shares the current file SHA.
             # Validate training candidates only when shortlisted; PB evidence
             # already requires a current file hash before ranking.
@@ -593,6 +607,9 @@ def recommend(dbpath,db,args):
                 best=(candidate,source,evidence)
         if best is not None:candidates.append(best)
     candidates.sort(key=lambda x:x[0]["_rank"])
+    if gain_mode:
+        from .desktop_contributions import evaluate_gain
+        return evaluate_gain(db,root,a,result,candidates[:gain_buffer],resolver,source_hash,gain_candidates_total)
     selected=[];seen=set()
     for item,source,evidence in candidates:
         chart=item["chart"];key=chart["chart_key"]
