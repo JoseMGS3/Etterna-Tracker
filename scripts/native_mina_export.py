@@ -96,10 +96,10 @@ def expanded_cases(cases,rates,goals):
     return out
 
 
-def prepare_expanded(db,folder,limit,rates,goals):
+def prepare_expanded(db,folder,limit,rates,goals,formats=None):
     sys.path.insert(0,str(ROOT))
     from tracker.desktop_api import readonly
-    cases,skips=desktop_cases(db,limit)
+    cases,skips=desktop_cases(db,limit,formats=formats)
     if not cases:raise ValueError("No eligible native charts")
     with readonly(db,check=True) as con:
         profile=json.loads(con.execute("SELECT value FROM meta WHERE key='profile'").fetchone()[0])
@@ -109,7 +109,7 @@ def prepare_expanded(db,folder,limit,rates,goals):
     requests=expanded_cases(cases,rates,goals)
     manifest={"schema":"mina527-export-v1","token":token,"root":str(root),
               "destination":destination,"cases":requests,"skips":skips,
-              "sample":{"unique_charts":len(cases),"requested_limit":limit,"rates":rates,"goals":goals}}
+              "sample":{"unique_charts":len(cases),"requested_limit":limit,"rates":rates,"goals":goals,"formats":formats}}
     rows=",\n".join("{id="+lua_string(c["id"])+",key="+lua_string(c["chart_key"])+
                     ",rate="+repr(c["rate"])+",goal="+repr(c["goal"])+"}" for c in requests)
     template=(ROOT/"scripts/native_mina_export.lua").read_text(encoding="utf-8")
@@ -240,7 +240,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="command",required=True)
     a=sub.add_parser("prepare");a.add_argument("--desktop-db",type=Path,required=True);a.add_argument("--previous-report",type=Path,required=True);a.add_argument("--folder",type=Path,required=True)
-    a=sub.add_parser("prepare-expanded");a.add_argument("--desktop-db",type=Path,required=True);a.add_argument("--folder",type=Path,required=True);a.add_argument("--limit",type=int,default=500);a.add_argument("--rates",type=float,nargs="+",default=[.9,1.,1.1]);a.add_argument("--goals",type=float,nargs="+",default=[.93,.965])
+    a=sub.add_parser("prepare-expanded");a.add_argument("--desktop-db",type=Path,required=True);a.add_argument("--folder",type=Path,required=True);a.add_argument("--limit",type=int,default=500);a.add_argument("--rates",type=float,nargs="+",default=[.9,1.,1.1]);a.add_argument("--goals",type=float,nargs="+",default=[.93,.965]);a.add_argument("--formats",choices=["sm","ssc","osu"],nargs="+")
     a=sub.add_parser("install");a.add_argument("--folder",type=Path,required=True);a.add_argument("--theme",required=True)
     a=sub.add_parser("restore");a.add_argument("--folder",type=Path,required=True)
     a=sub.add_parser("compare");a.add_argument("--folder",type=Path,required=True);a.add_argument("--output",type=Path,required=True);a.add_argument("--engine",type=Path,default=DEFAULT_ENGINE);a.add_argument("--tolerance",type=float,default=.01)
@@ -249,7 +249,7 @@ def main():
     elif a.command=="prepare-expanded":
         if not 1<=a.limit<=500 or len(a.rates)*len(a.goals)>12 or len(set(a.rates))!=len(a.rates) or len(set(a.goals))!=len(a.goals) or any(not math.isfinite(x) or not .7<=x<=2 for x in a.rates) or any(not math.isfinite(x) or not 0<x<=1 for x in a.goals):
             p.error("Invalid expanded sample limits")
-        prepare_expanded(a.desktop_db,a.folder,a.limit,a.rates,a.goals)
+        prepare_expanded(a.desktop_db,a.folder,a.limit,a.rates,a.goals,a.formats)
     elif a.command=="install":install(a.folder,a.theme)
     elif a.command=="restore":restore(a.folder)
     else:

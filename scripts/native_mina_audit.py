@@ -100,7 +100,7 @@ def audit(engine,cases,tolerance,kind):
             "passed":len(comparable)==len(rows) and all(r["within_tolerance"] for r in comparable),
             "native_parity_proven":False}
 
-def desktop_cases(path,limit):
+def desktop_cases(path,limit,*,formats=None):
     """Read published native inputs and exact linked source identity. This is
     an integer-ms diagnostic, NOT a complete Etterna-native row serializer."""
     import sys
@@ -119,6 +119,7 @@ def desktop_cases(path,limit):
         resolve=gain_source_resolver(Path(profile["native_root"]))
         for payload,source,chart_payload in db.execute("SELECT p.payload,c.source,c.payload FROM plays p JOIN play_charts pc ON p.score_key=pc.score_key JOIN library c ON c.chart_id=pc.chart_id ORDER BY p.date_time DESC,p.score_key"):
             p=json.loads(payload);c=json.loads(chart_payload);s=native.get(p["score_key"])
+            if formats is not None and Path(source or "").suffix.lower().lstrip(".") not in formats:continue
             if c["chart_key"] in seen:continue
             if not s or s.get("calc_version")!=527 or s.get("valid") is not True or s.get("no_chord_cohesion") is not True or not clean_model_score(p):
                 skips["ineligible_score"]+=1;continue

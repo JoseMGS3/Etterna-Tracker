@@ -139,6 +139,7 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
         report["unique_charts_comparable"]=len({r["chart_key"] for r in valid})
         report["unique_charts_exact"]=sum(all(r["status"]=="compared" and r["geometry"]["absolute_times_exact"] and r["serialized_rows_exact"] and r["live_vs_offline"]["max_abs_error"]==0 for r in results if r["chart_key"]==key) for key in {r["chart_key"] for r in results})
     report["all_comparable_exact"]=bool(valid) and all(r["geometry"]["absolute_times_exact"] and r["serialized_rows_exact"] and r["live_vs_offline"]["max_abs_error"]==0 for r in valid)
+    report["passed"]=report["passed"] and report["all_comparable_exact"]
     if baseline is not None:
         report["baseline"]=baseline_check(report,baseline)
         report["passed"]=report["passed"] and report["baseline"]["passed"]
