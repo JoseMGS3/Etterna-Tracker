@@ -186,3 +186,11 @@ span.rate-badge,.song-info span.rate-badge{display:inline-block;vertical-align:b
 /* Non-modal diagnostic console above ordinary score overlays. */
 
 .developer-details{margin:12px 0;padding:10px;border:1px solid var(--border,#66505f);border-radius:6px;font:12px/1.5 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}.developer-details pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
+
+/* Score overview uses the two-column rail only above the full-width replay. */
+.score-detail-grid{align-items:start}
+.score-replay-panel{grid-column:1/-1;min-width:0;border-top:1px solid var(--b3);padding-top:12px}
+.score-replay-panel .judgment-mode{margin-top:0}
+.score-replay-panel .judgment-plot{margin:10px 0 0}
+.score-replay-panel .judgment-plot-counts{grid-template-columns:repeat(auto-fit,minmax(min(100%,90px),1fr))}
+.score-replay-panel .judgment-plot-counts>div{min-width:0;padding:8px 5px}

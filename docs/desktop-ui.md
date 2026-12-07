@@ -795,3 +795,9 @@ On-demand, no new publication fields, no scoring cache changes or rating
 writes. Tests use synthetic timing, rate changes, simultaneous notes,
 missing samples, hand weighting and failure isolation; exact addon parity
 for unusual maps is not asserted (notably exclusion of misses and lifts).
+
+Score detail layout: the overview and skill/Dan credit rail occupy the first
+row only; native and Dan replay controls, plots and sectional analytics span
+the entire detail grid below. Responsive statistic cards fill available width.
+Narrow windows stack the overview and rail before the replay. No query or
+calculation changes.
