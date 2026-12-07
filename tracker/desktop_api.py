@@ -427,6 +427,9 @@ def dispatch(path,command,args):
                 score=db.execute("SELECT payload FROM plays WHERE score_key=?",(item["score_key"],)).fetchone()
                 item["play"]=json.loads(score[0]) if score else None
             return result
+        if command=="recommended":
+            from .desktop_charts import recommend
+            return recommend(path,db,args)
         if command=="personal_model":
             from .desktop_insights import personal_model_query
             return personal_model_query(db,args)

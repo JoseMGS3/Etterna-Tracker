@@ -94,3 +94,8 @@ export interface ParityRow {title:string;chart_id:string;rate:number;category:st
 export interface LibraryParity {sample_limit:number;counts:Record<string,number>;rows:ParityRow[];reason:string|null;comparable:number}
 export const getPersonalModel=()=>invoke<PersonalModel>("desktop_query",{command:"personal_model",args:{}});
 export const getLibraryParity=()=>invoke<LibraryParity>("desktop_query",{command:"library_parity",args:{limit:80}});
+
+export interface RecommendationOptions {tab:"training"|"pb";mode:"native"|"dan";pool:string;level:"comfortable"|"progressive"|"challenge";rate:number;played:"all"|"played"|"unplayed";pb_mode:"same"|"faster";query:string;limit:number;offset:number}
+export interface Recommendation {chart:Chart&{known_chart_key?:boolean};difficulty:number;anchor:number|null;delta:number|null;estimate:Pick<ModelCell,"maps"|"q25"|"median"|"q75"|"confidence"|"observed_min"|"observed_max">|null;reason:string;pb:{score_key:string;rate:number;accuracy:number;date_time:string|null;age_days:number|null;attempts:number;gain:number|null}|null}
+export interface RecommendationPage {policy:string;items:Recommendation[];total:number;limit:number;offset:number;anchor:number|null;anchor_maps:number;pool_maps:number;reason:string|null;as_of:string|null;cap:number;capped:boolean}
+export const getRecommendations=(args:RecommendationOptions)=>invoke<RecommendationPage>("desktop_query",{command:"recommended",args});

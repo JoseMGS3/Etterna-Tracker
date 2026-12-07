@@ -1,0 +1,104 @@
+import unittest
+from tracker.desktop_charts import recommend_options,recommendation_difficulty,training_recommendation,pb_recommendation
+
+SHA="a"*64
+def model(anchor=25):
+    cell={"lower":24,"upper":28,"maps":12,"median":.98,"q25":.96,"q75":.99,"confidence":"moderate","observed_min":24.,"observed_max":27.9}
+    return {"anchor":anchor,"by_rate":{"base":[cell],"fast":[cell],"slow":[]}}
+def chart(**patch):
+    c={"chart_id":"A","chart_key":"K","title":"Test","dominant":"Stream","msds":{"Overall":25.8,"Stream":25.5},"analysis_rate":1.,"plays":1}
+    c.update(patch);return c
+def score(**patch):
+    p={"score_key":"S","chart_key":"K","library_id":"A","variant_key":"V1:"+SHA+":0","modifiers":"",
+       "rate":1.,"wife":.96,"ssr":25.,"date_time":"2026-11-01 10:00:00","status":"simulated","grade":"Tier01",
+       "wife_grade":"AA","dominant":"Stream","category":"rice","od":8.,"note_count":100,"holds":0,
+       "dan_sides":["rc"],"side_judgments":{"rc":[0,88,0,12,0,0,0]},"dan_tiles":["speed"]}
+    p.update(patch);return p
+
+class RecommendedTests(unittest.TestCase):
+    def test_training_bounds_and_sparse(self):
+        a=recommend_options({})
+        r=training_recommendation(chart(),a,model())
+        self.assertEqual(r["reason"],"training_progressive")
+        self.assertAlmostEqual(r["delta"],.8)
+        self.assertEqual(r["estimate"]["median"],.98)
+        self.assertIsNone(training_recommendation(chart(),a,model(None)))
+        self.assertIsNone(training_recommendation(chart(msds={"Overall":26.25}),a,model()))
+        self.assertIsNotNone(training_recommendation(chart(msds={"Overall":26.25}),dict(a,level="challenge"),model()))
+        self.assertIsNone(recommendation_difficulty(chart(),dict(a,pool="JackSpeed")))
+        r=training_recommendation(chart(analysis_rate=.8),a,model())
+        self.assertIsNone(r["estimate"])
+    def test_dan_primary_and_hybrid(self):
+        v={"category":"rice","candidate_sides":["rice"],"primary":{"family":"rice","raw_dan":8.4},"tiles":["speed","tech"]}
+        c=chart(analysis=v)
+        a=recommend_options({"mode":"dan","pool":"speed"})
+        self.assertEqual(recommendation_difficulty(c,a),8.4)
+        self.assertIsNone(recommendation_difficulty(c,dict(a,pool="tech")))
+        self.assertIsNone(recommendation_difficulty(c,dict(a,pool="ln")))
+        c["analysis"]=dict(v,category="hybrid")
+        self.assertIsNone(recommendation_difficulty(c,a))
+        self.assertEqual(recommendation_difficulty(c,dict(a,pool="hybrid_rc")),8.4)
+        self.assertIsNone(recommendation_difficulty(c,dict(a,pool="hybrid_ln")))
+        with self.assertRaises(ValueError):recommend_options({"mode":"dan","tab":"pb","pool":"hybrid_rc"})
+    def test_pb_uses_best_not_last(self):
+        a=recommend_options({"tab":"pb"})
+        rows=[score(),score(score_key="old",wife=.97,date_time="2026-10-01 10:00:00")]
+        r=pb_recommendation(chart(),a,model(),rows,SHA,"2026-12-01T00:00:00")
+        self.assertEqual(r["pb"]["score_key"],"old")
+        self.assertAlmostEqual(r["pb"]["gain"],.01)
+        self.assertEqual(r["pb"]["attempts"],2)
+        self.assertIsNone(pb_recommendation(chart(),a,model(),rows+[score(score_key="better",wife=.98)],SHA,None))
+        self.assertIsNone(pb_recommendation(chart(),a,model(),rows,"b"*64,None))
+        self.assertIsNone(pb_recommendation(chart(analysis_rate=1.5),a,model(),rows,SHA,None))
+    def test_rate_push_no_target_pb_and_supported(self):
+        a=recommend_options({"tab":"pb","pb_mode":"faster","rate":105})
+        c=chart(analysis_rate=1.05)
+        r=pb_recommendation(c,a,model(),[score(wife=.98)],SHA,None)
+        self.assertEqual(r["reason"],"higher_rate")
+        self.assertIsNone(r["pb"]["gain"])
+        self.assertIsNone(pb_recommendation(c,a,model(),[score(wife=.96)],SHA,None))
+        self.assertIsNone(pb_recommendation(c,a,model(),[score(wife=.98),score(score_key="target",rate=1.05)],SHA,None))
+        self.assertIsNone(pb_recommendation(c,a,model(),[score(wife=.98,rate=.8)],SHA,None))
+    def test_dan_pb_uses_side_accuracy(self):
+        a=recommend_options({"tab":"pb","mode":"dan","pool":"rc"})
+        v={"category":"rice","candidate_sides":["rice"],"primary":{"family":"rice","raw_dan":25.8},"tiles":["speed"],"od":8.}
+        c=chart(analysis=v)
+        p=score(wife=.99)
+        r=pb_recommendation(c,a,model(),[p],SHA,None)
+        self.assertAlmostEqual(r["pb"]["accuracy"],.96)
+        self.assertIsNone(pb_recommendation(c,a,model(),[dict(p,od=9.)],SHA,None))
+    def test_options(self):
+        for a in ({"rate":101},{"pool":"bad"},{"level":"bad"},{"tab":"gain"},{"limit":1000}):
+            with self.assertRaises(ValueError):recommend_options(a)
+
+    def test_installed_dedup_and_paging(self):
+        import json
+        import sqlite3
+        from contextlib import closing
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from tracker.desktop_api import SCHEMA
+        from tracker.desktop_charts import LIBRARY_SCHEMA,recommend
+        with TemporaryDirectory() as tmp,closing(sqlite3.connect(":memory:")) as db:
+            root=Path(tmp).resolve()
+            (root/"Songs"/"Pack").mkdir(parents=True)
+            db.executescript(SCHEMA)
+            for sql in LIBRARY_SCHEMA:db.execute(sql)
+            for i in range(7):
+                cid="hist"+str(i);key="K"+str(i)
+                p=score(score_key="S"+str(i),chart_key=key,library_id=cid,msds={"Overall":25.,"Stream":24.},ssrs={"Overall":25.,"Stream":24.})
+                db.execute("INSERT INTO plays VALUES("+",".join("?"*22)+")",(p["score_key"],key,cid,None,None,None,"Pack",p["date_time"],1.,.96,25.,25.,"Stream",None,None,None,1,0,"simulated",0,"history",json.dumps(p)))
+                db.execute("INSERT INTO play_charts VALUES(?,?)",(p["score_key"],cid))
+            for i,key in enumerate(("new1","new1","new2","new3")):
+                cid="candidate"+str(i);rel="Songs/Pack/"+cid+".sm"
+                if i!=3:(root/rel).write_text("test")
+                c=chart(chart_id=cid,chart_key=key,title=cid,msds={"Overall":25.8+i*.01,"Stream":24.})
+                db.execute("INSERT INTO library VALUES(?,?,?,?,?,?,?,?,?)",(cid,key,cid,"Pack","Stream",25.8,"test",rel,json.dumps(c)))
+            with patch("tracker.desktop_library_analysis.config_root",return_value=({},root)),patch("tracker.desktop_charts.recommendation_inventory",return_value=({}, {}, False)):
+                p=recommend(root/"desktop.db",db,{"limit":1,"played":"unplayed"})
+                self.assertEqual(p["total"],2)
+                self.assertEqual(len(p["items"]),1)
+                self.assertIn(p["items"][0]["chart"]["chart_key"],("new1","new2"))
+                q=recommend(root/"desktop.db",db,{"limit":1,"offset":1,"played":"unplayed"})
+                self.assertNotEqual(p["items"][0]["chart"]["chart_key"],q["items"][0]["chart"]["chart_key"])
