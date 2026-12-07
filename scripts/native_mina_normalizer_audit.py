@@ -39,7 +39,19 @@ def ordinal(c):
     if not m or m[1]!=c["source_sha256"]:raise ValueError("Unverified source variant")
     return None if m[2]=="single" else int(m[2])
 
-def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False):
+def verify_reference_identity(c,e,resolver):
+    source=resolver.source(c["source"])
+    if source is None:raise ValueError("Manifest source not resolved")
+    exported=resolver.source(e["filename"])
+    if exported is None:raise ValueError("Native exported source not resolved")
+    if exported!=source:raise ValueError("Native filename mismatch")
+    if e["key"]!=c["chart_key"]:raise ValueError("Native ChartKey mismatch")
+    if digest(source.read_bytes())!=c["source_sha256"]:raise ValueError("Manifest source SHA256 mismatch")
+    return source
+
+
+def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,emulate_cache=False):
+    if use_cache_timing and emulate_cache:raise ValueError("Timing modes are mutually exclusive")
     sys.path.insert(0,str(ROOT))
     from tracker.desktop_charts import LibraryResolver
     if __package__:
@@ -58,17 +70,14 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False)
         e=exported[c["id"]]
         try:
             if "error" in e:raise ValueError(e["error"])
-            source=resolver.source(c["source"])
-            if (source is None or resolver.source(e["filename"])!=source or e["key"]!=c["chart_key"]
-                or digest(source.read_bytes())!=c["source_sha256"]):
-                raise ValueError("Native filename/key/source hash mismatch")
+            source=verify_reference_identity(c,e,resolver)
             index=ordinal(c)
             reference=serialize_native(e["raw"])
         except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as exc:
             results.append(dict(base,status="reference_unresolved",reason=str(exc)));continue
         try:
             override=cache_timing(root,source,c["chart_key"],resolver) if use_cache_timing else None
-            normalized=normalize(source,index,timing_override=override,use_lifts=use_lifts)
+            normalized=normalize(source,index,timing_override=override,use_lifts=use_lifts,emulate_cache=emulate_cache)
             if digest(source.read_bytes())!=c["source_sha256"]:raise ValueError("Source changed")
             g=geometry(e["raw"],normalized["raw_rows"])
             exact=reference==normalized["rows"]
@@ -94,7 +103,7 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False)
                       "geometry_exact":sum(r["serialized_rows_exact"] for r in v),
                       "ssr_matches":sum(r["live_vs_offline"]["within_tolerance"] for r in v)}
     report={"kind":"offline_native_normalizer_audit","policy":POLICY,"token":manifest["token"],
-        "engine_sha256":digest(engine.read_bytes()),"timing_source":"native_cache" if use_cache_timing else "simfile",
+        "engine_sha256":digest(engine.read_bytes()),"timing_source":"native_cache" if use_cache_timing else ("emulated_cache" if emulate_cache else "simfile"),
         "osu_lifts":use_lifts,"attempted":len(results),"comparable":len(valid),
         "status":dict(counts),"formats":formats,"tolerance":tolerance,
         "row_masks_equal":sum(r["geometry"]["row_masks_equal"] for r in valid),
@@ -118,9 +127,11 @@ def main():
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--engine",type=Path,default=DEFAULT_ENGINE)
     p.add_argument("--tolerance",type=float,default=.01)
-    p.add_argument("--cache-timing",action="store_true",help="Separate diagnostic: use read-only native cached timing instead of raw timing")
+    timing=p.add_mutually_exclusive_group()
+    timing.add_argument("--cache-timing",action="store_true",help="Separate diagnostic: use read-only native cached timing instead of raw timing")
+    timing.add_argument("--emulate-cache-timing",action="store_true",help="Experimental cache serialization roundtrip from simfile; no database access")
     p.add_argument("--osu-lifts",action="store_true",help="Match Etterna LiftsOnOsuHolds=1; default matches official false")
     a=p.parse_args()
     if not math.isfinite(a.tolerance) or not 0<a.tolerance<=1:p.error("Invalid tolerance")
-    return run(a.folder,a.engine.resolve(strict=True),a.output,a.tolerance,use_cache_timing=a.cache_timing,use_lifts=a.osu_lifts)
+    return run(a.folder,a.engine.resolve(strict=True),a.output,a.tolerance,use_cache_timing=a.cache_timing,use_lifts=a.osu_lifts,emulate_cache=a.emulate_cache_timing)
 if __name__=="__main__":raise SystemExit(main())

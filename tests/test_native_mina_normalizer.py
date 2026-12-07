@@ -1,3 +1,4 @@
+from contextlib import closing
 import tempfile
 from pathlib import Path
 import unittest
@@ -98,7 +99,7 @@ class NativeNormalizerTests(unittest.TestCase):
         from scripts.native_mina_cache_timing import cache_timing
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/"Cache").mkdir();path=root/"Cache"/"cache.db"
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.executescript("""CREATE TABLE dbinfo(VERSION); INSERT INTO dbinfo VALUES(248);
                 CREATE TABLE songs(ID,OFFSET,BPMS,STOPS,DELAYS,WARPS,FAKES);
                 INSERT INTO songs VALUES(1,0.125,'0=180.000001','','','','');
@@ -112,3 +113,66 @@ class NativeNormalizerTests(unittest.TestCase):
             self.assertEqual(timing.offset,.125)
             with self.assertRaises(ValueError):cache_timing(root,root/"b.sm","X1",Resolver())
             self.assertEqual(path.read_bytes(),before)
+
+    def test_cache_roundtrip_segments_and_offset(self):
+        from scripts.native_mina_normalizer import cache_roundtrip
+        original=Timing([(0.,123.456789),(1.25,200.123456)],.123456789,
+                        stops=[(2.,.123456789)],delays=[(3.,.23456789)],
+                        warps=[(4.,.5)],fakes=[(5.,.25)])
+        result=cache_roundtrip(original)
+        self.assertIsNot(result,original)
+        self.assertEqual(result.offset,original.offset)
+        self.assertEqual(result.bps,{r:div(f32(float(f"{mul(v,60.):.6f}")),60.)
+                                     for r,v in original.bps.items()})
+        self.assertEqual(result.stops,{96:f32(.123457)})
+        self.assertEqual(result.delays,{144:f32(.234568)})
+        self.assertEqual(result.warps,original.warps)
+        self.assertEqual(result.fakes,original.fakes)
+        self.assertNotEqual(result.stops,original.stops)
+        self.assertEqual(original.stops,{96:f32(.123456789)})
+        with self.assertRaises(NotImplementedError):
+            cache_roundtrip(Timing([(0.,120.)],stops=[(1.,.0000001)]))
+
+    def test_cache_emulation_sm_and_osu(self):
+        from scripts.native_mina_normalizer import cache_roundtrip, osu_bpm_timing
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            sm=root/"a.sm"
+            sm.write_text("#OFFSET:0.123456789;#BPMS:0=123.456789;#STOPS:1=0.123456789;#NOTES:dance-single::Hard:5:0,0,0,0,0:\n1000\n0100\n0010\n0001\n;")
+            original=Timing([(0.,123.456789)],.123456789,stops=[(1.,.123456789)])
+            raw=normalize(sm,0)
+            emulated=normalize(sm,0,emulate_cache=True)
+            self.assertEqual(emulated["timing_source"],"emulated_cache")
+            self.assertEqual(emulated["raw_rows"],normalize(sm,0,timing_override=cache_roundtrip(original))["raw_rows"])
+            self.assertNotEqual(raw["raw_rows"],emulated["raw_rows"])
+            with self.assertRaises(ValueError):
+                normalize(sm,0,timing_override=original,emulate_cache=True)
+            osu=root/"a.osu"
+            osu.write_text("osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,487.123456,4,2,0,100,1,0\n1000,375.123456,4,2,0,100,1,0\n[HitObjects]\n64,192,1000,1,0\n192,192,1125,1,0\n320,192,2000,128,0,2500:0:0:0:0:\n448,192,3000,1,0\n")
+            timing=osu_bpm_timing({"TimingPoints":["0,487.123456,4","1000,375.123456,4"]})
+            for lifts in (False,True):
+                result=normalize(osu,None,emulate_cache=True,use_lifts=lifts)
+                reference=normalize(osu,None,timing_override=cache_roundtrip(timing),use_lifts=lifts)
+                self.assertEqual(result["raw_rows"],reference["raw_rows"])
+                self.assertEqual(result["rows"],reference["rows"])
+
+    def test_reference_identity_diagnostics(self):
+        from scripts.native_mina_normalizer_audit import verify_reference_identity
+        from scripts.native_mina_export import digest
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"a.sm";source.write_bytes(b"chart")
+            class Resolver:
+                def source(self,p):return {"a":source,"b":root/"b.sm"}.get(p)
+            resolver=Resolver()
+            c={"source":"a","chart_key":"X1","source_sha256":digest(b"chart")}
+            e={"filename":"a","key":"X1"}
+            self.assertEqual(verify_reference_identity(c,e,resolver),source)
+            for change,message in [({"filename":"z"},"Native exported source not resolved"),
+                                   ({"filename":"b"},"Native filename mismatch"),
+                                   ({"key":"X2"},"Native ChartKey mismatch")]:
+                with self.assertRaisesRegex(ValueError,message):
+                    verify_reference_identity(c,dict(e,**change),resolver)
+            with self.assertRaisesRegex(ValueError,"Manifest source not resolved"):
+                verify_reference_identity(dict(c,source="z"),e,resolver)
+            with self.assertRaisesRegex(ValueError,"Manifest source SHA256 mismatch"):
+                verify_reference_identity(dict(c,source_sha256="bad"),e,resolver)

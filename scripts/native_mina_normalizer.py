@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import struct
 
-POLICY="native-simfile-527-v2"
+POLICY="native-simfile-527-v3"
 MAX_ROWS=250000
 MAX_ROW=48*100000
 MAX_BYTES=32*1024*1024
@@ -156,6 +156,30 @@ class Timing:
             out.append(add(last_time,0. if dest is not None else div(beat(target-last_row),bps)))
         return out
 
+def cache_roundtrip(timing):
+    """Emulate the relevant SongCacheIndex timing fields, without SQLite.
+
+    The cache stores float32 GetBPM() (BPS * 60), row beats, pauses and
+    range lengths as %.6f strings; offset is a numeric SQLite value.
+    Reparse those strings before constructing the new timing segments.
+    This is a separate candidate for cached-load parity, not a fitted
+    correction or a claim about every native load path.
+    """
+    def segment_pairs(values, convert):
+        return pairs(",".join(f"{beat(r):.6f}={convert(v):.6f}"
+                              for r,v in sorted(values.items())))
+    bpms=segment_pairs(timing.bps,lambda v:mul(v,60.))
+    stops=segment_pairs(timing.stops,lambda v:v)
+    delays=segment_pairs(timing.delays,lambda v:v)
+    warps=segment_pairs(timing.warps,beat)
+    fakes=segment_pairs(timing.fakes,beat)
+    # A rounded-to-zero segment is ignored by native cache loaders.
+    # Refuse these unusual inputs until their removal is independently audited.
+    if any(v<=0 for group in (bpms,stops,delays,warps,fakes) for _,v in group):
+        raise NotImplementedError("Cache roundtrip collapsed timing segment")
+    return Timing(bpms,timing.offset,stops,delays,warps,fakes)
+
+
 def note_masks(data):
     out={};held=[None]*4;seen=set()
     # Etterna skips literal empty comma fields; whitespace-only measures
@@ -186,7 +210,7 @@ def note_masks(data):
     if any(v is not None for v in held):raise NotImplementedError("Unclosed hold")
     return out
 
-def sm_ssc(text,fmt,ordinal):
+def sm_ssc(text,fmt,ordinal,*,emulate_cache=False):
     if type(ordinal) is not int or ordinal<0:raise ValueError("Missing simfile chart ordinal")
     # Ignore full-line comments before scanning tags; preserve note newlines.
     items=tags(re.sub(r"(?m)^\s*//[^\n]*","",text))
@@ -228,7 +252,9 @@ def sm_ssc(text,fmt,ordinal):
         warps=[];fakes=[];delays=[]
     else:
         warps=get("WARPS");fakes=get("FAKES");delays=get("DELAYS")
-        if version<f32(.7):warps=[(b,sub(v,b) if v>b else v) for b,v in warps]
+        if version<f32(.7):
+            if emulate_cache and warps:raise NotImplementedError("Legacy SSC cache warp interpretation")
+            warps=[(b,sub(v,b) if v>b else v) for b,v in warps]
     return note_masks(data),Timing(bpms,offset,stops,delays,warps,fakes)
 
 def stoi(value):
@@ -294,7 +320,7 @@ def osu_ms_row(ms,timing):
         last_time=next_time;last_row=r;bps=b
     return row(abs(add(beat(last_row),mul(sub(seconds,last_time),bps))))
 
-def osu(text,path,*,timing_override=None,use_lifts=False):
+def osu(text,path,*,timing_override=None,use_lifts=False,emulate_cache=False):
     sections=osu_sections(text)
     if stoi(osu_fields(sections,"General").get("Mode","0"))!=3 or stoi(osu_fields(sections,"Difficulty").get("CircleSize","0"))!=4:
         raise ValueError("Not 4K osu mania")
@@ -311,6 +337,9 @@ def osu(text,path,*,timing_override=None,use_lifts=False):
             if other.bps!=timing.bps:raise NotImplementedError("Conflicting shared osu timing; compare cache timing separately")
     else:
         timing=timing_override
+    # Cached-load OSU note parsing maps milliseconds using the reloaded
+    # shared song timing, then sets offset from the first hit object.
+    if emulate_cache:timing=cache_roundtrip(timing)
     taps=[];holds=[]
     for line in sorted(set(sections.get("HitObjects",[]))):
         v=line.split(",");x=stoi(v[0]);ms=stoi(v[2]);kind=stoi(v[3])
@@ -347,14 +376,16 @@ def osu(text,path,*,timing_override=None,use_lifts=False):
         raise ValueError("Sibling source changed")
     return out,timing
 
-def normalize(path,ordinal,*,timing_override=None,use_lifts=False):
+def normalize(path,ordinal,*,timing_override=None,use_lifts=False,emulate_cache=False):
+    if timing_override is not None and emulate_cache:raise ValueError("Timing modes are mutually exclusive")
     path=Path(path);fmt=path.suffix.lower().lstrip(".")
     if path.stat().st_size>MAX_BYTES:raise ValueError("Simfile too large")
     raw=path.read_bytes();text=raw.decode("utf-8-sig")
-    if fmt in ("sm","ssc"):masks,timing=sm_ssc(text,fmt,ordinal)
-    elif fmt=="osu" and ordinal is None:masks,timing=osu(text,path,timing_override=timing_override,use_lifts=use_lifts)
+    if fmt in ("sm","ssc"):masks,timing=sm_ssc(text,fmt,ordinal,emulate_cache=emulate_cache)
+    elif fmt=="osu" and ordinal is None:masks,timing=osu(text,path,timing_override=timing_override,use_lifts=use_lifts,emulate_cache=emulate_cache)
     else:raise NotImplementedError("Unsupported native format or variant")
     if timing_override is not None and fmt!="osu":timing=timing_override
+    elif emulate_cache and fmt!="osu":timing=cache_roundtrip(timing)
     rows=[r for r in sorted(masks) if timing.judgable(r)]
     if not rows or len(rows)>MAX_ROWS:raise ValueError("Native row count out of bounds")
     absolute=[[r,masks[r],t] for r,t in zip(rows,timing.elapsed(rows))]
@@ -364,4 +395,4 @@ def normalize(path,ordinal,*,timing_override=None,use_lifts=False):
         raise ValueError("Invalid serialized native times")
     if raw!=path.read_bytes():raise ValueError("Source changed during normalization")
     return {"policy":POLICY,"format":fmt,"raw_rows":absolute,"rows":serialized,
-            "timing_source":"native_cache" if timing_override is not None else "simfile"}
+            "timing_source":"native_cache" if timing_override is not None else ("emulated_cache" if emulate_cache else "simfile")}
