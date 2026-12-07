@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import struct
 
-POLICY="native-simfile-527-v3"
+POLICY="native-simfile-527-v4"
 MAX_ROWS=250000
 MAX_ROW=48*100000
 MAX_BYTES=32*1024*1024
@@ -156,17 +156,20 @@ class Timing:
             out.append(add(last_time,0. if dest is not None else div(beat(target-last_row),bps)))
         return out
 
-def cache_roundtrip(timing):
+def cache_roundtrip(timing,*,decimals):
     """Emulate the relevant SongCacheIndex timing fields, without SQLite.
 
     The cache stores float32 GetBPM() (BPS * 60), row beats, pauses and
-    range lengths as %.6f strings; offset is a numeric SQLite value.
+    range lengths as decimal strings; offset is bound as a numeric SQLite value.
+    SongCacheIndex uses ToVectorString(..., 3) for song timing and
+    InsertStepsTimingData uses %.6f for chart-local timing.
     Reparse those strings before constructing the new timing segments.
     This is a separate candidate for cached-load parity, not a fitted
     correction or a claim about every native load path.
     """
+    if decimals not in (3,6):raise ValueError("Unsupported cache precision")
     def segment_pairs(values, convert):
-        return pairs(",".join(f"{beat(r):.6f}={convert(v):.6f}"
+        return pairs(",".join(f"{beat(r):.{decimals}f}={convert(v):.{decimals}f}"
                               for r,v in sorted(values.items())))
     bpms=segment_pairs(timing.bps,lambda v:mul(v,60.))
     stops=segment_pairs(timing.stops,lambda v:v)
@@ -214,6 +217,7 @@ def sm_ssc(text,fmt,ordinal,*,emulate_cache=False):
     if type(ordinal) is not int or ordinal<0:raise ValueError("Missing simfile chart ordinal")
     # Ignore full-line comments before scanning tags; preserve note newlines.
     items=tags(re.sub(r"(?m)^\s*//[^\n]*","",text))
+    own=False
     if fmt=="sm":
         blocks=[v for k,v in items if k=="NOTES"]
         parts=blocks[ordinal].split(":",5)
@@ -255,7 +259,9 @@ def sm_ssc(text,fmt,ordinal,*,emulate_cache=False):
         if version<f32(.7):
             if emulate_cache and warps:raise NotImplementedError("Legacy SSC cache warp interpretation")
             warps=[(b,sub(v,b) if v>b else v) for b,v in warps]
-    return note_masks(data),Timing(bpms,offset,stops,delays,warps,fakes)
+    parsed=Timing(bpms,offset,stops,delays,warps,fakes)
+    if emulate_cache:parsed=cache_roundtrip(parsed,decimals=6 if own else 3)
+    return note_masks(data),parsed
 
 def stoi(value):
     """std::stoi accepts an integer prefix, including decimal timestamps."""
@@ -339,7 +345,7 @@ def osu(text,path,*,timing_override=None,use_lifts=False,emulate_cache=False):
         timing=timing_override
     # Cached-load OSU note parsing maps milliseconds using the reloaded
     # shared song timing, then sets offset from the first hit object.
-    if emulate_cache:timing=cache_roundtrip(timing)
+    if emulate_cache:timing=cache_roundtrip(timing,decimals=3)
     taps=[];holds=[]
     for line in sorted(set(sections.get("HitObjects",[]))):
         v=line.split(",");x=stoi(v[0]);ms=stoi(v[2]);kind=stoi(v[3])
@@ -385,7 +391,6 @@ def normalize(path,ordinal,*,timing_override=None,use_lifts=False,emulate_cache=
     elif fmt=="osu" and ordinal is None:masks,timing=osu(text,path,timing_override=timing_override,use_lifts=use_lifts,emulate_cache=emulate_cache)
     else:raise NotImplementedError("Unsupported native format or variant")
     if timing_override is not None and fmt!="osu":timing=timing_override
-    elif emulate_cache and fmt!="osu":timing=cache_roundtrip(timing)
     rows=[r for r in sorted(masks) if timing.judgable(r)]
     if not rows or len(rows)>MAX_ROWS:raise ValueError("Native row count out of bounds")
     absolute=[[r,masks[r],t] for r,t in zip(rows,timing.elapsed(rows))]

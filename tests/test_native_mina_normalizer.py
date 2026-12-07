@@ -119,7 +119,7 @@ class NativeNormalizerTests(unittest.TestCase):
         original=Timing([(0.,123.456789),(1.25,200.123456)],.123456789,
                         stops=[(2.,f32(.123456789))],delays=[(3.,f32(.23456789))],
                         warps=[(4.,.5)],fakes=[(5.,.25)])
-        result=cache_roundtrip(original)
+        result=cache_roundtrip(original,decimals=6)
         self.assertIsNot(result,original)
         self.assertEqual(result.offset,original.offset)
         self.assertEqual(result.bps,{r:div(f32(float(f"{mul(v,60.):.6f}")),60.)
@@ -131,7 +131,14 @@ class NativeNormalizerTests(unittest.TestCase):
         self.assertNotEqual(result.stops,original.stops)
         self.assertEqual(original.stops,{96:f32(.123456789)})
         with self.assertRaises(NotImplementedError):
-            cache_roundtrip(Timing([(0.,120.)],stops=[(1.,.0000001)]))
+            cache_roundtrip(Timing([(0.,120.)],stops=[(1.,.0000001)]),decimals=6)
+        song=cache_roundtrip(original,decimals=3)
+        self.assertEqual(song.bps,{0:div(f32(123.457),60.),60:div(f32(200.123),60.)})
+        self.assertEqual(song.stops,{96:f32(.123)})
+        self.assertEqual(song.delays,{144:f32(.235)})
+        self.assertEqual(song.offset,original.offset)
+        self.assertNotEqual(song.bps,result.bps)
+        with self.assertRaises(ValueError):cache_roundtrip(original,decimals=4)
 
     def test_cache_emulation_sm_and_osu(self):
         from scripts.native_mina_normalizer import cache_roundtrip, osu_bpm_timing
@@ -143,7 +150,7 @@ class NativeNormalizerTests(unittest.TestCase):
             raw=normalize(sm,0)
             emulated=normalize(sm,0,emulate_cache=True)
             self.assertEqual(emulated["timing_source"],"emulated_cache")
-            self.assertEqual(emulated["raw_rows"],normalize(sm,0,timing_override=cache_roundtrip(original))["raw_rows"])
+            self.assertEqual(emulated["raw_rows"],normalize(sm,0,timing_override=cache_roundtrip(original,decimals=3))["raw_rows"])
             self.assertNotEqual(raw["raw_rows"],emulated["raw_rows"])
             with self.assertRaises(ValueError):
                 normalize(sm,0,timing_override=original,emulate_cache=True)
@@ -152,7 +159,7 @@ class NativeNormalizerTests(unittest.TestCase):
             timing=osu_bpm_timing({"TimingPoints":["0,487.123456,4","1000,375.123456,4"]})
             for lifts in (False,True):
                 result=normalize(osu,None,emulate_cache=True,use_lifts=lifts)
-                reference=normalize(osu,None,timing_override=cache_roundtrip(timing),use_lifts=lifts)
+                reference=normalize(osu,None,timing_override=cache_roundtrip(timing,decimals=3),use_lifts=lifts)
                 self.assertEqual(result["raw_rows"],reference["raw_rows"])
                 self.assertEqual(result["rows"],reference["rows"])
 
@@ -176,3 +183,21 @@ class NativeNormalizerTests(unittest.TestCase):
                 verify_reference_identity(dict(c,source="z"),e,resolver)
             with self.assertRaisesRegex(ValueError,"Manifest source SHA256 mismatch"):
                 verify_reference_identity(dict(c,source_sha256="bad"),e,resolver)
+
+    def test_cache_precision_uses_song_or_chart_timing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);path=root/"a.ssc"
+            header="#VERSION:0.83;#BPMS:0=123.456789;#OFFSET:0.125;"
+            notes="#NOTES:\n1000\n0100\n0010\n0001\n;"
+            chart="#NOTEDATA:;#STEPSTYPE:dance-single;"
+            path.write_text(header+chart+notes+chart+"#BPMS:0=123.456789;"+notes)
+            # Expected independently from the song and steps SQL strings.
+            song=Timing([(0.,f32(123.457))],.125)
+            local=Timing([(0.,f32(123.456787))],.125)
+            for index,expected in ((0,song),(1,local)):
+                a=normalize(path,index,emulate_cache=True)
+                b=normalize(path,index,timing_override=expected)
+                self.assertEqual(a["raw_rows"],b["raw_rows"])
+                self.assertEqual(a["rows"],b["rows"])
+            self.assertNotEqual(normalize(path,0,emulate_cache=True)["raw_rows"],
+                                normalize(path,1,emulate_cache=True)["raw_rows"])
