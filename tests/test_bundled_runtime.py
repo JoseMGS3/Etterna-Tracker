@@ -10,7 +10,7 @@ from tracker.bundled_runtime import REV,REFERENCE_FILES,reference_manifest,refer
 class BundledRuntimeTests(unittest.TestCase):
     def test_pinned_source_without_git_and_tamper_rejection(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);ref=root/"reference-mania-hub";files={}
+            root=Path(tmp).resolve();ref=root/"reference-mania-hub";files={}
             for name in REFERENCE_FILES:
                 p=ref/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(name.encode())
                 files[name]=hashlib.sha256(name.encode()).hexdigest()
@@ -25,7 +25,7 @@ class BundledRuntimeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):reference_manifest(ref)
     def test_production_paths_are_fixed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);runtime=root/"runtime";runtime.mkdir()
+            root=Path(tmp).resolve();runtime=root/"runtime";runtime.mkdir()
             with patch.dict(os.environ,{"ETTERNA_TRACKER_BUNDLE":str(runtime)}):
                 c=fixed_settings({"engine":"external","index":"external","root":"game"},root/"data/desktop.db")
                 self.assertEqual(c["index"],str(root/"data/inventory.db"))
