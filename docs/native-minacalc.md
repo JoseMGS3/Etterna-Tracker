@@ -119,3 +119,41 @@ report has only IDs, vectors and counts. No migration or Dan changes.
 This workflow needs real Etterna execution; CI tests the Python protocol,
 float subtraction and reversible file edits, not the Lua actor inside
 the game.
+
+
+## 6O.3 — Offline normalizer candidate v1
+
+The exported 80-score experiment yielded 79 comparable charts and exact
+live SSR parity (632/632 values), versus 4/79 within .01 with rounded
+integer-ms geometry. The unresolved identity remains excluded. This
+establishes engine parity for that sample, NOT offline parser parity.
+
+scripts/native_mina_normalizer.py independently reproduces the 48-row
+beat grid, per-operation float32 arithmetic, native single-BPM and
+multi-BPM interpolation (including final segment based on last judgable
+nonempty row), ordered stop/delay/warp events, fake/warp judgeability and
+first nonempty row origin. Standard SM/SSC taps, hold/roll heads and
+non-note-only events are retained appropriately. SSC chart-local timing
+is selected as a whole, with inherited song offset. This is a candidate,
+not a production parser. Negative/very high SM BPM, negative SM stops,
+unusual or ambiguous syntax, duplicate timing rows, nonstandard SM
+timing tags, SSC local timing without explicit BPM, and osu multi-file
+shared timing, inherited/variable BPM and holds are unsupported rather
+than approximated. osu single-file constant BPM taps are experimental.
+No cache namespace or production tracker Python module was modified;
+the candidate resides in scripts and is not invoked by the desktop.
+
+Reuse the existing manifest and native TSV; no game startup or theme
+installation is needed:
+    python scripts/native_mina_normalizer_audit.py --folder pruebasgpt/mina-native-rows --output pruebasgpt/mina-offline-compare.json
+
+Reports include exact row masks/IDs, absolute float32 times, relative
+serialized rows, first difference, live and saved SSR comparisons and
+per-format coverage; unresolved/unsupported/errors are separate.
+Exit nonzero when any requested case cannot be validated or differs.
+No existing report is overwritten. The earlier identity mismatch is
+expected to keep the whole-batch passed flag false even if the comparable
+charts all match. Do not migrate SSR Gain yet; inspect actual results,
+extend parser coverage, validate MSD and rating aggregation. Unit tests
+exercise synthetic timing/format paths; actual Windows profile remains
+the acceptance reference.

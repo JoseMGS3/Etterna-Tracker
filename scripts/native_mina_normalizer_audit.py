@@ -1,0 +1,118 @@
+"""Compare the offline native normalizer with previously exported native rows.
+No theme install, game execution, cache or profile writes.
+"""
+import argparse
+from collections import Counter
+import json
+import math
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+if __package__:
+    from .native_mina_audit import ROOT,DEFAULT_ENGINE,SCHEMA,request,verify_info,compare
+    from .native_mina_export import load_manifest,parse_export,serialize_native,digest,write_new
+    from .native_mina_normalizer import normalize,POLICY
+else:
+    from native_mina_audit import ROOT,DEFAULT_ENGINE,SCHEMA,request,verify_info,compare
+    from native_mina_export import load_manifest,parse_export,serialize_native,digest,write_new
+    from native_mina_normalizer import normalize,POLICY
+
+def geometry(a,b):
+    # a=reference, b=offline; do not pair unequal row IDs by nearest time.
+    matched=len(a)==len(b)
+    ids=all(x[0]==y[0] and x[1]==y[1] for x,y in zip(a,b)) and matched
+    first=next(({"index":i,"reference":x,"offline":y}
+        for i,(x,y) in enumerate(zip(a,b)) if tuple(x)!=tuple(y)),None)
+    if first is None and not matched:
+        i=min(len(a),len(b));first={"index":i,"reference":a[i] if i<len(a) else None,
+                                   "offline":b[i] if i<len(b) else None}
+    return {"reference_count":len(a),"offline_count":len(b),"row_masks_equal":ids,
+            "absolute_times_exact":ids and first is None,
+            "max_abs_time_error_seconds":max((abs(x[2]-y[2]) for x,y in zip(a,b)),default=0.) if ids else None,
+            "first_difference":first}
+
+def ordinal(c):
+    m=re.fullmatch(r"V1:([0-9a-f]{64}):(single|[0-9]+)",c["variant_key"])
+    if not m or m[1]!=c["source_sha256"]:raise ValueError("Unverified source variant")
+    return None if m[2]=="single" else int(m[2])
+
+def run(folder,engine,output,tolerance):
+    sys.path.insert(0,str(ROOT))
+    from tracker.desktop_charts import LibraryResolver
+    if output.exists():raise FileExistsError(output)
+    manifest=load_manifest(folder);root=Path(manifest["root"]).resolve(strict=True)
+    resolver=LibraryResolver(root)
+    exported=parse_export((root/manifest["destination"]).read_text(encoding="utf-8"),manifest["token"])
+    if set(exported)!={c["id"] for c in manifest["cases"]}:raise ValueError("Export inventory differs")
+    results=[];started=time.perf_counter()
+    for c in manifest["cases"]:
+        fmt=Path(c["source"]).suffix.lower().lstrip(".")
+        base={"id":c["id"],"chart_key":c["chart_key"],"format":fmt,"rate":c["rate"],"goal":c["goal"]}
+        e=exported[c["id"]]
+        try:
+            if "error" in e:raise ValueError(e["error"])
+            source=resolver.source(c["source"])
+            if (source is None or resolver.source(e["filename"])!=source or e["key"]!=c["chart_key"]
+                or digest(source.read_bytes())!=c["source_sha256"]):
+                raise ValueError("Native filename/key/source hash mismatch")
+            index=ordinal(c)
+            reference=serialize_native(e["raw"])
+        except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as exc:
+            results.append(dict(base,status="reference_unresolved",reason=str(exc)));continue
+        try:
+            normalized=normalize(source,index)
+            if digest(source.read_bytes())!=c["source_sha256"]:raise ValueError("Source changed")
+            g=geometry(e["raw"],normalized["raw_rows"])
+            exact=reference==normalized["rows"]
+            cmd={"command":"ssr","rate":c["rate"],"goals":[c["goal"]],"rows":normalized["rows"]}
+            info,response=request(engine,[{"command":"info"},cmd]);verify_info(info)
+            if response.get("schema")!=SCHEMA or response.get("calc_version")!=527 or response.get("mode")!="ssr" or len(response.get("rows",[]))!=1:
+                raise ValueError("Unexpected engine response: "+str(response.get("error","")))
+            v=response["rows"][0]["values"]
+            ssr=compare(e["live_ssr"],v,tolerance)
+            stored=compare(c["expected_ssr"],v,tolerance)
+            results.append(dict(base,status="compared",geometry=g,serialized_rows_exact=exact,
+                live_vs_offline=ssr,stored_vs_offline=stored))
+        except NotImplementedError as exc:
+            results.append(dict(base,status="unsupported",reason=str(exc)))
+        except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,subprocess.SubprocessError) as exc:
+            results.append(dict(base,status="error",reason=str(exc)))
+    valid=[r for r in results if r["status"]=="compared"]
+    counts=Counter(r["status"] for r in results)
+    formats={}
+    for fmt in sorted({r["format"] for r in results}):
+        group=[r for r in results if r["format"]==fmt];v=[r for r in group if r["status"]=="compared"]
+        formats[fmt]={"attempted":len(group),"status":dict(Counter(r["status"] for r in group)),
+                      "geometry_exact":sum(r["serialized_rows_exact"] for r in v),
+                      "ssr_matches":sum(r["live_vs_offline"]["within_tolerance"] for r in v)}
+    report={"kind":"offline_native_normalizer_audit","policy":POLICY,"token":manifest["token"],
+        "engine_sha256":digest(engine.read_bytes()),"attempted":len(results),"comparable":len(valid),
+        "status":dict(counts),"formats":formats,"tolerance":tolerance,
+        "row_masks_equal":sum(r["geometry"]["row_masks_equal"] for r in valid),
+        "absolute_times_exact":sum(r["geometry"]["absolute_times_exact"] for r in valid),
+        "serialized_rows_exact":sum(r["serialized_rows_exact"] for r in valid),
+        "live_ssr_exact":sum(r["live_vs_offline"]["max_abs_error"]==0 for r in valid),
+        "live_ssr_matches":sum(r["live_vs_offline"]["within_tolerance"] for r in valid),
+        "stored_ssr_matches":sum(r["stored_vs_offline"]["within_tolerance"] for r in valid),
+        "max_abs_ssr_error":max((r["live_vs_offline"]["max_abs_error"] for r in valid),default=None),
+        "elapsed_seconds":round(time.perf_counter()-started,3),
+        "passed":len(valid)==len(results)>0 and all(r["serialized_rows_exact"] and r["live_vs_offline"]["within_tolerance"] for r in valid),
+        "native_parity_proven":False,"rows":results}
+    output.parent.mkdir(parents=True,exist_ok=True)
+    write_new(output,json.dumps(report,indent=2,allow_nan=False).encode())
+    print(json.dumps({k:v for k,v in report.items() if k!="rows"},indent=2))
+    return 0 if report["passed"] else 1
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--folder",type=Path,required=True)
+    p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--engine",type=Path,default=DEFAULT_ENGINE)
+    p.add_argument("--tolerance",type=float,default=.01)
+    a=p.parse_args()
+    if not math.isfinite(a.tolerance) or not 0<a.tolerance<=1:p.error("Invalid tolerance")
+    return run(a.folder,a.engine.resolve(strict=True),a.output,a.tolerance)
+if __name__=="__main__":raise SystemExit(main())
