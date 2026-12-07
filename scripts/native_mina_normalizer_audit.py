@@ -87,7 +87,7 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
                 raise ValueError("Unexpected engine response: "+str(response.get("error","")))
             v=response["rows"][0]["values"]
             ssr=compare(e["live_ssr"],v,tolerance)
-            stored=compare(c["expected_ssr"],v,tolerance)
+            stored=compare(c["expected_ssr"],v,tolerance) if c["expected_ssr"] is not None else None
             results.append(dict(base,status="compared",geometry=g,serialized_rows_exact=exact,
                 live_vs_offline=ssr,stored_vs_offline=stored))
         except NotImplementedError as exc:
@@ -111,11 +111,16 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
         "serialized_rows_exact":sum(r["serialized_rows_exact"] for r in valid),
         "live_ssr_exact":sum(r["live_vs_offline"]["max_abs_error"]==0 for r in valid),
         "live_ssr_matches":sum(r["live_vs_offline"]["within_tolerance"] for r in valid),
-        "stored_ssr_matches":sum(r["stored_vs_offline"]["within_tolerance"] for r in valid),
+        "stored_ssr_comparable":sum(r["stored_vs_offline"] is not None for r in valid),
+        "stored_ssr_matches":sum(r["stored_vs_offline"]["within_tolerance"] for r in valid if r["stored_vs_offline"] is not None),
         "max_abs_ssr_error":max((r["live_vs_offline"]["max_abs_error"] for r in valid),default=None),
         "elapsed_seconds":round(time.perf_counter()-started,3),
         "passed":len(valid)==len(results)>0 and all(r["serialized_rows_exact"] and r["live_vs_offline"]["within_tolerance"] for r in valid),
         "native_parity_proven":False,"rows":results}
+    if "sample" in manifest:
+        report["sample"]=manifest["sample"]
+        report["unique_charts_comparable"]=len({r["chart_key"] for r in valid})
+        report["unique_charts_exact"]=sum(all(r["status"]=="compared" and r["geometry"]["absolute_times_exact"] and r["serialized_rows_exact"] and r["live_vs_offline"]["max_abs_error"]==0 for r in results if r["chart_key"]==key) for key in {r["chart_key"] for r in results})
     output.parent.mkdir(parents=True,exist_ok=True)
     write_new(output,json.dumps(report,indent=2,allow_nan=False).encode())
     print(json.dumps({k:v for k,v in report.items() if k!="rows"},indent=2))

@@ -82,6 +82,44 @@ def prepare(db,previous,folder):
     write_new(folder/"actor.lua",actor.encode())
     print("Prepared",len(cases),"cases; Etterna root:",root)
 
+def expanded_cases(cases,rates,goals):
+    """Keep each real score; add independent native GetSSRs requests."""
+    out=[]
+    for c in cases:
+        out.append(c)
+        for rate in rates:
+            for goal in goals:
+                if (rate,goal)==(c["rate"],c["goal"]):continue
+                suffix=digest(f'{rate:.17g}:{goal:.17g}'.encode())[:16]
+                out.append(dict(c,id=c["id"]+"-"+suffix,rate=rate,goal=goal,expected_ssr=None))
+    if len({c["id"] for c in out})!=len(out):raise ValueError("Duplicate expanded case ID")
+    return out
+
+
+def prepare_expanded(db,folder,limit,rates,goals):
+    sys.path.insert(0,str(ROOT))
+    from tracker.desktop_api import readonly
+    cases,skips=desktop_cases(db,limit)
+    if not cases:raise ValueError("No eligible native charts")
+    with readonly(db,check=True) as con:
+        profile=json.loads(con.execute("SELECT value FROM meta WHERE key='profile'").fetchone()[0])
+    root=Path(profile["native_root"]).resolve(strict=True)
+    token=uuid.uuid4().hex
+    destination="Save/native-mina-"+token+".tsv"
+    requests=expanded_cases(cases,rates,goals)
+    manifest={"schema":"mina527-export-v1","token":token,"root":str(root),
+              "destination":destination,"cases":requests,"skips":skips,
+              "sample":{"unique_charts":len(cases),"requested_limit":limit,"rates":rates,"goals":goals}}
+    rows=",\n".join("{id="+lua_string(c["id"])+",key="+lua_string(c["chart_key"])+
+                    ",rate="+repr(c["rate"])+",goal="+repr(c["goal"])+"}" for c in requests)
+    template=(ROOT/"scripts/native_mina_export.lua").read_text(encoding="utf-8")
+    actor=template.replace("__CASES__","{\n"+rows+"\n}").replace("__DESTINATION__",lua_string(destination)).replace("__TOKEN__",lua_string(token))
+    folder.mkdir(parents=True,exist_ok=False)
+    write_new(folder/"manifest.json",json.dumps(manifest,ensure_ascii=True,allow_nan=False).encode())
+    write_new(folder/"actor.lua",actor.encode())
+    print("Prepared",len(cases),"unique charts,",len(requests),"native requests; Etterna root:",root)
+
+
 def overlay_path(root,theme):
     if not theme or Path(theme).name!=theme or theme in (".",".."):raise ValueError("Specify the exact active theme folder name")
     base=root/"Themes"/theme/"BGAnimations"
@@ -150,6 +188,7 @@ def evaluate(folder,engine,output,tolerance):
     sys.path.insert(0,str(ROOT))
     from tracker.desktop_charts import LibraryResolver
     m=load_manifest(folder);root=Path(m["root"]);resolver=LibraryResolver(root)
+    if m.get("sample"):raise ValueError("Expanded manifest: use native_mina_normalizer_audit.py")
     exported=parse_export((root/m["destination"]).read_text(encoding="utf-8"),m["token"])
     if set(exported)!={c["id"] for c in m["cases"]}:raise ValueError("Export case inventory differs")
     if output.exists():raise FileExistsError(output)
@@ -195,11 +234,16 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="command",required=True)
     a=sub.add_parser("prepare");a.add_argument("--desktop-db",type=Path,required=True);a.add_argument("--previous-report",type=Path,required=True);a.add_argument("--folder",type=Path,required=True)
+    a=sub.add_parser("prepare-expanded");a.add_argument("--desktop-db",type=Path,required=True);a.add_argument("--folder",type=Path,required=True);a.add_argument("--limit",type=int,default=500);a.add_argument("--rates",type=float,nargs="+",default=[.9,1.,1.1]);a.add_argument("--goals",type=float,nargs="+",default=[.93,.965])
     a=sub.add_parser("install");a.add_argument("--folder",type=Path,required=True);a.add_argument("--theme",required=True)
     a=sub.add_parser("restore");a.add_argument("--folder",type=Path,required=True)
     a=sub.add_parser("compare");a.add_argument("--folder",type=Path,required=True);a.add_argument("--output",type=Path,required=True);a.add_argument("--engine",type=Path,default=DEFAULT_ENGINE);a.add_argument("--tolerance",type=float,default=.01)
     a=p.parse_args()
     if a.command=="prepare":prepare(a.desktop_db,a.previous_report,a.folder)
+    elif a.command=="prepare-expanded":
+        if not 1<=a.limit<=500 or len(a.rates)*len(a.goals)>12 or len(set(a.rates))!=len(a.rates) or len(set(a.goals))!=len(a.goals) or any(not math.isfinite(x) or not .7<=x<=2 for x in a.rates) or any(not math.isfinite(x) or not 0<x<=1 for x in a.goals):
+            p.error("Invalid expanded sample limits")
+        prepare_expanded(a.desktop_db,a.folder,a.limit,a.rates,a.goals)
     elif a.command=="install":install(a.folder,a.theme)
     elif a.command=="restore":restore(a.folder)
     else:

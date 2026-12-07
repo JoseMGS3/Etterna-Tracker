@@ -201,3 +201,51 @@ class NativeNormalizerTests(unittest.TestCase):
                 self.assertEqual(a["rows"],b["rows"])
             self.assertNotEqual(normalize(path,0,emulate_cache=True)["raw_rows"],
                                 normalize(path,1,emulate_cache=True)["raw_rows"])
+
+    def test_legacy_sm_finite_warps(self):
+        from scripts.native_mina_normalizer import legacy_sm_timing
+        bp,st,w,offset=legacy_sm_timing([(0.,120.)],[(1.,-1.)],0.)
+        self.assertEqual((bp,st,w,offset), ([(0.,120.)],[],[(1.,2.)],0.))
+        bp,st,w,offset=legacy_sm_timing([(0.,120.),(1.,-120.),(2.,120.)],[],0.)
+        self.assertEqual(w,[(1.,2.)])
+        bp,st,w,offset=legacy_sm_timing([(0.,120.),(1.,10000000.),(3.,120.)],[],0.)
+        self.assertEqual(w,[(1.,2.)])
+        bp,st,w,offset=legacy_sm_timing([(0.,120.)],[(1.,-1.),(2.,1.)],0.)
+        self.assertEqual((w,st), ([(1.,1.)],[(2.,.5)]))
+        with self.assertRaises(NotImplementedError):
+            legacy_sm_timing([(0.,120.),(1.,-120.)],[],0.)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"warp.sm"
+            p.write_text("#BPMS:0=120;#STOPS:1=-1;#NOTES:dance-single::Hard:5:0,0,0,0,0:\n1000\n0100\n0010\n0001\n,\n1000\n0100\n0010\n0001\n;")
+            expected=[[0,1,0.],[144,8,.5],[192,1,1.],[240,2,1.5],[288,4,2.],[336,8,2.5]]
+            for cached in (False,True):
+                self.assertEqual(normalize(p,0,emulate_cache=cached)["raw_rows"],expected)
+
+    def test_osu_native_hold_merge(self):
+        from scripts.native_mina_normalizer import osu_add_hold
+        lane={0:(1,0),12:(1,0),24:(1,0),36:(1,0),48:(1,0)}
+        osu_add_hold(lane,0,24)
+        self.assertEqual(lane,{0:(2,24),36:(1,0),48:(1,0)})
+        osu_add_hold(lane,24,48)
+        self.assertEqual(lane,{0:(2,48)})
+        osu_add_hold(lane,49,60)
+        self.assertEqual(lane,{0:(2,48),49:(2,11)})
+        # A lift immediately before a later start prevents looking past it.
+        lane={0:(2,48),24:(0,0)}
+        osu_add_hold(lane,30,60)
+        self.assertEqual(lane,{0:(2,48),24:(0,0),30:(2,30)})
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"a.osu"
+            p.write_text("osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,2,0,100,1,0\n[HitObjects]\n64,192,1000,128,0,1500:0:0:0:0:\n64,192,1250,128,0,1750:0:0:0:0:\n192,192,2000,1,0\n")
+            self.assertEqual(normalize(p,None)["raw_rows"],[[0,1,1.],[96,2,2.]])
+            self.assertEqual(normalize(p,None,use_lifts=True)["raw_rows"],[[0,1,1.],[72,0,1.75],[96,2,2.]])
+
+    def test_expanded_native_requests(self):
+        from scripts.native_mina_export import expanded_cases
+        real={"id":"S1","chart_key":"X1","rate":1.,"goal":.93,"expected_ssr":{"Overall":1.}}
+        cases=expanded_cases([real],[.9,1.],[.93,.965])
+        self.assertEqual(len(cases),4)
+        self.assertEqual(cases[0],real)
+        self.assertTrue(all(c["expected_ssr"] is None for c in cases[1:]))
+        self.assertEqual(len({c["id"] for c in cases}),4)
+        self.assertEqual({c["chart_key"] for c in cases},{"X1"})

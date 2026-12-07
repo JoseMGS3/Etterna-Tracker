@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import struct
 
-POLICY="native-simfile-527-v4"
+POLICY="native-simfile-527-v5"
 MAX_ROWS=250000
 MAX_ROW=48*100000
 MAX_BYTES=32*1024*1024
@@ -213,6 +213,61 @@ def note_masks(data):
     if any(v is not None for v in held):raise NotImplementedError("Unclosed hold")
     return out
 
+def legacy_sm_timing(bpms,stops,offset):
+    """Finite legacy warps: SMLoader::ProcessBPMsAndStops at v0.75.1.
+    Preserve event order and float32 operation boundaries. Fail closed for
+    initial/terminal infinite BPM and ambiguous quantized segment collisions.
+    """
+    bpms=sorted((b,v) for b,v in bpms if v)
+    stops=sorted((b,v) for b,v in stops if v)
+    for b,v in stops:
+        if b<0:offset=sub(offset,v)
+    initial=[v for b,v in bpms if b<=0]
+    if not initial or not 0<initial[-1]<=9999999:
+        raise NotImplementedError("Legacy warp requires finite positive initial BPM")
+    bpm=initial[-1];prev=0.;start=None;pre=bpm;debt=0.
+    out_bpm=[(0.,bpm)];out_stop=[];warps=[]
+    def end_warp(end):
+        length=sub(end,start)
+        if length<=0 or row(length)<=0:
+            raise NotImplementedError("Collapsed legacy warp")
+        warps.append((start,length))
+    events=sorted([(b,0,v) for b,v in bpms if b>0]+
+                  [(b,1,v) for b,v in stops if b>=0],key=lambda x:(x[0],x[1]))
+    if len({(b,k) for b,k,v in events})!=len(events):
+        raise NotImplementedError("Duplicate legacy timing event")
+    for b,kind,v in events:
+        if bpm<=9999999:
+            debt=add(debt,div(mul(sub(b,prev),60.),bpm))
+            if start is not None and bpm>0 and debt>0:
+                end_warp(sub(b,div(mul(debt,bpm),60.)))
+                if bpm!=pre:out_bpm.append((start,bpm))
+                start=None
+        prev=b
+        if kind==0:
+            if start is None and (v<0 or v>9999999):
+                start=b;pre=bpm;debt=0.
+            elif start is None:out_bpm.append((b,v))
+            bpm=v
+        elif start is None:
+            if v<0:start=b;pre=bpm;debt=v
+            else:out_stop.append((b,v))
+        else:
+            debt=add(debt,v)
+            if v>0 and debt>0:
+                end_warp(b);out_stop.append((b,debt))
+                if bpm<0 or bpm>9999999:start=b;debt=0.
+                else:
+                    if bpm!=pre:out_bpm.append((start,bpm))
+                    start=None
+    if start is not None:
+        if not 0<bpm<=9999999:
+            raise NotImplementedError("Unbounded terminal legacy warp")
+        end_warp(sub(prev,div(mul(debt,bpm),60.)))
+        if bpm!=pre:out_bpm.append((start,bpm))
+    return out_bpm,out_stop,warps,offset
+
+
 def sm_ssc(text,fmt,ordinal,*,emulate_cache=False):
     if type(ordinal) is not int or ordinal<0:raise ValueError("Missing simfile chart ordinal")
     # Ignore full-line comments before scanning tags; preserve note newlines.
@@ -243,17 +298,20 @@ def sm_ssc(text,fmt,ordinal,*,emulate_cache=False):
     get=lambda key:pairs(timing.get(key),row_notation=fmt=="sm")
     bpms=get("BPMS");stops=get("STOPS") or get("FREEZES")
     if fmt=="sm":
-        if any(v<=0 or v>9999999 for _,v in bpms) or any(v<0 for _,v in stops):
-            raise NotImplementedError("Legacy SM negative timing requires native warp conversion")
-        initial=[v for b,v in sorted(bpms) if b<=0]
-        if not initial and bpms:raise NotImplementedError("SM BPM starts after beat zero")
-        if initial:bpms=[(0.,initial[-1])]+[(b,v) for b,v in bpms if b>0]
-        for b,v in sorted(stops):
-            if b<0:offset=sub(offset,v)
-        stops=[(b,v) for b,v in stops if b>=0]
+        bpms=[(b,v) for b,v in bpms if v]
+        stops=[(b,v) for b,v in stops if v]
         if timing.get("WARPS") or timing.get("FAKES") or timing.get("DELAYS"):
             raise NotImplementedError("Nonstandard SM timing tags require loader audit")
         warps=[];fakes=[];delays=[]
+        if any(v<0 or v>9999999 for _,v in bpms) or any(v<0 for _,v in stops):
+            bpms,stops,warps,offset=legacy_sm_timing(bpms,stops,offset)
+        else:
+            initial=[v for b,v in sorted(bpms) if b<=0]
+            if not initial and bpms:raise NotImplementedError("SM BPM starts after beat zero")
+            if initial:bpms=[(0.,initial[-1])]+[(b,v) for b,v in bpms if b>0]
+            for b,v in sorted(stops):
+                if b<0:offset=sub(offset,v)
+            stops=[(b,v) for b,v in stops if b>=0]
     else:
         warps=get("WARPS");fakes=get("FAKES");delays=get("DELAYS")
         if version<f32(.7):
@@ -326,6 +384,27 @@ def osu_ms_row(ms,timing):
         last_time=next_time;last_row=r;bps=b
     return row(abs(add(beat(last_row),mul(sub(seconds,last_time),bps))))
 
+def osu_add_hold(notes,start,end):
+    """Port of NoteData::GetTapNoteRangeInclusive/AddHoldNote.
+    Track map entries: (kind, duration); kind 1 tap, 2 hold, 0 lift.
+    The original iterator range is fixed before merging; do not erase
+    every note in a recomputed union or relocate the loader's lift.
+    """
+    keys=sorted(notes)
+    lo=bisect_right(keys,start-1);hi=bisect_right(keys,end-1)
+    if lo>0:
+        r=keys[lo-1];kind,duration=notes[r]
+        if kind==2 and r+duration+1>start:lo-=1
+    if hi<len(keys) and keys[hi]==end and notes[end][0]==2:hi+=1
+    selected=keys[lo:hi]
+    for r in selected:
+        kind,duration=notes[r]
+        if kind==2:start=min(start,r);end=max(end,r+duration)
+    for r in selected:del notes[r]
+    notes.pop(end,None)
+    notes[start]=(2,end-start)
+
+
 def osu(text,path,*,timing_override=None,use_lifts=False,emulate_cache=False):
     sections=osu_sections(text)
     if stoi(osu_fields(sections,"General").get("Mode","0"))!=3 or stoi(osu_fields(sections,"Difficulty").get("CircleSize","0"))!=4:
@@ -340,7 +419,11 @@ def osu(text,path,*,timing_override=None,use_lifts=False,emulate_cache=False):
             if sibling.stat().st_size>MAX_BYTES:raise ValueError("Sibling simfile too large")
             raw=sibling.read_bytes();snapshots[sibling]=raw
             other=osu_bpm_timing(osu_sections(raw.decode("utf-8-sig")))
-            if other.bps!=timing.bps:raise NotImplementedError("Conflicting shared osu timing; compare cache timing separately")
+            # Different source segments can become identical after native
+            # song-cache serialization. Only accept proven equivalence.
+            if other.bps!=timing.bps:
+                if not emulate_cache or cache_roundtrip(other,decimals=3).bps!=cache_roundtrip(timing,decimals=3).bps:
+                    raise NotImplementedError("Conflicting shared osu timing; compare cache timing separately")
     else:
         timing=timing_override
     # Cached-load OSU note parsing maps milliseconds using the reloaded
@@ -358,26 +441,24 @@ def osu(text,path,*,timing_override=None,use_lifts=False,emulate_cache=False):
     timing.offset=div(f32(-first),1000.)
     lanes=[{} for _ in range(4)]
     for t,lane in taps:
-        lanes[lane][osu_ms_row(t-first,timing)]=1
-    # Taps are loaded first, then holds. A hold removes taps in its inclusive
-    # range. Refuse ambiguous overlapping/adjacent holds instead of guessing
-    # the NoteData::AddHoldNote merge behavior.
-    ranges=[[] for _ in range(4)]
-    for s,e,lane in sorted(holds):
+        lanes[lane][osu_ms_row(t-first,timing)]=(1,0)
+    # Native std::sort compares start only. Do not choose a potentially
+    # platform-dependent order for different holds with equal start/lane.
+    tied={}
+    for s,e,lane in holds:
+        if (s,lane) in tied and tied[s,lane]!=e:
+            raise NotImplementedError("Order-dependent equal-start osu holds")
+        tied[s,lane]=e
+    for s,e,lane in sorted(holds,key=lambda h:h[0]):
         start=osu_ms_row(s-first,timing);end=osu_ms_row(e-first,timing)
         if end>start and use_lifts:end-=1
         if end<=start:
-            lanes[lane][start]=1;continue
-        if any(start<=hi+1 and end>=lo-1 for lo,hi in ranges[lane]):
-            raise NotImplementedError("Adjacent or overlapping osu holds")
-        ranges[lane].append((start,end))
-        for r in list(lanes[lane]):
-            if start<=r<=end:del lanes[lane][r]
-        lanes[lane][start]=1
-        if use_lifts:lanes[lane][end+1]=0
+            lanes[lane][start]=(1,0);continue
+        osu_add_hold(lanes[lane],start,end)
+        if use_lifts:lanes[lane][end+1]=(0,0)
     out={}
     for lane,notes in enumerate(lanes):
-        for r,mask in notes.items():out[r]=out.get(r,0)|(mask<<lane)
+        for r,(kind,_) in notes.items():out[r]=out.get(r,0)|((1 if kind else 0)<<lane)
     if any(s.read_bytes()!=raw for s,raw in snapshots.items()):
         raise ValueError("Sibling source changed")
     return out,timing
