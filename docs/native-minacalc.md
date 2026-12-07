@@ -1,0 +1,79 @@
+# 6O — Native MinaCalc candidate (not enabled in desktop)
+
+## 6O.1 Reference audit
+
+- Etterna v0.75.1, tag commit 2d706147cc4bcf95a8ceb24dc4f4129be207f803:
+  https://github.com/etternagame/etterna/tree/2d706147cc4bcf95a8ceb24dc4f4129be207f803
+- MinaCalc.cpp: GetCalcVersion returns 527; score mode caps goal at ssr_goal_cap,
+  applies low-accuracy scaling, per-skillset cap 40 and grind scaling.
+- NoteData::SerializeNoteData2 constructs bitmasks by *native row identity*,
+  excludes non-judgable rows, subtracts elapsed time of first retained
+  nonempty row (which can contain only non-note events). Native row times
+  are float seconds. Do not group independent rows merely because
+  their elapsed times are equal.
+- Steps::CalcEtternaMetadata generates MSD with native serialization and
+  standard rates 0.7–2.0x; SSR and MSD modes are not interchangeable.
+- Wrapper inspected: minacalc-rs 527.1.0 at commit
+  99a9d6a2995e57f9e134b2175aecc337fbb80efd:
+  https://github.com/Glubus/minacalc-rs/tree/99a9d6a2995e57f9e134b2175aecc337fbb80efd
+- Pin that Git revision, including its local minacalc-sys dependency.
+  Vendored MinaCalc.cpp blob d5d7bf0751d33cad6dcfc0dc0e003ef3332bb3bc
+  is not byte-identical to official v0.75.1 blob
+  38b2c638110fff416c66b5afd2d29de9797984d8. Wrapper standalone mode
+  and configurable-calc.patch modify the C++ API. Matching reported
+  version and defaults does NOT demonstrate numerical parity.
+- Reviewed wrapper CalcConfig and calc_at_rate_detailed; preserve goal cap
+  .965, low accuracy cutoff .9, rating cap 40, grind scaling on,
+  default goal .93, unit skillset scalers. No Mania Hub extrapolation.
+- Full vendored-source comparison and license/distribution review remain
+  required before adopting/distributing this candidate.
+
+## 6O.2 Experimental isolated executable
+
+native-engine is a separate Cargo project with no workspace relationship to
+engine or dan-engine. Existing SSR and Dan executables, Python tracker,
+rating policies, backend cache namespace and Library Analysis are unchanged.
+This candidate is not invoked by the desktop, does not write user scores,
+and is not yet part of the portable bundle. Build requires Rust stable,
+Git, C++20 compiler, and libclang (bindgen); on Windows use MSVC and LLVM.
+CI builds/tests on Windows and Linux and uploads smoke output and generated
+Cargo.lock. The first build resolves transitive dependencies; the lockfile
+must be retained and committed after a successful build before reproducible
+release use.
+
+Protocol: one JSON request/response per line, UTF-8. Only 4K, at most 250k
+rows and 3600 seconds, rates 0.70–2.00, up to 64 goals/rates. Request rows
+are [bitmask, elapsed seconds] at 1x, already serialized. Same-time native
+rows are kept separate. No custom tuning. Commands:
+- {"command":"info"}
+- {"command":"ssr","rows":[[1,0],[2,0.1],[4,0.2]],"rate":1,"goals":[0.93,0.965,0.98]}
+- {"command":"msd","rows":[[1,0],[2,0.1],[4,0.2]],"rates":[0.7,1,1.05,2]}
+
+Use actual chart-length rows for meaningful difficulty. SSR response
+reports requested goal and effective capped goal separately. Errors return
+an error field; caller must enforce a subprocess deadline. No cache
+implementation yet.
+
+## 6O.3/4 — Initial diagnostic, not parity approval
+
+The audit CLI supports synthetic smoke, independently prepared fixture JSON
+with native rows/expected SSR, and a preliminary published-profile comparison.
+The latter reuses the existing exact source resolver, filters to linked
+nonfailed valid no-CC CalcVersion 527 scores and checks the exact variant.
+Its integer-ms note heads lose native row identity, fractional time and
+non-note origin events: grouping by time is explicitly diagnostic only.
+Report deltas for all eight axes; failures remain visible. A successful
+integer-ms comparison or a synthetic smoke result does not authorize
+migration. Need a lossless native serializer/export and real fixture parity,
+including stops, warps, fakes, holds, mines, chord rows and offset edge cases.
+
+From repository root:
+    cargo build --release --manifest-path native-engine/Cargo.toml
+    python scripts/native_mina_audit.py --smoke --output pruebasgpt/native-mina-smoke.json
+    python scripts/native_mina_audit.py --desktop-db pruebasgpt/cache/desktop-ui.db --limit 80 --output pruebasgpt/native-mina-profile.json
+
+Existing reports are never overwritten. Nonzero exit status on numeric
+mismatch is expected for diagnostics; inspect the report. No profile,
+cache or library-analysis changes. The exact-row fixture form is documented
+in the script. 6O.5 native rating parity, 6O.6 migration of SSR Gain,
+6O.7 caching/performance, 6O.8 distribution/regression remain pending.

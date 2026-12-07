@@ -30,3 +30,5 @@ import-report*.json
 /frontend/public/images/dans/
 
 /distribution/
+
+/native-engine/target/
