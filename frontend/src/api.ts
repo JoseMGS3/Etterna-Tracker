@@ -86,3 +86,11 @@ export const libraryStatus=()=>invoke<LibraryStatus>("desktop_runtime",{command:
 export const libraryPreview=(args:LibraryOptions)=>invoke<LibraryPreview>("desktop_query",{command:"library_preview",args});
 export const libraryAction=(action:"start"|"pause"|"resume"|"cancel",args:LibraryOptions|Record<string,never>={})=>invoke<{accepted:boolean}>("desktop_runtime",{command:"library_"+action,args});
 export const getAnalyzedCharts=(args:{query:string;skill:Skill;played:string;sort:string;direction:string;limit:number;offset:number;rate:number;category:string;tile:string;min_msd?:number;max_msd?:number})=>invoke<ChartPage&{inventory_ready:boolean}>("desktop_query",{command:"library_charts",args});
+
+export interface ModelCell {lower:number;upper:number;maps:number;observations:number;observed_min:number;observed_max:number;q25:number|null;median:number|null;q75:number|null;confidence:string}
+export interface ModelPool {observations:number;maps:number;anchor:number|null;anchor_maps:number;curve:ModelCell[];by_rate:Record<"slow"|"base"|"fast",ModelCell[]>;credited_maps?:number}
+export interface PersonalModel {policy:string;as_of:string|null;recent_days:number;half_life_days:number;total_plays:number;linked_plays:number;eligible_dated_plays:number;recent_plays:number;native_observations:number;dan_side_observations:number;native:Record<Skill,ModelPool>;dan:Record<string,ModelPool>;pb_combinations:number}
+export interface ParityRow {title:string;chart_id:string;rate:number;category:string;score_key:string;score_raw:number;library_raw:number|null;score_tiles:string[];library_tiles:string[];state:string;reason:string}
+export interface LibraryParity {sample_limit:number;counts:Record<string,number>;rows:ParityRow[];reason:string|null;comparable:number}
+export const getPersonalModel=()=>invoke<PersonalModel>("desktop_query",{command:"personal_model",args:{}});
+export const getLibraryParity=()=>invoke<LibraryParity>("desktop_query",{command:"library_parity",args:{limit:80}});

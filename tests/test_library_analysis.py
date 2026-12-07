@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from contextlib import closing
 from tempfile import TemporaryDirectory
 from tracker.desktop_library_analysis import options,plan,connect,DEFAULT
 
@@ -63,7 +64,7 @@ class LibraryTests(unittest.TestCase):
         from tracker.desktop_charts import LIBRARY_SCHEMA
         with TemporaryDirectory() as temp:
             root=Path(temp);dbpath=root/"desktop.db"
-            with sqlite3.connect(dbpath) as db:
+            with closing(sqlite3.connect(dbpath)) as db, db:
                 db.executescript(SCHEMA)
                 for sql in LIBRARY_SCHEMA:db.execute(sql)
                 for i,msd in enumerate((20.,25.,27.,30.,35.)):
@@ -80,7 +81,7 @@ class LibraryTests(unittest.TestCase):
             finally:conn.close()
             @contextmanager
             def read_db(path,check=True):
-                with sqlite3.connect(path) as db:
+                with closing(sqlite3.connect(path)) as db:
                     yield db
             with patch.object(la,"config_root",return_value=({},root)),patch.object(la,"namespace",return_value="none"),patch.object(la,"readonly",read_db):
                 p=la.chart_page(dbpath,dict(rate=120,min_msd=25,max_msd=30,limit=1,offset=1))

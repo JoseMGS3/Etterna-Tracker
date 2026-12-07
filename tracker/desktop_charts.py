@@ -269,3 +269,78 @@ def artwork(root, cache, source, size, *, cache_limit=CACHE_LIMIT):
         # Pillow's DecompressionBombError is not an OSError.
         if type(exc).__name__ == "DecompressionBombError":return None
         raise
+
+
+def compare_dan_score(play,verdict,sha):
+    """Compare only same linked source hash, exact rate (checked by caller)
+    and OD, non-Hybrid validated score evidence. No player credit comparison."""
+    if play.get("status")!="simulated" or play.get("category") not in ("rice","ln"):return "uncomparable","Not a resolved single-family simulation"
+    variant=play.get("variant_key")
+    if not isinstance(variant,str) or not re.fullmatch(r"V1:[0-9a-f]{64}:(?:single|[0-9]+)",variant) or variant.split(":")[1]!=sha:return "uncomparable","Score source hash differs or unavailable"
+    if play.get("od")!=verdict.get("od"):return "uncomparable","Reference OD differs"
+    cat=play["category"];side="rc" if cat=="rice" else "ln"
+    if side not in (play.get("dan_sides") or []):return "uncomparable","No validated side evidence"
+    actual=((play.get("dan_detail") or {}).get(side) or {}).get("raw")
+    raw=(verdict.get(cat) or {}).get("raw_dan")
+    import math
+    if type(actual) not in (int,float) or not math.isfinite(actual):return "uncomparable","Missing score raw Dan"
+    if verdict.get("category")!=cat:return "mismatch","Category differs"
+    if type(raw) not in (int,float) or not math.isfinite(raw):return "uncomparable","Missing library raw Dan"
+    if abs(actual-raw)>1e-6:return "mismatch","Raw Dan differs"
+    if cat=="rice":
+        score_tiles=play.get("dan_tiles") or []
+        chart_tiles=verdict.get("tiles") or []
+        if not score_tiles or not chart_tiles:return "raw_only","Raw Dan agrees; tiles unavailable"
+        if score_tiles!=chart_tiles:return "mismatch","Rice tiles differ"
+    return "match","Raw Dan and available applicable tiles agree"
+
+def library_parity(dbpath,db,args):
+    """Bounded read-only audit, using current exact source hashes.
+    Source linkage is the published library identity, not a new replay proof."""
+    from collections import Counter
+    from contextlib import closing
+    import sqlite3
+    from .desktop_library_analysis import folder,config_root,namespace,APP
+    from .state import file_digest
+    limit=args.get("limit",80)
+    if type(limit) is not int or not 1<=limit<=100:raise ValueError("Audit sample limit must be 1–100")
+    config,root=config_root(dbpath);path=folder(dbpath)/"library.db"
+    out={"sample_limit":limit,"counts":{},"rows":[],"reason":None,"comparable":0}
+    if not path.is_file():return dict(out,reason="Run Library Analysis first")
+    ns=namespace(config)
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=5)) as conn:
+        if conn.execute("PRAGMA application_id").fetchone()[0]!=APP:raise ValueError("Invalid library analysis DB")
+        meta=dict(conn.execute("SELECT key,value FROM meta"))
+        if meta.get("root")!=str(root) or meta.get("namespace")!=ns:return dict(out,reason="No current library analysis namespace")
+        conn.execute("BEGIN")
+        seen=set();hashes={};counts=Counter()
+        for cid,source,payload in db.execute("SELECT pc.chart_id,c.source,p.payload FROM play_charts pc JOIN plays p ON p.score_key=pc.score_key JOIN library c ON c.chart_id=pc.chart_id WHERE p.status='simulated' ORDER BY p.date_time DESC,p.score_key"):
+            p=json.loads(payload);rate=p.get("rate")
+            if p.get("category") not in ("rice","ln") or type(rate) not in (int,float) or not 0.7<=rate<=2:continue
+            integer=round(rate*100)
+            if abs(integer/100-rate)>1e-9 or not 70<=integer<=200 or integer%5:continue
+            key=(cid,integer)
+            if key in seen:continue
+            row=conn.execute("SELECT r.sha,r.payload FROM results r JOIN active a ON a.id=r.id AND a.sha=r.sha JOIN inventory i ON i.id=r.id WHERE r.id=? AND r.rate=? AND r.namespace=? AND i.source=?",(cid,integer,ns,source)).fetchone()
+            if not row:continue
+            # An older play may match the current source when a newer one does
+            # not. Only consume the sample after exact source confirmation.
+            try:
+                if source not in hashes:
+                    src=local_simfile(root,source)
+                    hashes[source]=file_digest(src) if src else None
+                if hashes[source]!=row[0]:continue
+            except (OSError,ValueError):continue
+            v=json.loads(row[1]);state,reason=compare_dan_score(p,v,row[0])
+            if state=="uncomparable":continue
+            seen.add(key);counts[state]+=1
+            side="rc" if p["category"]=="rice" else "ln"
+            out["rows"].append({"title":p["title"],"chart_id":cid,"rate":rate,"category":p["category"],
+               "score_key":p["score_key"],"score_raw":p["dan_detail"][side]["raw"],
+               "library_raw":(v.get(p["category"]) or {}).get("raw_dan"),
+               "score_tiles":p.get("dan_tiles") or [],"library_tiles":v.get("tiles") or [],
+               "state":state,"reason":reason})
+            if len(out["rows"])>=limit:break
+        out["counts"]=dict(counts);out["comparable"]=len(out["rows"])
+        if not out["comparable"]:out["reason"]="No overlapping resolved single-family scores at analyzed rates and matching source/OD"
+    return out

@@ -427,6 +427,12 @@ def dispatch(path,command,args):
                 score=db.execute("SELECT payload FROM plays WHERE score_key=?",(item["score_key"],)).fetchone()
                 item["play"]=json.loads(score[0]) if score else None
             return result
+        if command=="personal_model":
+            from .desktop_insights import personal_model_query
+            return personal_model_query(db,args)
+        if command=="library_parity":
+            from .desktop_charts import library_parity
+            return library_parity(path,db,args)
         if command=="regular_rating":return regular_rating_details(db,args)
         if command=="plays":return query_plays(db,args)
         if command=="charts":return library_query(db,args)
