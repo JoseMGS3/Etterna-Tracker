@@ -20,6 +20,8 @@ import threading
 import time
 import uuid
 
+from .bundled_runtime import bundle_root,fixed_settings,node_binary,reference_manifest
+
 REPO=Path(__file__).resolve().parents[1]
 PATH_FIELDS=("root","profile","index","state","engine","upstream","manifest","reform_catalog","verified_references","theory","seed_report")
 BOOL_FIELDS=("auto_update","update_on_startup","thumbnails","backgrounds","minimize_to_tray","verified_practice","fast_metadata")
@@ -176,13 +178,14 @@ def bootstrap(db,seed,report_path=None):
         roots=detect_roots();c["root"]=roots[0] if len(roots)==1 else ""
     if not c["profile"]:
         ps=profiles(c["root"]);c["profile"]=ps[0] if len(ps)==1 else ""
+    c=fixed_settings(c,db)
     atomic_json(path,c)
     return c
 
 def settings(db):
     c=read_json(config_path(db))
     if not isinstance(c,dict) or c.get("schema")!=1:raise ValueError("Desktop settings not initialized")
-    return dict(DEFAULTS,**c)
+    return fixed_settings(dict(DEFAULTS,**c),db)
 
 def normalize_changes(old,args):
     if not isinstance(args,dict):raise ValueError("Settings must be an object")
@@ -228,8 +231,14 @@ def blockers(c,db,*,strict=False):
     if root and profile and not profile.is_relative_to((root/"Save/LocalProfiles").resolve()):
         problems.append("Select a profile inside this Etterna installation")
     if profile and profile.name not in ("Etterna.xml","Etterna.xml.gz"):problems.append("Select Etterna.xml or Etterna.xml.gz")
-    if not shutil.which("node"):problems.append("Node not available")
-    if not shutil.which("git"):problems.append("Git not available for pinned upstream validation")
+    if bundle_root():
+        try:
+            node_binary()
+            if upstream and strict:reference_manifest(upstream)
+        except (OSError,ValueError,TypeError,KeyError) as exc:problems.append("Bundled runtime invalid: "+str(exc))
+    else:
+        if not shutil.which("node"):problems.append("Node not available")
+        if not shutil.which("git"):problems.append("Git not available for pinned upstream validation")
     for k in ("index","state"):
         if not c.get(k):problems.append("Missing "+k+" path")
     if c.get("index") and c.get("state"):
@@ -278,10 +287,11 @@ def needs_update(c,db):
     return file_hash(Path(c["profile"]))!=pub.get("profile_sha256")
 
 def command_for(c,output,profile_snapshot=None):
-    cmd=[sys.executable,"-u","-m","tracker.incremental"]
+    cmd=[sys.executable,"-B","-u","-m","tracker.incremental"]
     for k in ("root","profile","index","state","engine","upstream"):cmd.extend(["--"+k,c[k]])
     cmd.extend(["--output",str(output),"--workers",str(c["workers"]),"--discovery","pack","--reuse-groups","--reuse-scores","--reuse-diagnostics"])
     cmd.extend(["--index-workers",str(min(2,c["workers"]))])
+    if bundle_root():cmd.extend(["--node",node_binary()])
     if profile_snapshot is not None:cmd.extend(["--profile-snapshot",str(profile_snapshot)])
     if c["fast_metadata"]:cmd.append("--fast-metadata")
     for k in ("manifest","reform_catalog","reform_sha256","verified_references"):
@@ -423,7 +433,7 @@ class Controller:
             token=profile_token(c)
             # Independent update child owns the OS lock for the entire
             # pipeline. If the UI exits, it may finish its atomic publication.
-            self.child=subprocess.Popen([sys.executable,"-u","-m","tracker.desktop_runtime","update","--db",str(self.db),"--trigger",trigger],
+            self.child=subprocess.Popen([sys.executable,"-B","-u","-m","tracker.desktop_runtime","update","--db",str(self.db),"--trigger",trigger],
                 cwd=REPO,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**hidden_flags())
             self.attempted=token;self.initial=False
             self.note("updating","Update started",trigger=trigger)
@@ -522,7 +532,11 @@ class Controller:
                 elif s.get("state")=="pending":s=dict(s,stage="Profile changed; automatic retry pending" if c["auto_update"] else "Profile changed; Reload to retry")
                 return {"update":s,"published":published(self.db),"busy":busy,"blockers":blockers(c,self.db),"monitor":self.monitor,
                         "preferences":{k:c[k] for k in BOOL_FIELDS+("cache_mib",)}}
-            if action=="settings":return {k:v for k,v in settings(self.db).items() if k!="baseline"}
+            if action=="settings":
+                root=bundle_root()
+                theory=root/"engines/etterna-dan-theoretical.exe" if root else None
+                return dict({k:v for k,v in settings(self.db).items() if k!="baseline"},bundled=root is not None,
+                            bundled_theory=str(theory) if theory and theory.is_file() else "")
             if action=="discover":
                 root=args.get("root","")
                 if not isinstance(root,str) or len(root)>4096:raise ValueError("Invalid root")
@@ -530,7 +544,7 @@ class Controller:
             if action=="save":
                 if self.busy():raise ValueError("Settings cannot change during an update")
                 with exclusive(update_lock(self.db)):
-                    previous=settings(self.db);c=normalize_changes(previous,args)
+                    previous=settings(self.db);c=fixed_settings(normalize_changes(previous,args),self.db)
                     if (c.get("baseline") or {}).get("needs_seed") and c.get("seed_report"):
                         from .desktop_api import load
                         report=load(c["seed_report"]);pub=published(self.db)
@@ -555,6 +569,7 @@ class Controller:
 def serve(db):
     db=Path(db)
     with exclusive(db.parent/"desktop-controller.lock"):
+        if bundle_root():bootstrap(db,{})
         controller=Controller(db)
         try:
             for line in sys.stdin:

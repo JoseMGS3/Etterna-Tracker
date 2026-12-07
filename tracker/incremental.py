@@ -25,6 +25,7 @@ from .charts import build_index
 from .profile import discover_profiles
 from .dan import DanStateCache,default_dan_engine
 from .replay_judge import UPSTREAM_REV
+from .bundled_runtime import node_binary,reference_tree,child_flags
 from .replay_parallel import worker_count,execute_profile,ReplaySession
 from .replay_rice_pilot import summarize_results
 from .replay_geometry import osu_lifts_disabled
@@ -42,12 +43,12 @@ def dependencies(a):
     # request caches still hit when inputs to the engines are unchanged.
     cache=a.cache
     node=Path(shutil.which(a.node) or a.node).resolve(strict=True)
-    upstream=subprocess.check_output(["git","-C",str(a.upstream),"rev-parse",UPSTREAM_REV+"^{tree}"]).decode().strip()
+    upstream=reference_tree(a.upstream)
     theory=os.environ.get("MANIAHUB_THEORETICAL_RATE_ENGINE")
     theory=Path(theory).resolve() if theory else None
     return {"root":str(a.root),"code":backend_namespace(),"scripts":script_namespace(),
             "python":sys.version,"upstream":upstream,"engine":file_hash(a.engine),
-            "node":file_hash(node),"node_version":subprocess.check_output([str(node),"--version"]).decode().strip(),
+            "node":file_hash(node),"node_version":subprocess.check_output([str(node),"--version"],**child_flags()).decode().strip(),
             "cache":file_hash(cache),"cache_wal":optional_hash(Path(str(cache)+"-wal")),
             "prefs":optional_hash(a.root/"Save/Preferences.ini"),
             "theoretical":None if theory is None else [str(theory),optional_hash(theory),optional_hash(theory.with_suffix(theory.suffix+".json"))],
@@ -282,6 +283,7 @@ def main():
     # The native profile may be between atomic renames after capture.
     a.profile=a.profile.resolve(strict=a.profile_snapshot is None);a.cache=(a.cache or a.root/"Cache/cache.db").resolve(strict=True)
     a.upstream=a.upstream.resolve(strict=True);a.engine=a.engine.resolve(strict=True)
+    a.node=node_binary(a.node)
     a.workers=worker_count(a.workers)
     a.index=a.index.resolve();a.state=a.state.resolve();a.output=a.output.resolve()
     protected={a.profile,a.cache,a.engine}

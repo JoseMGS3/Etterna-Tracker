@@ -13,6 +13,7 @@ import subprocess
 from .replay_clock import invalid_score_modifiers
 from .replay_events import inspect_timeline
 from .state import digest, file_digest
+from .bundled_runtime import node_binary,reference_bytes,reference_manifest,child_flags
 
 VERSION = "replay-judge-v2"
 UPSTREAM_REV = "ed96e5341fa5d73d13dbccbb2556c1aedee14a68"
@@ -68,14 +69,14 @@ class ReplayJudge:
 
     def __init__(self, upstream, node="node"):
         self.upstream = Path(upstream).resolve()
-        self.node = node
+        self.node = node_binary(node)
         self.process = None
 
     def __enter__(self):
         self.process = subprocess.Popen(
             [self.node, str(SCRIPT), str(self.upstream)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            encoding="utf-8", errors="strict", bufsize=1)
+            encoding="utf-8", errors="strict", bufsize=1, **child_flags())
         return self
 
     def __exit__(self, *exc):
@@ -212,16 +213,16 @@ class CachedReplayJudge:
         self.worker = judge
         self.state = state
         # Verify the pinned object is available even on an all-hit run.
-        source = subprocess.check_output([
-            "git", "-C", str(judge.upstream), "show",
-            UPSTREAM_REV + ":algorithms/replay-judge/mania-replay-judgement.ts"])
+        source = reference_bytes(judge.upstream,"algorithms/replay-judge/mania-replay-judgement.ts")
         import hashlib
-        node_version = subprocess.check_output([judge.node, "--version"]).decode().strip()
+        node_version = subprocess.check_output([judge.node, "--version"],**child_flags()).decode().strip()
         import shutil
         node_path = shutil.which(judge.node)
         if not node_path:
             raise FileNotFoundError(judge.node)
+        manifest=reference_manifest(judge.upstream)
         self.namespace = digest([VERSION, UPSTREAM_REV, file_digest(SCRIPT),
+                                 manifest["files"] if manifest else None,
                                  file_digest(__file__), node_version,
                                  file_digest(node_path), hashlib.sha256(source).hexdigest()])
 

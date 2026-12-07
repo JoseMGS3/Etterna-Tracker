@@ -17,6 +17,7 @@ from .replay_judge import prepare_request,UPSTREAM_REV
 from .replay_rice_pilot import geometry_modifiers
 from .__main__ import replay_paths
 from .incremental_store import file_hash
+from .bundled_runtime import node_binary,child_flags
 
 SCRIPT=Path(__file__).resolve().parents[1]/"scripts/desktop-dan-plot.mjs"
 
@@ -74,8 +75,8 @@ def detail(root,play,side,upstream):
     request=prepare_request(timeline,geometry.notes,play["od"],clock,chart_category="rice" if side=="rc" else "ln",profile_modifiers=play.get("modifiers"))
     # Use a distinct trace worker; the normal scoring worker and its caches
     # are not modified. Comparison is against the currently published side.
-    run=subprocess.run(["node",str(SCRIPT),str(upstream)],input=json.dumps(request,allow_nan=False),
-        capture_output=True,text=True,encoding="utf-8",timeout=45,check=True)
+    run=subprocess.run([node_binary(),str(SCRIPT),str(upstream)],input=json.dumps(request,allow_nan=False),
+        capture_output=True,text=True,encoding="utf-8",timeout=45,check=True,**child_flags())
     trace=validate_trace(json.loads(run.stdout),request,expected)
     if file_hash(path)!=sha or file_hash(Path(chart["path"]))!=chart["file_sha256"]:raise ValueError("Replay or chart changed during trace")
     # Plot by chart song-clock milliseconds, preserving negative origins.

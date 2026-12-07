@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 def main():
+    os.environ.pop("ETTERNA_TRACKER_BUNDLE",None)
     repo=Path(__file__).resolve().parents[1]
     home=Path.home()
     p=argparse.ArgumentParser(description=__doc__)
@@ -29,6 +30,7 @@ def main():
     root=(a.root or legacy_root).resolve()
     profile=(a.profile or root/"Save/LocalProfiles/00000002/Etterna.xml").resolve()
     env=dict(os.environ,PYTHONIOENCODING="utf-8")
+    env.pop("ETTERNA_TRACKER_BUNDLE",None)
     def run(cmd,cwd=repo):
         print(">",subprocess.list2cmdline([str(x) for x in cmd]),flush=True)
         subprocess.run([str(x) for x in cmd],cwd=cwd,env=env,check=True)

@@ -74,7 +74,7 @@ impl Backend {
         // The webview can only request three read-only operations.
         let mut cmd = Command::new(&self.python);
         cmd.current_dir(&self.repo)
-            .args(["-u", "-m", if runtime { "tracker.desktop_runtime" } else { "tracker.desktop_api" }, "serve", "--db"])
+            .args(["-B", "-u", "-m", if runtime { "tracker.desktop_runtime" } else { "tracker.desktop_api" }, "serve", "--db"])
             .arg(&self.database)
             .env("PYTHONIOENCODING", "utf-8")
             .stdin(Stdio::piped())
@@ -304,7 +304,33 @@ fn minimize_preference() -> bool {
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w)=app.get_webview_window("main") { let _=w.show();let _=w.unminimize();let _=w.set_focus(); }
 }
+fn configure_launch()->Result<(),String>{
+    // Debug builds keep the existing launcher contract. Release builds never
+    // inherit development Python/Node/database paths from the shell.
+    if cfg!(debug_assertions){return Ok(());}
+    let exe=env::current_exe().map_err(|e|e.to_string())?;
+    let runtime=exe.parent().ok_or("Missing executable directory")?.join("runtime");
+    let runtime=std::fs::canonicalize(runtime).map_err(|e|format!("Missing packaged runtime: {e}"))?;
+    let python=runtime.join("python/python.exe");
+    if !python.is_file()||!runtime.join("bundle-manifest.json").is_file(){return Err("Incomplete packaged runtime".into());}
+    let data=PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA not available")?).join("Etterna-Tracker").join("data");
+    std::fs::create_dir_all(&data).map_err(|e|e.to_string())?;
+    env::set_var("ETTERNA_TRACKER_BUNDLE",&runtime);
+    env::set_var("ETTERNA_TRACKER_PYTHON",&python);
+    env::set_var("ETTERNA_TRACKER_REPO",runtime.join("app"));
+    env::set_var("ETTERNA_TRACKER_DB",data.join("desktop-ui.db"));
+    // Avoid arbitrary Node startup hooks inherited from a developer shell.
+    for name in ["NODE_OPTIONS","NODE_PATH","PYTHONPATH","PYTHONHOME","ETTERNA_TRACKER_NATIVE_ROOT","MANIAHUB_THEORETICAL_RATE_ENGINE"]{env::remove_var(name);}
+    let mut check=Command::new(&python);
+    check.args(["-B","-c","from tracker.bundled_runtime import verify_bundle; verify_bundle()"]).current_dir(runtime.join("app"));
+    #[cfg(windows)] {use std::os::windows::process::CommandExt;check.creation_flags(0x08000000);}
+    let status=check.status().map_err(|e|format!("Packaged runtime check: {e}"))?;
+    if !status.success(){return Err("Packaged runtime verification failed".into());}
+    Ok(())
+}
 fn main() {
+    configure_launch().expect("Etterna-Tracker startup failed");
+    if !cfg!(debug_assertions)&&env::args().any(|a|a=="--runtime-check"){return;}
     let app = tauri::Builder::default()
         .manage(DesktopState(Arc::new(Mutex::new(Backend::from_env()))))
         .manage(RuntimeState(Arc::new(Mutex::new(Backend::from_env()))))

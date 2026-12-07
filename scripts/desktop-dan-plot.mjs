@@ -1,10 +1,10 @@
 // Read-only diagnostic trace using the same immutable Mania Hub reference
 // and raw event conversion as replay-judge.mjs. No rating calculation.
-import {execFileSync} from "node:child_process";
+import {referenceSource} from "./reference-source.mjs";
 import {stripTypeScriptTypes} from "node:module";
 import {readFileSync} from "node:fs";
 const rev="ed96e5341fa5d73d13dbccbb2556c1aedee14a68";
-const src=execFileSync("git",["-C",process.argv[2],"show",rev+":algorithms/replay-judge/mania-replay-judgement.ts"],{encoding:"utf8",maxBuffer:4*1024*1024});
+const src=referenceSource(process.argv[2],rev,"algorithms/replay-judge/mania-replay-judgement.ts");
 const m=await import("data:text/javascript;base64,"+Buffer.from(stripTypeScriptTypes(src,{mode:"strip"})).toString("base64"));
 const r=JSON.parse(readFileSync(0,"utf8"));
 const rules=m.getManiaReplayRuleset(false,r.chart_category==="rice"?[]:["SV2"],false,r.rate);

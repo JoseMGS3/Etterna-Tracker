@@ -4,7 +4,7 @@
 // Notes must be on the unshifted 1x song clock, milliseconds.
 // Events are raw Etterna InputData seconds. Apply global offset * rate once;
 // let upstream scale the hit windows. This is not a played-geometry verifier.
-import { execFileSync } from "node:child_process";
+import {referenceSource} from "./reference-source.mjs";
 import { stripTypeScriptTypes } from "node:module";
 import readline from "node:readline";
 import assert from "node:assert/strict";
@@ -14,9 +14,7 @@ const REV = "ed96e5341fa5d73d13dbccbb2556c1aedee14a68";
 const VERSION = "replay-judge-v2";
 const root = process.argv[2];
 if (!root) throw Error("Usage: node scripts/replay-judge.mjs <mania-hub checkout> [--self-test]");
-const src = execFileSync("git", ["-C", root, "show",
-  REV + ":algorithms/replay-judge/mania-replay-judgement.ts"],
-  { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
+const src = referenceSource(root,REV,"algorithms/replay-judge/mania-replay-judgement.ts");
 const upstream = await import("data:text/javascript;base64," +
   Buffer.from(stripTypeScriptTypes(src, {mode:"strip"})).toString("base64"));
 const { getManiaReplayRuleset, getManiaReplayHitWindows, buildReplaySegments,
