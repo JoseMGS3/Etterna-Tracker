@@ -117,7 +117,7 @@ class NativeNormalizerTests(unittest.TestCase):
     def test_cache_roundtrip_segments_and_offset(self):
         from scripts.native_mina_normalizer import cache_roundtrip
         original=Timing([(0.,123.456789),(1.25,200.123456)],.123456789,
-                        stops=[(2.,.123456789)],delays=[(3.,.23456789)],
+                        stops=[(2.,f32(.123456789))],delays=[(3.,f32(.23456789))],
                         warps=[(4.,.5)],fakes=[(5.,.25)])
         result=cache_roundtrip(original)
         self.assertIsNot(result,original)
