@@ -56,7 +56,8 @@ class RecommendedTests(unittest.TestCase):
         r=pb_recommendation(c,a,model(),[score(wife=.98)],SHA,None)
         self.assertEqual(r["reason"],"higher_rate")
         self.assertIsNone(r["pb"]["gain"])
-        self.assertIsNone(pb_recommendation(c,a,model(),[score(wife=.96)],SHA,None))
+        self.assertIsNotNone(pb_recommendation(c,a,model(),[score(wife=.96)],SHA,None))
+        self.assertIsNone(pb_recommendation(c,a,model(),[score(wife=.9599)],SHA,None))
         self.assertIsNone(pb_recommendation(c,a,model(),[score(wife=.98),score(score_key="target",rate=1.05)],SHA,None))
         self.assertIsNone(pb_recommendation(c,a,model(),[score(wife=.98,rate=.8)],SHA,None))
     def test_dan_pb_uses_side_accuracy(self):
@@ -168,3 +169,29 @@ class RecommendedTests(unittest.TestCase):
                             "category":"rice","candidate_sides":["rice"],
                             "primary":{"family":"rice","raw_dan":difficulty},"tiles":["speed"]})
                         self.assertEqual(training_recommendation(c,a,model(anchor)) is not None,accepted)
+
+
+    def test_higher_rate_accuracy_thresholds_by_metric(self):
+        from tracker.desktop_charts import higher_rate_min_previous
+        for pool in ("rc","speed","stamina","jack","tech","ln"):
+            a=recommend_options({"tab":"pb","mode":"dan","pool":pool,"pb_mode":"faster","rate":105})
+            self.assertEqual(higher_rate_min_previous(a),.97 if pool=="ln" else .98)
+            family="ln" if pool=="ln" else "rice"
+            tiles=[pool] if pool not in ("rc","ln") else ["speed"]
+            c=chart(analysis_rate=1.05,analysis={"category":family,"candidate_sides":[family],
+                "primary":{"family":family,"raw_dan":25.8},"tiles":tiles,"od":8.})
+            # ScoreV1: 2% or 3% miss. ScoreV2: all judgments are max/miss.
+            side="ln" if family=="ln" else "rc"
+            n=3 if side=="ln" else 2
+            for misses,accepted in ((n,True),(n+1,False)):
+                p=score(wife=.999,category=family,dan_sides=[side],dan_tiles=tiles,
+                    side_judgments={side:[0,100-misses,0,0,0,0,misses]})
+                self.assertEqual(pb_recommendation(c,a,model(),[p],SHA,None) is not None,accepted)
+        a=recommend_options({"tab":"pb","pb_mode":"faster","rate":105})
+        self.assertEqual(higher_rate_min_previous(a),.96)
+        c=chart(analysis_rate=1.05)
+        p=score(wife=.96)
+        for target,accepted in ((.95,True),(.9499,False)):
+            m=model()
+            m["by_rate"]["base"][0]["median"]=target
+            self.assertEqual(pb_recommendation(c,a,m,[p],SHA,None) is not None,accepted)

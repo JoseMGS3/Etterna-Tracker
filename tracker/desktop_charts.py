@@ -347,7 +347,12 @@ def library_parity(dbpath,db,args):
 
 
 # 6N.8 / 6N.9 — local recommendation presentation, never score mutation.
-RECOMMEND_POLICY="personal-recommendations-v3"
+RECOMMEND_POLICY="personal-recommendations-v4"
+HIGHER_RATE_MIN_PREVIOUS={"native":.96,"rc":.98,"ln":.97}
+HIGHER_RATE_MIN_ESTIMATE=.95
+
+def higher_rate_min_previous(a):
+    return HIGHER_RATE_MIN_PREVIOUS["native" if a["mode"]=="native" else "ln" if a["pool"]=="ln" else "rc"]
 TRAINING_BANDS={
     "native":{"comfortable":(-1.5,-.5),"progressive":(.1,1.2),"challenge":(1.25,2.)},
     "dan":{"comfortable":(-1.5,-1.),"progressive":(.1,.5),"challenge":(.75,1.)}
@@ -472,11 +477,11 @@ def pb_recommendation(chart,a,pool,plays,sha,as_of):
     else:
         # Never label a known target-rate score a new rate PB. A lower-rate
         # full performance must be strong and the target empirically supported.
-        if any(abs(p["rate"]-rate)<1e-9 for p in plays if type(p.get("rate")) in (int,float)) or not lower or target<.95:return None
-        lower=[x for x in lower if x[0]>=.97]
+        if any(abs(p["rate"]-rate)<1e-9 for p in plays if type(p.get("rate")) in (int,float)) or not lower or target<HIGHER_RATE_MIN_ESTIMATE-1e-9:return None
+        lower=[x for x in lower if x[0]>=higher_rate_min_previous(a)-1e-9]
         if not lower:return None
         acc,best=max(lower,key=lambda x:(x[1]["rate"],x[0],x[1]["score_key"]))
-        gain=None;reason="higher_rate";rank=-(target-.95)
+        gain=None;reason="higher_rate";rank=-(target-HIGHER_RATE_MIN_ESTIMATE)
     stamp=timestamp(best.get("date_time"));reference=timestamp(as_of)
     age=max(0,(reference-stamp).days) if reference and stamp else None
     return {"chart":chart,"difficulty":difficulty,"anchor":pool.get("anchor"),
