@@ -196,3 +196,5 @@ span.rate-badge,.song-info span.rate-badge{display:inline-block;vertical-align:b
 .score-replay-panel .judgment-plot-counts>div{min-width:0;padding:8px 5px}
 
 .hand-filter-button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent-light);box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 18%,var(--b4))}
+
+.library-analysis{margin-bottom:12px}.library-analysis summary{cursor:pointer;color:var(--accent-light);font-weight:650}.library-analysis-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;margin:12px 0}.library-analysis-fields label{display:grid;gap:4px;font-size:11px;color:var(--muted)}.library-analysis-fields input,.library-analysis-fields select{width:100%}.library-analysis progress{display:block;width:100%;accent-color:var(--accent);margin:10px 0}.library-row .primary-metric small{display:block;font-size:10px}

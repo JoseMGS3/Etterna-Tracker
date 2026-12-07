@@ -416,13 +416,13 @@ def perform(db,trigger,*,resource_control=False):
 class Controller:
     def __init__(self,db,*,start_thread=True):
         self.db=Path(db);self.stop=threading.Event();self.guard=threading.RLock()
-        self.child=None;self.last_token=None;self.stable=0;self.attempted=None;self.initial=True
+        self.child=None;self.library_child=None;self.last_token=None;self.stable=0;self.attempted=None;self.initial=True
         self.retry_at=0.;self.monitor={"state":"starting","detail":"Waiting for stable profile"}
         self.thread=threading.Thread(target=self.watch,daemon=True)
         if start_thread:self.thread.start()
     def note(self,state,detail,**extra):
         self.monitor={"state":state,"detail":detail,"checked_at":now(),**extra}
-    def busy(self):return bool(self.child and self.child.poll() is None) or is_busy(self.db)
+    def busy(self):return bool(self.child and self.child.poll() is None) or bool(self.library_child and self.library_child.poll() is None) or is_busy(self.db)
     def start(self,trigger):
         with self.guard:
             if self.busy():return {"accepted":False,"reason":"Update already running"}
@@ -452,6 +452,9 @@ class Controller:
     def tick(self):
         with self.guard:
             c=settings(self.db);token=profile_token(c)
+            from .desktop_library_analysis import status as library_status,RUNNING
+            if library_status(self.db).get("state") in RUNNING:
+                self.note("library","Library analysis in progress");return
             # Observe exit, including failures before the update child could
             # write a status file. Don't treat a failed job as up to date.
             if self.child is not None and self.child.poll() is not None:
@@ -526,8 +529,11 @@ class Controller:
     def dispatch(self,action,args):
         with self.guard:
             if action=="status":
+                from .desktop_library_analysis import status as library_status,RUNNING
+                library=library_status(self.db)
                 c=settings(self.db);busy=self.busy();s=read_json(status_path(self.db),{"state":"idle","stage":"Ready"})
-                if busy:s=dict(s,state="running",stage=s.get("stage") if s.get("state")=="running" else "Starting update")
+                if library.get("state") in RUNNING:s={"state":"running","stage":"Library analysis","done":library.get("done"),"total":library.get("total")}
+                elif busy:s=dict(s,state="running",stage=s.get("stage") if s.get("state")=="running" else "Starting update")
                 elif s.get("state")=="running":s=dict(s,state="error",stage="Interrupted update; retry",error="Previous update did not finish")
                 elif s.get("state")=="pending":s=dict(s,stage="Profile changed; automatic retry pending" if c["auto_update"] else "Profile changed; Reload to retry")
                 return {"update":s,"published":published(self.db),"busy":busy,"blockers":blockers(c,self.db),"monitor":self.monitor,
@@ -563,6 +569,26 @@ class Controller:
                 self.attempted=None;self.initial=False;self.retry_at=0.;self.stable=0
                 self.note("settling","Settings saved; rechecking profile" if c["auto_update"] else "Settings saved; automatic updates disabled")
                 return {"saved":True,"blockers":blockers(c,self.db)}
+            if action=="library_status":
+                from .desktop_library_analysis import status
+                return status(self.db)
+            if action in ("library_start","library_resume","library_pause","library_cancel"):
+                from . import desktop_library_analysis as la
+                current=la.status(self.db)
+                if action in ("library_pause","library_cancel"):
+                    if current.get("state") not in la.RUNNING:raise ValueError("No active library analysis")
+                    atomic_json(la.control_path(self.db),{"action":"pause" if action=="library_pause" else "cancel"})
+                    return {"accepted":True}
+                if self.busy() or current.get("state") in la.RUNNING:raise ValueError("Another Tracker operation is running")
+                c=la.options(current.get("options") if action=="library_resume" else args)
+                la.config_root(self.db)
+                atomic_json(la.control_path(self.db),{})
+                atomic_json(la.status_path(self.db),{"state":"starting","options":c,"started_epoch":time.time(),"done":0,"total":0})
+                try:
+                    self.library_child=subprocess.Popen([sys.executable,"-B","-u","-m","tracker.desktop_library_analysis","--db",str(self.db),"--options",json.dumps(c)],cwd=REPO,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**hidden_flags())
+                except OSError as e:
+                    atomic_json(la.status_path(self.db),{"state":"error","options":c,"message":str(e)});raise
+                return {"accepted":True}
             if action=="update":return self.start("manual")
             raise ValueError("Unknown runtime action")
 

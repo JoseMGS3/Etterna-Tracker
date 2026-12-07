@@ -17,6 +17,7 @@ PRESENTATION_PY=frozenset({
     "desktop_dan_plot.py",
     "desktop_insights.py",
     "desktop_judgments.py",
+    "desktop_library_analysis.py",
     "desktop_presentation.py",
     "desktop_progression.py",
     "desktop_publish.py",
