@@ -249,3 +249,31 @@ class NativeNormalizerTests(unittest.TestCase):
         self.assertTrue(all(c["expected_ssr"] is None for c in cases[1:]))
         self.assertEqual(len({c["id"] for c in cases}),4)
         self.assertEqual({c["chart_key"] for c in cases},{"X1"})
+
+    def test_osu_cached_shared_file_order(self):
+        header="osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);first=root/"a.osu";chart=root/"B.osu"
+            first.write_text(header+"0,500,4,2,0,100,1,0\n[HitObjects]\n64,192,1000,1,0\n")
+            chart.write_text(header+"0,250,4,2,0,100,1,0\n[HitObjects]\n64,192,1000,1,0\n192,192,1250,1,0\n")
+            self.assertEqual(normalize(chart,None,emulate_cache=True)["raw_rows"],[[0,1,1.],[24,2,1.25]])
+            with self.assertRaises(NotImplementedError):normalize(chart,None)
+            (root/"mixed.sm").write_text("")
+            with self.assertRaises(NotImplementedError):normalize(chart,None,emulate_cache=True)
+
+    def test_shared_geometry_export_and_baseline(self):
+        from scripts.native_mina_export import parse_export
+        from scripts.native_mina_normalizer_audit import baseline_check
+        filename="a.sm".encode().hex()
+        score="S\t"+"\t".join(["1"]*8)
+        raw="MINA527\tt\nC\ta\tX1\t"+filename+"\nR\t0\t1\t0\n"+score+"\nC\tb\tX1\t"+filename+"\nG\ta\n"+score+"\nEND\t2"
+        out=parse_export(raw,"t")
+        self.assertIs(out["a"]["raw"],out["b"]["raw"])
+        with self.assertRaises(ValueError):parse_export(raw.replace("G\ta","G\tz"),"t")
+        with self.assertRaises(ValueError):parse_export(raw.replace("C\tb\tX1","C\tb\tX2"),"t")
+        case={"id":"a","status":"compared","chart_key":"X1","rate":1.,"goal":.93,"format":"sm",
+              "geometry":{"absolute_times_exact":True},"serialized_rows_exact":True,
+              "live_vs_offline":{"max_abs_error":0}}
+        base={"token":"t","engine_sha256":"h","osu_lifts":False,"rows":[case]}
+        self.assertTrue(baseline_check(base,base)["passed"])
+        self.assertEqual(baseline_check(dict(base,rows=[]),base)["regressions"],["a"])

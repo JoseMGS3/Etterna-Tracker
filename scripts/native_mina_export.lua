@@ -10,16 +10,20 @@ local function num(x)
     assert(type(x) == "number" and x == x and math.abs(x) < math.huge, "invalid number")
     return string.format("%.17g", x)
 end
+local previous = nil
 local function export(c)
     local st = assert(SONGMAN:GetStepsByChartKey(c.key), "chart not loaded")
     assert(st:GetChartKey() == c.key and st:GetNumColumns() == 4, "chart identity")
-    local nd = st:GetNonEmptyNoteData()
-    local times = st:GetETANER()
-    assert(type(nd) == "table" and type(times) == "table" and #times > 0 and #times == #nd[1], "row data mismatch")
-    local ssr = st:GetSSRs(c.rate, c.goal)
-    assert(type(ssr) == "table" and #ssr == 8, "SSR unavailable")
-    local lines = {"C\t"..c.id.."\t"..c.key.."\t"..hex(st:GetFilename())}
-    for i = 1, #times do
+    local filename = st:GetFilename()
+    local lines = {"C\t"..c.id.."\t"..c.key.."\t"..hex(filename)}
+    local reuse = previous and previous.key == c.key and previous.filename == filename
+    if reuse then
+        lines[#lines+1] = "G\t"..previous.id
+    else
+        local nd = st:GetNonEmptyNoteData()
+        local times = st:GetETANER()
+        assert(type(nd) == "table" and type(times) == "table" and #times > 0 and #times == #nd[1], "row data mismatch")
+        for i = 1, #times do
         assert(times[i].row == nd[1][i], "native row identity mismatch")
         local mask = 0
         for lane = 1, 4 do
@@ -31,10 +35,14 @@ local function export(c)
         end
         -- Keep non-note rows as mask 0: etaner[0] can be a mine.
         lines[#lines+1] = "R\t"..num(times[i].row).."\t"..num(mask).."\t"..num(times[i].time)
+        end
     end
+    local ssr = st:GetSSRs(c.rate, c.goal)
+    assert(type(ssr) == "table" and #ssr == 8, "SSR unavailable")
     local scores = {"S"}
     for i = 1, 8 do scores[#scores+1] = num(ssr[i]) end
     lines[#lines+1] = table.concat(scores, "\t")
+    if not reuse then previous = {key=c.key,filename=filename,id=c.id} end
     return table.concat(lines, "\n")
 end
 local lines = {"MINA527\t"..token}

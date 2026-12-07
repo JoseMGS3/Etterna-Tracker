@@ -50,7 +50,24 @@ def verify_reference_identity(c,e,resolver):
     return source
 
 
-def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,emulate_cache=False):
+def baseline_check(report,baseline):
+    for key in ("token","engine_sha256","osu_lifts"):
+        if report[key]!=baseline[key]:raise ValueError("Baseline identity differs: "+key)
+    current={r["id"]:r for r in report["rows"]}
+    previous=[r for r in baseline["rows"] if r["status"]=="compared" and
+              r["geometry"]["absolute_times_exact"] and r["serialized_rows_exact"] and r["live_vs_offline"]["max_abs_error"]==0]
+    if not previous:raise ValueError("No exact baseline cases")
+    failures=[]
+    for old in previous:
+        new=current.get(old["id"])
+        if (new is None or new["status"]!="compared" or
+            any(new[k]!=old[k] for k in ("chart_key","rate","goal","format","geometry","serialized_rows_exact","live_vs_offline"))):
+            failures.append(old["id"])
+    return {"required":len(previous),"matched":len(previous)-len(failures),
+            "regressions":failures,"passed":not failures}
+
+
+def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,emulate_cache=False,baseline=None):
     if use_cache_timing and emulate_cache:raise ValueError("Timing modes are mutually exclusive")
     sys.path.insert(0,str(ROOT))
     from tracker.desktop_charts import LibraryResolver
@@ -121,6 +138,10 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
         report["sample"]=manifest["sample"]
         report["unique_charts_comparable"]=len({r["chart_key"] for r in valid})
         report["unique_charts_exact"]=sum(all(r["status"]=="compared" and r["geometry"]["absolute_times_exact"] and r["serialized_rows_exact"] and r["live_vs_offline"]["max_abs_error"]==0 for r in results if r["chart_key"]==key) for key in {r["chart_key"] for r in results})
+    report["all_comparable_exact"]=bool(valid) and all(r["geometry"]["absolute_times_exact"] and r["serialized_rows_exact"] and r["live_vs_offline"]["max_abs_error"]==0 for r in valid)
+    if baseline is not None:
+        report["baseline"]=baseline_check(report,baseline)
+        report["passed"]=report["passed"] and report["baseline"]["passed"]
     output.parent.mkdir(parents=True,exist_ok=True)
     write_new(output,json.dumps(report,indent=2,allow_nan=False).encode())
     print(json.dumps({k:v for k,v in report.items() if k!="rows"},indent=2))
@@ -132,11 +153,12 @@ def main():
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--engine",type=Path,default=DEFAULT_ENGINE)
     p.add_argument("--tolerance",type=float,default=.01)
+    p.add_argument("--baseline-report",type=Path,help="Require no regression on exact cases of same native export")
     timing=p.add_mutually_exclusive_group()
     timing.add_argument("--cache-timing",action="store_true",help="Separate diagnostic: use read-only native cached timing instead of raw timing")
     timing.add_argument("--emulate-cache-timing",action="store_true",help="Experimental cache serialization roundtrip from simfile; no database access")
     p.add_argument("--osu-lifts",action="store_true",help="Match Etterna LiftsOnOsuHolds=1; default matches official false")
     a=p.parse_args()
     if not math.isfinite(a.tolerance) or not 0<a.tolerance<=1:p.error("Invalid tolerance")
-    return run(a.folder,a.engine.resolve(strict=True),a.output,a.tolerance,use_cache_timing=a.cache_timing,use_lifts=a.osu_lifts,emulate_cache=a.emulate_cache_timing)
+    return run(a.folder,a.engine.resolve(strict=True),a.output,a.tolerance,use_cache_timing=a.cache_timing,use_lifts=a.osu_lifts,emulate_cache=a.emulate_cache_timing,baseline=json.loads(a.baseline_report.read_text(encoding="utf-8")) if a.baseline_report else None)
 if __name__=="__main__":raise SystemExit(main())

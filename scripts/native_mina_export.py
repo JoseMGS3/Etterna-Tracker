@@ -172,7 +172,13 @@ def parse_export(text,token):
         if p[0]=="C" and len(p)==4 and current is None:
             if p[1] in result:raise ValueError("Duplicate case")
             current={"id":p[1],"key":p[2],"filename":decode_hex(p[3]),"raw":[]}
-        elif p[0]=="R" and len(p)==4 and current is not None:
+        elif p[0]=="G" and len(p)==2 and current is not None and not current["raw"]:
+            earlier=result.get(p[1],{})
+            if not earlier.get("raw") or (earlier.get("key"),earlier.get("filename"))!=(current["key"],current["filename"]):
+                raise ValueError("Invalid shared native geometry reference")
+            current["raw"]=earlier["raw"]
+            current["shared_geometry"]=True
+        elif p[0]=="R" and len(p)==4 and current is not None and not current.get("shared_geometry"):
             current["raw"].append((int(p[1]),int(p[2]),float(p[3])))
         elif p[0]=="S" and len(p)==9 and current is not None:
             current["live_ssr"]=numbers(dict(zip(SKILLS,map(float,p[1:]))))

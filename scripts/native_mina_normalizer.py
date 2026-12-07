@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import struct
 
-POLICY="native-simfile-527-v5"
+POLICY="native-simfile-527-v6"
 MAX_ROWS=250000
 MAX_ROW=48*100000
 MAX_BYTES=32*1024*1024
@@ -223,6 +223,7 @@ def legacy_sm_timing(bpms,stops,offset):
     for b,v in stops:
         if b<0:offset=sub(offset,v)
     initial=[v for b,v in bpms if b<=0]
+    if not bpms:initial=[60.]
     if not initial or not 0<initial[-1]<=9999999:
         raise NotImplementedError("Legacy warp requires finite positive initial BPM")
     bpm=initial[-1];prev=0.;start=None;pre=bpm;debt=0.
@@ -409,21 +410,30 @@ def osu(text,path,*,timing_override=None,use_lifts=False,emulate_cache=False):
     sections=osu_sections(text)
     if stoi(osu_fields(sections,"General").get("Mode","0"))!=3 or stoi(osu_fields(sections,"Difficulty").get("CircleSize","0"))!=4:
         raise ValueError("Not 4K osu mania")
-    # Native Song owns shared BPM segments. Independent path only accepts
-    # sibling timing equivalence, not a guessed first-loaded file.
+    # OsuLoader::LoadFromDir sets song timing from the first parsed file.
+    # FileSet::GetFilesMatching iterates std::set<File> ordered by lowercase
+    # filename (RageUtil_FileDB.h). Reproduce the ASCII loose-file case;
+    # refuse ambiguous filename folds and mixed loader formats.
     snapshots={}
     if timing_override is None:
         timing=osu_bpm_timing(sections)
-        for sibling in sorted(path.parent.iterdir()):
-            if sibling==path or not sibling.is_file() or sibling.suffix.lower()!=".osu":continue
+        siblings=[p for p in path.parent.iterdir() if p.is_file() and p.suffix.lower()==".osu"]
+        candidates={path:timing}
+        for sibling in siblings:
+            if sibling==path:continue
             if sibling.stat().st_size>MAX_BYTES:raise ValueError("Sibling simfile too large")
             raw=sibling.read_bytes();snapshots[sibling]=raw
-            other=osu_bpm_timing(osu_sections(raw.decode("utf-8-sig")))
-            # Different source segments can become identical after native
-            # song-cache serialization. Only accept proven equivalence.
-            if other.bps!=timing.bps:
-                if not emulate_cache or cache_roundtrip(other,decimals=3).bps!=cache_roundtrip(timing,decimals=3).bps:
-                    raise NotImplementedError("Conflicting shared osu timing; compare cache timing separately")
+            other=osu_sections(raw.decode("utf-8-sig"))
+            if other:candidates[sibling]=osu_bpm_timing(other)
+        if any(other.bps!=timing.bps for other in candidates.values()):
+            equivalent=emulate_cache and all(cache_roundtrip(other,decimals=3).bps==cache_roundtrip(timing,decimals=3).bps for other in candidates.values())
+            if not equivalent:
+                names=[p.name.lower() for p in siblings]
+                if (not emulate_cache or not all(p.name.isascii() and not p.is_symlink() for p in siblings)
+                    or len(names)!=len(set(names)) or any(p.is_file() and p.suffix.lower() in (".sm",".ssc") for p in path.parent.iterdir())):
+                    raise NotImplementedError("Ambiguous shared osu timing; compare cache timing separately")
+                first=min(candidates,key=lambda p:p.name.lower())
+                timing=candidates[first]
     else:
         timing=timing_override
     # Cached-load OSU note parsing maps milliseconds using the reloaded
