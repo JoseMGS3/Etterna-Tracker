@@ -77,3 +77,45 @@ mismatch is expected for diagnostics; inspect the report. No profile,
 cache or library-analysis changes. The exact-row fixture form is documented
 in the script. 6O.5 native rating parity, 6O.6 migration of SSR Gain,
 6O.7 caching/performance, 6O.8 distribution/regression remain pending.
+
+
+## 6O.3 — Controlled Lua export (diagnostic)
+
+The new native_mina_export.py CLI isolates native calculation from
+serialization and saved-score precision, using the **same** prior diagnostic
+case IDs, rate, normalized Wife and saved SSR vectors. It refuses a changed
+sample. Reference source: Steps.cpp GetNonEmptyNoteData/GetETANER/GetSSRs,
+NoteData.cpp LogNonEmptyRows/SerializeNoteData, NoteTypes.h IsNote at the
+pinned official revision. Lua exports each judgable nonempty row ID,
+absolute float32 time (printed with 17 significant digits), tap/hold-head
+mask, and live GetSSRs values. Python performs the float32 subtraction
+from the first nonempty row (including non-note-only rows), preserves
+same-time distinct native rows, and checks ChartKey, exact source path and
+SHA256 against the prepared manifest. Duplicate keys resolving to a
+different file are rejected. Source must not change during this experiment.
+The desktop sample is read only. The native rows are ground truth for the
+Lua GetSSRs path, not yet a standalone simfile parser.
+
+Close Etterna. From the repository root (substitute active theme):
+    python scripts/native_mina_export.py prepare --desktop-db pruebasgpt/cache/desktop-ui.db --previous-report pruebasgpt/native-mina-profile.json --folder pruebasgpt/mina-native-rows
+    python scripts/native_mina_export.py install --folder pruebasgpt/mina-native-rows --theme Rebirth
+
+Open Etterna and remain on the title menu until the export message.
+The diagnostic is a temporary actor appended to the existing title-menu
+overlay; it writes only a unique Save/native-mina-<token>.tsv. No scores or
+cache are changed by the diagnostic. Theme wrapping is experimental:
+if the title menu fails, close Etterna and restore immediately. Backups
+are byte-identical; restore refuses to overwrite unrelated edits.
+Close Etterna again and run:
+    python scripts/native_mina_export.py restore --folder pruebasgpt/mina-native-rows
+    python scripts/native_mina_export.py compare --folder pruebasgpt/mina-native-rows --output pruebasgpt/mina-native-compare.json
+
+Five comparisons: live vs new engine with native rows (binding parity),
+new native rows vs integer-ms rows (geometry effect), live vs integer-ms
+rows (combined error), stored vs live (historical/live differences and
+saved precision), stored vs new native rows. Use unchanged .01 tolerance.
+Exported chart rows, IDs and local paths are kept locally; the comparison
+report has only IDs, vectors and counts. No migration or Dan changes.
+This workflow needs real Etterna execution; CI tests the Python protocol,
+float subtraction and reversible file edits, not the Lua actor inside
+the game.

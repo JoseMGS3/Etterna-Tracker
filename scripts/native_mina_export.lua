@@ -1,0 +1,64 @@
+-- Temporary, explicitly installed diagnostic actor. Only reads loaded songs.
+-- Filled by native_mina_export.py; not a standalone theme script.
+local cases = __CASES__
+local destination = __DESTINATION__
+local token = __TOKEN__
+local function hex(s)
+    return (tostring(s):gsub(".", function(c) return string.format("%02x", string.byte(c)) end))
+end
+local function num(x)
+    assert(type(x) == "number" and x == x and math.abs(x) < math.huge, "invalid number")
+    return string.format("%.17g", x)
+end
+local function export(c)
+    local st = assert(SONGMAN:GetStepsByChartKey(c.key), "chart not loaded")
+    assert(st:GetChartKey() == c.key and st:GetNumColumns() == 4, "chart identity")
+    local nd = st:GetNonEmptyNoteData()
+    local times = st:GetETANER()
+    assert(type(nd) == "table" and type(times) == "table" and #times > 0 and #times == #nd[1], "row data mismatch")
+    local ssr = st:GetSSRs(c.rate, c.goal)
+    assert(type(ssr) == "table" and #ssr == 8, "SSR unavailable")
+    local lines = {"C\t"..c.id.."\t"..c.key.."\t"..hex(st:GetFilename())}
+    for i = 1, #times do
+        assert(times[i].row == nd[1][i], "native row identity mismatch")
+        local mask = 0
+        for lane = 1, 4 do
+            assert(#nd[lane+1] == #times, "column length mismatch")
+            local ty = nd[lane+1][i]
+            -- GetNonEmptyNoteData maps Tap=1 and HoldHead=2. IsNote()
+            -- includes exactly those two; all other events are excluded.
+            if ty == 1 or ty == 2 then mask = mask + 2^(lane-1) end
+        end
+        -- Keep non-note rows as mask 0: etaner[0] can be a mine.
+        lines[#lines+1] = "R\t"..num(times[i].row).."\t"..num(mask).."\t"..num(times[i].time)
+    end
+    local scores = {"S"}
+    for i = 1, 8 do scores[#scores+1] = num(ssr[i]) end
+    lines[#lines+1] = table.concat(scores, "\t")
+    return table.concat(lines, "\n")
+end
+local lines = {"MINA527\t"..token}
+local i = 1
+local running = false
+return Def.ActorFrame {
+    OnCommand=function(self)
+        if running or FILEMAN:DoesFileExist(destination) then return end
+        running = true
+        self:sleep(0.5):queuecommand("ExportNext")
+    end,
+    ExportNextCommand=function(self)
+        if i > #cases then
+            lines[#lines+1] = "END\t"..tostring(#cases)
+            local ok = File.Write(destination, table.concat(lines, "\n").."\n")
+            if ok then SCREENMAN:SystemMessage("MinaCalc diagnostic exported: "..destination)
+            else SCREENMAN:SystemMessage("MinaCalc diagnostic could not write output") end
+            return
+        end
+        local c = cases[i]
+        local ok, result = pcall(export,c)
+        if ok then lines[#lines+1] = result
+        else lines[#lines+1] = "E\t"..c.id.."\t"..hex(result) end
+        i = i + 1
+        self:sleep(0.01):queuecommand("ExportNext")
+    end
+}

@@ -131,7 +131,8 @@ def desktop_cases(path,limit):
                 values=numbers(s["stored_ssrs"])
             except (ValueError,OSError,KeyError,TypeError):skips["source_or_geometry"]+=1;continue
             seen.add(c["chart_key"])
-            cases.append({"id":p["score_key"],"rate":s["rate"],"goal":s["ssr_norm_percent"],"rows":rows,"expected_ssr":values})
+            cases.append({"id":p["score_key"],"rate":s["rate"],"goal":s["ssr_norm_percent"],"rows":rows,"expected_ssr":values,
+                          "chart_key":c["chart_key"],"source":source,"variant_key":item[1],"source_sha256":item[2]})
             if len(cases)>=limit:break
     return cases,dict(skips)
 
