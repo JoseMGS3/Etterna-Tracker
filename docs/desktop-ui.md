@@ -723,3 +723,47 @@ must be inspected; no database or reference is repaired automatically.
 This checks desktop publication parity, not independent simulator parity.
 A clean CI run, local UI/resource/timeout smoke tests and full pinned-engine
 validation on the real profile are required before declaring 6L.7 closed.
+
+### 6L.8 — Final stabilization and release gates
+
+CPU sampling uses cumulative Win32_Process kernel/user time (100 ns units),
+process creation identity, explicit missing counter reporting and elapsed-
+weighted average. The bounded -SelfTest checks the counter responds to a
+known CPU workload; 0 is not automatically assumed to be invalid.
+
+Read workers are contained in a Windows kill-on-close Job Object, including
+trace subprocesses. Assignment failure is reported, not silently ignored.
+The runtime worker remains outside this job: an already-started independent
+publication may finish after Tracker exits. Closing sets a cancellation flag
+checked at most every 100 ms while awaiting a pipe response, and prevents new
+worker retries. Diagnostics use a bounded nonblocking send queue; saturated
+logs may be dropped. Rust integration tests exercise real isolated Python
+children that hang, exit, and emit malformed responses, then replacement.
+No production fault injection command. Normal controller EOF signals its
+watcher and joins for up to one second. Existing on-disk caches persist.
+
+Desktop audit now reports distinct publication and reproduction candidate;
+--require-new-publication rejects a same-timestamp comparison. It accepts
+UTF-8 and BOM-marked UTF-16 Windows PowerShell audit files. A timestamp alone
+is not proof of independent scoring. Close Tracker and Etterna before running
+scripts/desktop_reproduce.py --output-dir <new-directory>. It holds the live
+update lock, verifies the same profile hash and trusted dependencies, uses
+new inventory/state/read-model files, --force --no-replay-cache, no score or
+metadata reuse, and checks required credential coverage. It records before,
+after and result JSON without replacing the live DB. Results include whether
+the live audit remained unchanged. Output is retained for diagnosis; no
+old cache is deleted. This exercises the configured pinned engine, not a
+separate independent implementation of its scoring algorithm.
+
+Release gate: green CI, successful CPU self-test and local idle/navigation
+measurements, Windows shutdown smoke check (including active update policy),
+strict reproduction with matching hashes and original unchanged, then 6M.
+Existing benchmark from the local 3,693-play/9,983-chart publication: charts
+first call 34.896 ms, median 5.824 ms; all 11 warm query p95 below 50 ms.
+The previous same-timestamp audit confirmed stored integrity, not reproduction.
+Do not claim formal completion until the local evidence is available.
+
+The strict audit uses the configured update CPU cap and priority on Windows;
+it may be substantially more expensive than a normal cached update. The
+isolated Rust fixture also exercises the actual Backend retry policy: timeout
+on a read starts a replacement worker; an ambiguous save does not retry.

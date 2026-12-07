@@ -565,7 +565,9 @@ def serve(db):
                     result={"ok":True,"data":controller.dispatch(req["command"],args)}
                 except (OSError,ValueError,RuntimeError,KeyError,TypeError,sqlite3.Error) as e:result={"ok":False,"error":str(e)}
                 print(json.dumps(result,ensure_ascii=True,allow_nan=False),flush=True)
-        finally:controller.stop.set()
+        finally:
+            controller.stop.set()
+            controller.thread.join(timeout=1)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

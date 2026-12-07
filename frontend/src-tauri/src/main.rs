@@ -6,28 +6,44 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc, Mutex, atomic::{AtomicBool,Ordering}},
     thread,
-    time::Duration,
+    time::{Duration,Instant},
 };
 use tauri::{Manager, State};
+#[cfg(windows)]
+mod read_job;
+
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 struct Worker {
     child: Child,
     requests: mpsc::SyncSender<(String,mpsc::Sender<Result<Value,String>>)>,
+    #[cfg(windows)]
+    _job: Option<read_job::Job>,
 }
 impl Drop for Worker {
     fn drop(&mut self) {
+        // Close the read-only job before waiting: descendants cannot keep
+        // inherited pipe handles alive after their worker has been removed.
+        #[cfg(windows)]
+        drop(self._job.take());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
 fn receive_response(receiver:&mpsc::Receiver<Result<Value,String>>,timeout:Duration)->Result<Value,String>{
-    match receiver.recv_timeout(timeout){
-        Ok(result)=>result,
-        Err(mpsc::RecvTimeoutError::Timeout)=>Err("Worker response timed out".into()),
-        Err(mpsc::RecvTimeoutError::Disconnected)=>Err("Worker response disconnected".into()),
+    let started=Instant::now();
+    loop {
+        if SHUTTING_DOWN.load(Ordering::Acquire){return Err("Tracker is closing".into());}
+        let remaining=timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero(){return Err("Worker response timed out".into());}
+        match receiver.recv_timeout(remaining.min(Duration::from_millis(100))){
+            Ok(result)=>return result,
+            Err(mpsc::RecvTimeoutError::Timeout)=>continue,
+            Err(mpsc::RecvTimeoutError::Disconnected)=>return Err("Worker response disconnected".into()),
+        }
     }
 }
 
@@ -69,7 +85,22 @@ impl Backend {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        let mut child = cmd.spawn().map_err(|e| format!("Starting Python: {e}"))?;
+        Worker::spawn(cmd,!runtime)
+    }
+}
+
+impl Worker {
+    fn spawn(mut cmd:Command,contain_descendants:bool)->Result<Self,String>{
+        let mut child=cmd.spawn().map_err(|e|format!("Starting Python: {e}"))?;
+        #[cfg(windows)]
+        let job=if contain_descendants {
+            match read_job::Job::attach(&child){
+                Ok(job)=>Some(job),
+                Err(e)=>{let _=child.kill();let _=child.wait();return Err(format!("Read worker containment: {e}"));}
+            }
+        }else{None};
+        #[cfg(not(windows))]
+        let _=contain_descendants;
         let input = child.stdin.take().ok_or("Missing Python stdin")?;
         let output = BufReader::new(child.stdout.take().ok_or("Missing Python stdout")?);
         let (requests,receiver)=mpsc::sync_channel::<(String,mpsc::Sender<Result<Value,String>>)>(1);
@@ -91,10 +122,24 @@ impl Backend {
                 if reply.send(result).is_err()||failed{break;}
             }
         });
-        Ok(Worker { child, requests })
+        Ok(Worker { child, requests, #[cfg(windows)] _job:job })
+    }
+    fn exchange(&self,request:String,timeout:Duration)->Result<Value,String>{
+        let (reply,receiver)=mpsc::channel();
+        self.requests.try_send((request,reply)).map_err(|e|format!("Worker transport: {e}"))?;
+        receive_response(&receiver,timeout)
+    }
+}
+
+impl Backend {
+    fn query(&mut self, command: String, args: Value, runtime: bool) -> Result<Value, String> {
+        let timeout=if command=="dan_judgments"{Duration::from_secs(75)}
+            else if command=="artwork"||command=="judgments"||command=="save"{Duration::from_secs(30)}
+            else{Duration::from_secs(15)};
+        self.query_with_timeout(command,args,runtime,timeout)
     }
 
-    fn query(&mut self, command: String, args: Value, runtime: bool) -> Result<Value, String> {
+    fn query_with_timeout(&mut self, command: String, args: Value, runtime: bool,timeout:Duration) -> Result<Value, String> {
         let allowed=if runtime { matches!(command.as_str(), "status" | "settings" | "discover" | "save" | "update") } else { matches!(command.as_str(), "profile" | "plays" | "score" | "judgments" | "dan_judgments" | "charts" | "history" | "artwork" | "progression" | "clears" | "contributions" | "regular_rating") };
         if !allowed || !args.is_object() {
             return Err("Unsupported desktop query".into());
@@ -107,19 +152,13 @@ impl Backend {
         // Never replay save/update: their result may have been lost after a side effect.
         let retry_safe = !runtime || matches!(command.as_str(), "status" | "settings" | "discover");
         for attempt in 0..=1 {
+        if SHUTTING_DOWN.load(Ordering::Acquire){return Err("Tracker is closing".into());}
         if runtime { if self.runtime.is_none() { self.runtime=Some(self.start(true)?); } }
         else if self.worker.is_none() { self.worker=Some(self.start(false)?); }
         let slot=if runtime { &mut self.runtime } else { &mut self.worker };
-        // Dan reconstruction already has a 45-second subprocess deadline.
-        // Other requests have shorter, conservative transport deadlines.
-        let timeout=if command=="dan_judgments"{Duration::from_secs(75)}
-            else if command=="artwork"||command=="judgments"||command=="save"{Duration::from_secs(30)}
-            else{Duration::from_secs(15)};
         let exchange = (|| -> Result<Value, String> {
             let worker = slot.as_mut().ok_or("Worker unavailable")?;
-            let (reply,receiver)=mpsc::channel();
-            worker.requests.try_send((request.clone(),reply)).map_err(|e|format!("Worker transport: {e}"))?;
-            receive_response(&receiver,timeout)
+            worker.exchange(request.clone(),timeout)
         })();
         match exchange {
             Ok(response) if response["ok"] == true => return Ok(response["data"].clone()),
@@ -185,7 +224,7 @@ with open('CONOUT$', 'w', encoding='utf-8', errors='replace', buffering=1) as ou
 
 struct DebugWorker {
     child: Child,
-    input: ChildStdin,
+    entries:mpsc::SyncSender<String>,
 }
 impl Drop for DebugWorker {
     fn drop(&mut self) {
@@ -208,7 +247,14 @@ fn start_debug_console() -> Result<DebugWorker, String> {
         .creation_flags(0x00000010) // CREATE_NEW_CONSOLE
         .spawn().map_err(|e| format!("Opening Windows debug console: {e}"))?;
     let input = child.stdin.take().ok_or("Missing diagnostic stdin")?;
-    Ok(DebugWorker { child, input })
+    let (entries,receiver)=mpsc::sync_channel::<String>(200);
+    thread::spawn(move || {
+        let mut input:ChildStdin=input;
+        while let Ok(entry)=receiver.recv(){
+            if writeln!(input,"{entry}").and_then(|_|input.flush()).is_err(){break;}
+        }
+    });
+    Ok(DebugWorker { child, entries })
 }
 #[cfg(not(windows))]
 fn start_debug_console() -> Result<DebugWorker, String> {
@@ -223,6 +269,7 @@ async fn desktop_debug(state: State<'_, NativeDebugState>, enabled: bool, entrie
     let shared = state.inner().0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut slot = shared.lock().map_err(|_| "Debug console lock poisoned".to_string())?;
+        if SHUTTING_DOWN.load(Ordering::Acquire){*slot=None;return Err("Tracker is closing".into());}
         if !enabled {
             *slot = None;
             return Ok(());
@@ -237,9 +284,11 @@ async fn desktop_debug(state: State<'_, NativeDebugState>, enabled: bool, entrie
             }
             for entry in entries {
                 let entry = entry.replace('\r', "\\r").replace('\n', "\\n");
-                writeln!(worker.input, "{entry}").map_err(|e| format!("Debug console disconnected: {e}"))?;
+                match worker.entries.try_send(entry){
+                    Ok(())|Err(mpsc::TrySendError::Full(_))=>{},
+                    Err(mpsc::TrySendError::Disconnected(_))=>return Err("Debug console disconnected".into()),
+                }
             }
-            worker.input.flush().map_err(|e| e.to_string())?;
             Ok(())
         })();
         if result.is_err() { *slot = None; }
@@ -292,6 +341,7 @@ fn main() {
         .expect("error building Etterna-Tracker");
     app.run(|handle, event| {
         if let tauri::RunEvent::Exit = event {
+            SHUTTING_DOWN.store(true,Ordering::Release);
             let debug = handle.state::<NativeDebugState>();
             if let Ok(mut slot) = debug.inner().0.lock() { *slot = None; };
             let managed = handle.state::<DesktopState>();
@@ -316,4 +366,66 @@ mod tests {
   drop(tx);
   assert_eq!(receive_response(&rx,Duration::from_secs(1)).unwrap_err(),"Worker response disconnected");
  }
+}
+
+#[cfg(test)]
+mod process_tests {
+    use super::*;
+    fn fake(script:&str)->Worker{
+        let mut cmd=Command::new(env::var_os("TRACKER_TEST_PYTHON").unwrap_or_else(||"python".into()));
+        cmd.args(["-u","-c",script]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        Worker::spawn(cmd,true).expect("isolated test worker")
+    }
+    #[test]
+    fn real_hung_child_is_terminated_and_replacement_answers(){
+        let worker=fake("import sys,time,json\nsys.stdin.readline()\nprint(json.dumps({'ok':True}),flush=True)\nsys.stdin.readline()\ntime.sleep(60)");
+        assert_eq!(worker.exchange("{}".into(),Duration::from_secs(10)).unwrap()["ok"],true);
+        let start=Instant::now();
+        let err=worker.exchange("{}".into(),Duration::from_millis(150)).unwrap_err();
+        assert_eq!(err,"Worker response timed out");
+        drop(worker);
+        assert!(start.elapsed()<Duration::from_secs(10));
+        let worker=fake("import sys,json\nfor line in sys.stdin: print(json.dumps({'ok':True,'data':42}),flush=True)");
+        assert_eq!(worker.exchange("{}".into(),Duration::from_secs(10)).unwrap()["data"],42);
+    }
+    #[test]
+    fn real_child_exit_and_malformed_response_are_detected(){
+        let worker=fake("import sys\nsys.stdin.readline()");
+        assert!(worker.exchange("{}".into(),Duration::from_secs(10)).is_err());
+        drop(worker);
+        let worker=fake("import sys\nsys.stdin.readline()\nprint('not JSON',flush=True)");
+        assert!(worker.exchange("{}".into(),Duration::from_secs(10)).unwrap_err().contains("Invalid worker response"));
+    }
+    struct Fixture(PathBuf);
+    impl Fixture{
+        fn new()->Self{
+            let n=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            let path=env::temp_dir().join(format!("tracker-worker-test-{}-{n}",std::process::id()));
+            std::fs::create_dir_all(path.join("tracker")).unwrap();
+            std::fs::write(path.join("tracker/__init__.py"),"").unwrap();
+            std::fs::write(path.join("tracker/desktop_api.py"),"import sys,json\nfor line in sys.stdin: print(json.dumps({'ok':True,'data':42}),flush=True)\n").unwrap();
+            std::fs::write(path.join("tracker/desktop_runtime.py"),"import sys,json\nfor line in sys.stdin: print(json.dumps({'ok':True,'data':99}),flush=True)\n").unwrap();
+            Self(path)
+        }
+        fn backend(&self)->Backend{
+            Backend{python:PathBuf::from(env::var_os("TRACKER_TEST_PYTHON").unwrap_or_else(||"python".into())),
+                repo:self.0.clone(),database:self.0.join("unused.db"),worker:None,runtime:None}
+        }
+    }
+    impl Drop for Fixture{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    #[test]
+    fn backend_retries_hung_read_but_not_ambiguous_save(){
+        let fixture=Fixture::new();
+        let mut backend=fixture.backend();
+        let worker=fake("import sys,time,json\nsys.stdin.readline()\nprint(json.dumps({'ok':True}),flush=True)\nsys.stdin.readline()\ntime.sleep(60)");
+        assert_eq!(worker.exchange("{}".into(),Duration::from_secs(10)).unwrap()["ok"],true);
+        backend.worker=Some(worker);
+        assert_eq!(backend.query_with_timeout("plays".into(),json!({}),false,Duration::from_secs(3)).unwrap(),42);
+        backend.runtime=Some(fake("import sys\nsys.stdin.readline()\nprint('bad',flush=True)"));
+        assert!(backend.query_with_timeout("save".into(),json!({}),true,Duration::from_secs(10)).is_err());
+        assert!(backend.runtime.is_none());
+        // A subsequent explicit request may start a clean runtime.
+        assert_eq!(backend.query_with_timeout("status".into(),json!({}),true,Duration::from_secs(10)).unwrap(),99);
+    }
+
 }

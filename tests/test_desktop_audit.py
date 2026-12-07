@@ -8,3 +8,10 @@ class AuditComparisonTests(unittest.TestCase):
         self.assertFalse(compare(a,dict(a,profile_sha256="y"))["comparable"])
         self.assertEqual(compare(a,dict(a,meta={"profile":"c"}))["differences"],["meta.profile"])
         self.assertFalse(compare(a,dict(a,issues=["bad"]))["identical"])
+
+    def test_identical_same_publication_is_not_reproduction(self):
+        a={"profile_sha256":"x","tables":{},"meta":{},"issues":[],"published_at":"old"}
+        self.assertTrue(compare(a,a)["identical"])
+        self.assertFalse(compare(a,a)["reproduction_candidate"])
+        self.assertTrue(compare(a,dict(a,published_at="new"))["reproduction_candidate"])
+        self.assertFalse(compare(a,dict(a,published_at=None))["distinct_publication"])

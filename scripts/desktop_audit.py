@@ -53,16 +53,26 @@ def compare(before,after):
     if not before.get("profile_sha256") or before.get("profile_sha256")!=after.get("profile_sha256"):
         return {"comparable":False,"reason":"Different or missing native profile hash"}
     changes=[key+"."+name for key in ("tables","meta") for name in sorted(set(before[key])|set(after[key])) if before[key].get(name)!=after[key].get(name)]
-    return {"comparable":True,"identical":not changes and not before["issues"] and not after["issues"],"differences":changes}
+    identical=not changes and not before["issues"] and not after["issues"]
+    distinct=bool(before.get("published_at") and after.get("published_at") and before["published_at"]!=after["published_at"])
+    return {"comparable":True,"identical":identical,"differences":changes,
+            "distinct_publication":distinct,"reproduction_candidate":identical and distinct}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--db",type=Path,default=Path(__file__).resolve().parents[1]/"pruebasgpt/cache/desktop-ui.db")
     p.add_argument("--compare",type=Path,help="Earlier JSON report from this tool")
+    p.add_argument("--require-new-publication",action="store_true",help="Reject comparison with the same publication timestamp")
     args=p.parse_args()
+    if args.require_new_publication and not args.compare:p.error("--require-new-publication needs --compare")
     current=audit(args.db)
-    if args.compare:current["comparison"]=compare(json.loads(args.compare.read_text(encoding="utf-8-sig")),current)
+    if args.compare:
+        try:
+            raw=args.compare.read_bytes()
+            encoding="utf-16" if raw.startswith((b"\xff\xfe",b"\xfe\xff")) else "utf-8-sig"
+            current["comparison"]=compare(json.loads(raw.decode(encoding)),current)
+        except (OSError,ValueError,KeyError,TypeError) as exc:p.error("Cannot read reference audit: "+str(exc))
     print(json.dumps(current,indent=2,ensure_ascii=True))
-    if current["issues"] or (args.compare and not current["comparison"].get("identical")):raise SystemExit(1)
+    if current["issues"] or (args.compare and not current["comparison"].get("identical")) or (args.require_new_publication and not current["comparison"].get("distinct_publication")):raise SystemExit(1)
 
 if __name__=="__main__":main()
