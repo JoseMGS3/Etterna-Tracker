@@ -1,6 +1,10 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import type {JudgmentDetail,JudgmentEvent} from "./api";
 import {section,nearest} from "./plot-range";
+import {laneMatches,manipMean} from "./score-hand";
+import type {LaneScope,ManipSample} from "./score-hand";
+import {HandFilter} from "./hand-filter";
+const mfRow=(s:ManipSample)=>s[0];
 import {perfStart,perfEnd} from "./ui-perf";
 const rowKey=(e:JudgmentEvent)=>e[0];
 const labels=["Marvelous","Perfect","Great","Good","Boo","Miss","Hold drop","Mine"];
@@ -16,10 +20,10 @@ export function NativeJudgmentPlot({data}:{data:JudgmentDetail}){
  const [drag,setDrag]=useState<[number,number]|null>(null);
  const anchor=useRef<number|null>(null);
  const canvas=useRef<HTMLCanvasElement>(null);
- const [lane,setLane]=useState("all");
+ const [lane,setLane]=useState<LaneScope>("all");
  const [hover,setHover]=useState<JudgmentEvent|null>(null);
  const selected=drag?[Math.min(...drag),Math.max(...drag)] as [number,number]:range;
- const visible=useMemo(()=>events.filter(e=>lane==="all"||e[2]===Number(lane)),[events,lane]);
+ const visible=useMemo(()=>events.filter(e=>laneMatches(e[2],lane)),[events,lane]);
  const stats=useMemo(()=>{
   const rows=section(visible,selected[0],selected[1],rowKey);const counts=Array(8).fill(0) as number[];
   let points=0,sum=0,squares=0,hits=0;
@@ -27,6 +31,7 @@ export function NativeJudgmentPlot({data}:{data:JudgmentDetail}){
   const taps=counts.slice(0,6).reduce((a,b)=>a+b,0);const mean=hits?sum/hits:null;
   return {counts,taps,mean,sd:mean==null?null:Math.sqrt(Math.max(0,squares/hits-mean*mean)),accuracy:taps&&data.native?.wife_version===3?100*points/(2*taps):null};
  },[visible,selected[0],selected[1],data.native?.wife_version]);
+ const mf=useMemo(()=>manipMean(section(data.manip?.samples??[],selected[0],selected[1],mfRow),lane),[data.manip,selected[0],selected[1],lane]);
  useEffect(()=>{
   const c=canvas.current;if(!c)return;const ctx=c.getContext("2d");if(!ctx)return;
   const started=perfStart();ctx.clearRect(0,0,W,H);
@@ -37,7 +42,7 @@ export function NativeJudgmentPlot({data}:{data:JudgmentDetail}){
  if(!events.length)return <p className="muted foot">{data.reason??"No native replay recorded."}</p>;
  function rowAt(e:React.PointerEvent<SVGSVGElement>){const rect=e.currentTarget.getBoundingClientRect();return Math.round(Math.max(0,Math.min(max,((e.clientX-rect.left)/rect.width*W-L)/plotW*max)))}
  return <section className="judgment-plot">
- <div className="judgment-plot-head"><h3>Native offset plot · J4</h3><select aria-label="Lane filter" value={lane} onChange={e=>{setLane(e.target.value);setHover(null)}}><option value="all">All lanes</option>{[0,1,2,3].map(i=><option key={i} value={i}>Lane {i+1}</option>)}</select><button onClick={()=>{setRange([0,max]);setDrag(null);setLane("all")}}>Reset</button></div>
+ <div className="judgment-plot-head"><h3>Native offset plot · J4</h3><HandFilter label="Native hand and lane filter" value={lane} onChange={v=>{setLane(v);setHover(null)}}/><button onClick={()=>{setRange([0,max]);setDrag(null);setLane("all");setHover(null)}}>Reset</button></div>
  <small>Drag to select a section. X: chart beats (48 rows/beat), Y: recorded offset in ms. Misses and hold drops appear at the bottom; mines at the top.</small>
  <div className="judgment-plot-graph">
  <canvas ref={canvas} width={W} height={H}/>
@@ -48,7 +53,8 @@ export function NativeJudgmentPlot({data}:{data:JudgmentDetail}){
  </svg></div>
  <div className="judgment-range"><label>From beat <input type="number" min={0} max={selected[1]/48} step={1/48} value={Number((range[0]/48).toFixed(3))} onChange={e=>setRange([Math.max(0,Math.min(range[1],Math.round(Number(e.target.value)*48))),range[1]])}/></label><label>To beat <input type="number" min={range[0]/48} max={max/48} step={1/48} value={Number((range[1]/48).toFixed(3))} onChange={e=>setRange([range[0],Math.min(max,Math.max(range[0],Math.round(Number(e.target.value)*48)))])}/></label><small>{hover?"Beat "+fmt(hover[0]/48)+" · Lane "+(hover[2]+1)+" · "+labels[hover[3]]+(hover[1]==null?"":" · "+fmt(hover[1])+" ms"):"Beats "+fmt(selected[0]/48)+" – "+fmt(selected[1]/48)}</small></div>
  <div className="judgment-plot-counts">{labels.map((label,i)=><div key={label}><b style={{color:colors[i]}}>{stats.counts[i]}</b><small>{label}</small></div>)}</div>
- <div className="judgment-plot-counts">{[["Wife3 J4 (reconstructed)",stats.accuracy==null?"—":fmt(stats.accuracy)+"%"],["Judged notes",String(stats.taps)],["Mean offset",stats.mean==null?"—":fmt(stats.mean)+" ms"],["Offset SD",stats.sd==null?"—":fmt(stats.sd)+" ms"]].map(([k,v])=><div key={k}><b>{v}</b><small>{k}</small></div>)}</div>
+ <div className="judgment-plot-counts">{[["Wife3 J4 (reconstructed)",stats.accuracy==null?"—":fmt(stats.accuracy)+"%"],["Judged notes",String(stats.taps)],["Mean offset",stats.mean==null?"—":fmt(stats.mean)+" ms"],["Offset SD",stats.sd==null?"—":fmt(stats.sd)+" ms"],["Manip Factor",mf.value==null?"N/A":fmt(mf.value)+"%"]].map(([k,v])=><div key={k}><b>{v}</b><small>{k}</small></div>)}</div>
+ <small className="muted" title={data.manip?.reason??undefined}>{mf.value!=null?"MF · "+mf.count+" comparable note pairs · "+(data.manip?.source==="current_unique_chart"?"current chart timing":"published source timing")+". Full-replay interval baseline.":lane!=="all"&&lane!=="left"&&lane!=="right"?"MF compares two fingers; select Total, L or D.":"MF unavailable for this selection."} L = columns 1–2, D = columns 3–4. MF is diagnostic, not a percentage of manipulated notes.</small>
  <small className="muted">{data.complete?"Recorded replay totals match saved J4 counts and penalties.":"Partial or discrepant replay — recorded events only. "+(data.reason??"")} Wife3 is reconstructed from the recorded offsets and local hold/mine penalties, not an official sectional score.</small>
  </section>
 }

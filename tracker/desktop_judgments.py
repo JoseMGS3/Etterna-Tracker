@@ -5,6 +5,7 @@ offsetplot.lua. No scoring/eligibility changes. Coordinates are native rows
 (48 per beat), not estimated song seconds.
 """
 import math
+import sqlite3
 from pathlib import Path
 from .profile import read_profile
 from .replay_audit import read_text
@@ -65,6 +66,99 @@ def parse_v2(text):
     events.sort(key=lambda e:(e[0],e[2],e[3]))
     return events,counts,drops,mines
 
+# Display-only adaptation of the method described by U1wknUzeU6 / OpakyL:
+# https://community.etternaonline.com/t/manip-factor-metric-for-etterna/872
+# Reference inspected: MaidOfFire/ManipFactorEtterna@1752cf172645d55aba0e5d4a3021b2fe4252e36c
+# Work in played-rate milliseconds, not beat rows. No code from the addon
+# is copied; missing/unsupported data is unavailable instead of false zero.
+MF_POLICY="native_mf_v1"
+MF_EPS=.1
+
+def percentile(values,fraction):
+    pos=(len(values)-1)*fraction
+    lower=int(pos)
+    return values[lower]+(values[min(lower+1,len(values)-1)]-values[lower])*(pos-lower)
+
+def mean_interval(samples):
+    times=sorted({s[0] for s in samples})
+    intervals=sorted(b-a for a,b in zip(times,times[1:]) if b>a)
+    if not intervals:return None
+    low,high=percentile(intervals,.05),percentile(intervals,.95)
+    kept=[v for v in intervals if low-MF_EPS<v<high+MF_EPS]
+    return sum(kept)/len(kept) if kept else None
+
+def manip_samples(events,anchors,lifts,rate):
+    """Return (later note row, later note lane, normalized absolute deviation).
+    
+    Match the previous note of the other finger, excluding simultaneous
+    notes (0.1 ms tolerance). Normalize using the full replay's trimmed
+    mean intervals. Section summaries attribute each pair to its later
+    note; the baseline never changes when the display range changes.
+    """
+    if type(rate) not in (int,float) or not math.isfinite(rate) or rate<=0:
+        raise ValueError("Invalid replay rate")
+    lanes=[[] for _ in range(4)]
+    for row,offset,lane,kind,_ in events:
+        if offset is None or kind>=5:continue
+        key=(lane,row)
+        if key in lifts:continue  # lifts are release judgments, not presses
+        if key not in anchors:raise ValueError("Recorded hit does not match source note row")
+        time=anchors[key]*1000/rate
+        if not math.isfinite(time):raise ValueError("Invalid chart timing")
+        lanes[lane].append((time,row,offset))
+    # Stable sorting also makes source notes at the same time deterministic.
+    for samples in lanes:samples.sort(key=lambda s:(s[0],s[1]))
+    intervals=[mean_interval(samples) for samples in lanes]
+    result=[]
+    for a,b in ((0,1),(1,0),(2,3),(3,2)):
+        ia,ib=intervals[a],intervals[b]
+        if ia is None or ib is None:continue
+        normalizer=(ia+ib)/4
+        if not math.isfinite(normalizer) or normalizer<=0:continue
+        cursor=0;other=lanes[b]
+        for time,row,offset in lanes[a]:
+            while cursor<len(other) and other[cursor][0]<time-MF_EPS:
+                cursor+=1
+            if not cursor:continue
+            deviation=abs(other[cursor-1][2]-offset)/normalizer
+            if math.isfinite(deviation) and deviation<=1.5:
+                result.append([row,a,deviation])
+    result.sort(key=lambda s:(s[0],s[1]))
+    return result
+
+def manip_detail(root,play,events):
+    from .charts import build_index,normalize
+    from .chart_variant import variant_key
+    from .replay_geometry import full_geometry
+    from .replay_rice_pilot import geometry_modifiers
+    from .incremental_store import file_hash
+    if geometry_modifiers(play.get("modifiers")):
+        raise ValueError("Geometry-changing modifiers unsupported for MF")
+    if play.get("status")=="simulated_ambiguous_variant":
+        raise ValueError("Ambiguous played source")
+    root=Path(root).resolve()
+    entries=build_index(root).get(play["chart_key"],[])
+    expected=play.get("variant_key")
+    if not expected and len(entries)!=1:
+        raise ValueError("No unique current chart source")
+    matches=[]
+    for entry in entries:
+        if entry.index_error or not Path(entry.path).resolve(strict=False).is_relative_to(root/"Songs"):
+            continue
+        try:
+            chart=normalize(entry)
+            if expected and variant_key(chart["file_sha256"],chart["chart_index"])!=expected:continue
+            matches.append(chart)
+        except (OSError,ValueError,KeyError,TypeError,ArithmeticError):continue
+    if not matches:raise ValueError("Chart timing source unavailable")
+    chart=matches[0]
+    geometry=full_geometry(chart)
+    samples=manip_samples(events,geometry.anchors,geometry.lifts,play["rate"])
+    if file_hash(Path(chart["path"]))!=chart["file_sha256"]:raise ValueError("Chart changed during MF")
+    return {"policy":MF_POLICY,"samples":samples,
+            "source":"published_variant" if expected else "current_unique_chart",
+            "reason":None if samples else "Insufficient comparable notes in either hand"}
+
 def detail(root,profile,play):
     # New publications carry native summary; old publications can read the
     # original XML entry on demand with score identity and saved metadata checks.
@@ -88,6 +182,8 @@ def detail(root,profile,play):
         directory=(save/"ReplaysV2").resolve()
         path=(directory/key).resolve()
         if not path.is_relative_to(save.resolve()) or path.parent!=directory:raise ValueError("Replay outside Save")
+        from .incremental_store import file_hash
+        replay_sha=file_hash(path)
         events,counts,drops,mines=parse_v2(read_text(path))
         expected=native["normalized"]
         if native["judge_scale"]==1 and any(x is None for x in expected):expected=native["counts"]
@@ -98,6 +194,11 @@ def detail(root,profile,play):
         # check, not a proof of exact chart geometry or physical input.
         out.update(events=events,complete=complete,reason=None if complete else
                    "Replay totals differ from saved native judgments; section values describe recorded events only.")
+        try:
+            out["manip"]=manip_detail(root,play,events)
+            if file_hash(path)!=replay_sha:raise ValueError("Replay changed during MF analysis")
+        except (OSError,ValueError,KeyError,TypeError,ArithmeticError,RuntimeError,sqlite3.Error) as exc:
+            out["manip"]={"policy":MF_POLICY,"samples":[],"reason":str(exc)[:300]}
     except (OSError,ValueError,KeyError,OverflowError) as e:
         out["reason"]="Replay unavailable: "+str(e)
     return out

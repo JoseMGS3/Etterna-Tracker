@@ -3,6 +3,9 @@ import {getDanJudgments} from "./api";
 import type {DanJudgmentDetail,DanEvent,Play,Side} from "./api";
 import {useDebugEnabled} from "./debug-console";
 import {section,nearest} from "./plot-range";
+import {laneMatches} from "./score-hand";
+import type {LaneScope} from "./score-hand";
+import {HandFilter} from "./hand-filter";
 import {perfStart,perfEnd,afterFrame} from "./ui-perf";
 const timeKey=(e:DanEvent)=>e.note_time;
 const names=["MAX","300","200","100","50","Miss"],colors=["#a3e0e9","#f3d064","#9bdd67","#659ce3","#b3a0d3","#e65f76"];
@@ -20,10 +23,10 @@ export function DanJudgmentPlot({play,initialSide}:{play:Play;initialSide:Side})
 function Trace({data}:{data:DanJudgmentDetail}){
  const debug=useDebugEnabled();
  const events=data.events??[],[lo,hi]=useMemo(()=>timeBounds(events),[events]);
- const [range,setRange]=useState<[number,number]>([lo,hi]),[drag,setDrag]=useState<[number,number]|null>(null),[lane,setLane]=useState("all"),[onlyMiss,setOnlyMiss]=useState(false),[focus,setFocus]=useState<DanEvent|null>(null);
+ const [range,setRange]=useState<[number,number]>([lo,hi]),[drag,setDrag]=useState<[number,number]|null>(null),[lane,setLane]=useState<LaneScope>("all"),[onlyMiss,setOnlyMiss]=useState(false),[focus,setFocus]=useState<DanEvent|null>(null);
  const anchor=useRef<number|null>(null),canvas=useRef<HTMLCanvasElement>(null);
  const selected=drag?[Math.min(...drag),Math.max(...drag)]:range;
- const visible=useMemo(()=>events.filter(e=>lane==="all"||e.lane===Number(lane)),[events,lane]);
+ const visible=useMemo(()=>events.filter(e=>laneMatches(e.lane,lane)),[events,lane]);
  const shown=useMemo(()=>onlyMiss?visible.filter(e=>e.judgment===6):visible,[visible,onlyMiss]);
  const stats=useMemo(()=>{
   const scoped=section(visible,selected[0],selected[1],timeKey),counts=Array(6).fill(0) as number[],misses:DanEvent[]=[];
@@ -41,7 +44,7 @@ function Trace({data}:{data:DanJudgmentDetail}){
  const at=(e:React.PointerEvent<SVGSVGElement>)=>{const r=e.currentTarget.getBoundingClientRect();return timeAt((e.clientX-r.left)/r.width*W,lo,hi)};
  const describe=(e:DanEvent)=>e.timeout?"Held past release timeout → Miss":e.held_at_timeout?"Held at release timeout":e.body_break!=null?"Hold body break":e.kind.replaceAll("-"," ");
  return <><small>OD {f(data.od,1)} · {f(data.rate)}x · song clock in seconds (1x). Drag to inspect a section. Counts matched to published Dan simulation.</small>
- <div className="judgment-plot-head"><select aria-label="Dan lane" value={lane} onChange={e=>{setLane(e.target.value);setFocus(null)}}><option value="all">All lanes</option>{[0,1,2,3].map(i=><option value={i} key={i}>Lane {i+1}</option>)}</select><label><input type="checkbox" checked={onlyMiss} onChange={e=>setOnlyMiss(e.target.checked)}/> Highlight misses only</label><button onClick={()=>{setRange([lo,hi]);setDrag(null);setFocus(null);setLane("all");setOnlyMiss(false)}}>Reset</button></div>
+ <div className="judgment-plot-head"><HandFilter label="Dan hand and lane filter" value={lane} onChange={v=>{setLane(v);setFocus(null)}}/><label><input type="checkbox" checked={onlyMiss} onChange={e=>setOnlyMiss(e.target.checked)}/> Highlight misses only</label><button onClick={()=>{setRange([lo,hi]);setDrag(null);setFocus(null);setLane("all");setOnlyMiss(false)}}>Reset</button></div>
  <div className="judgment-plot-graph" style={{aspectRatio:W+"/"+H}}><canvas ref={canvas} width={W} height={H}/><svg viewBox={"0 0 "+W+" "+H} preserveAspectRatio="none" aria-label="Select Dan simulation time range" onPointerDown={e=>{if(e.button!==0)return;anchor.current=at(e);setDrag([anchor.current,anchor.current]);e.currentTarget.setPointerCapture(e.pointerId)}} onPointerMove={e=>{if(anchor.current!=null)setDrag([anchor.current,at(e)])}} onPointerUp={e=>{if(anchor.current!=null){const p=at(e),a=anchor.current;if(Math.abs(p-a)<(hi-lo)*.003){setFocus(nearest(shown,p,timeKey))}else setRange([Math.min(p,a),Math.max(p,a)])}anchor.current=null;setDrag(null)}} onPointerCancel={()=>{anchor.current=null;setDrag(null)}}>
  {[-180,-90,0,90,180].map(v=><g key={v}><line x1={L} x2={W-R} y1={y(v)} y2={y(v)} stroke="#625369"/><text x={L-5} y={y(v)+3} textAnchor="end">{v}</text></g>)}
  {[0,.25,.5,.75,1].map(v=><text key={v} x={x(lo+(hi-lo)*v)} y={H-5} textAnchor={v===0?"start":v===1?"end":"middle"}>{f((lo+(hi-lo)*v)/1000,1)}s</text>)}

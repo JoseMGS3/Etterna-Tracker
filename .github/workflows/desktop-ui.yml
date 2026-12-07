@@ -44,7 +44,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm install --no-audit --no-fund
         working-directory: frontend
-      - run: node --experimental-strip-types --test tests/dan-plot-geometry.test.mjs tests/list-filters.test.mjs tests/debug-log.test.mjs tests/query-cache.test.mjs tests/plot-range.test.mjs tests/art-queue.test.mjs
+      - run: node --experimental-strip-types --test tests/dan-plot-geometry.test.mjs tests/list-filters.test.mjs tests/debug-log.test.mjs tests/query-cache.test.mjs tests/plot-range.test.mjs tests/art-queue.test.mjs tests/score-hand.test.mjs
         working-directory: frontend
       - run: npm run build
         working-directory: frontend

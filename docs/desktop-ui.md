@@ -767,3 +767,31 @@ The strict audit uses the configured update CPU cap and priority on Windows;
 it may be substantially more expensive than a normal cached update. The
 isolated Rust fixture also exercises the actual Backend retry policy: timeout
 on a read starts a replacement worker; an ambiguous save does not retry.
+
+### Score analytics: Manip Factor and hand scopes
+
+Native offset plot exposes Total / L (columns 1–2) / D (3–4), preserving
+individual lane filters. Counts, reconstructed Wife3, mean, population SD,
+MF and graph use the same hand and selected row range. Dan simulation uses
+the same hand/lane filter for trace, counts and both accuracies; MF is native
+recorded timing only, not a simulated Dan statistic.
+
+MF is an independent display-only adaptation of the U1wknUzeU6 / OpakyL
+method documented at https://community.etternaonline.com/t/manip-factor-metric-for-etterna/872
+(reference inspected: MaidOfFire/ManipFactorEtterna, 1752cf172645d55aba0e5d4a3021b2fe4252e36c).
+Convert verified source head rows to played-rate milliseconds, exclude mines,
+hold drops, lifts and misses, use trimmed 5th–95th percentile mean intervals
+per finger, half of the mean of both intervals, compare the latest strictly
+previous other-finger note (0.1 ms tolerance), reject normalized deviations
+above 1.5. Aggregate all retained comparisons by count, not the unweighted
+mean of hands. Section samples belong to the later note and retain the full
+replay baseline; no per-drag sorting or engine calls. A single lane has no
+MF. Empty samples yield N/A. Current unique source is a diagnostic fallback
+when no published variant exists; it does not prove historical identity.
+Reject ambiguous variants and geometry-changing modifiers; unavailable MF
+must not break native stats. Native replay coverage status remains visible.
+MF is not literal manip-note fraction, eligibility or cheating evidence.
+On-demand, no new publication fields, no scoring cache changes or rating
+writes. Tests use synthetic timing, rate changes, simultaneous notes,
+missing samples, hand weighting and failure isolation; exact addon parity
+for unusual maps is not asserted (notably exclusion of misses and lifts).

@@ -70,7 +70,7 @@ export const updateProfile=()=>invoke<{accepted:boolean;reason?:string}>("deskto
 
 export interface NativeJudgments {counts:(number|null)[];normalized:(number|null)[];held:number|null;let_go:number|null;hold_missed:number|null;mines:number|null;wife:number|null;wife_version:number|null;judge_scale:number|null}
 export type JudgmentEvent=[row:number,offset:number|null,lane:number,kind:number,points:number];
-export interface JudgmentDetail {native:NativeJudgments|null;events:JudgmentEvent[];complete:boolean;reason:string|null}
+export interface JudgmentDetail {native:NativeJudgments|null;events:JudgmentEvent[];complete:boolean;reason:string|null;manip?:{policy:string;samples:[number,number,number][];source?:"published_variant"|"current_unique_chart";reason?:string|null}}
 export const getJudgments=(score_key:string)=>invoke<JudgmentDetail>("desktop_query",{command:"judgments",args:{score_key}});
 
 export interface DanEvent {index:number;lane:number;kind:string;judgment:number;offset:number;time:number;note_time:number;start_ms:number;end_ms:number|null;head_offset:number|null;tail_offset:number|null;release_time:number|null;tail_time:number|null;timeout:boolean;held_at_timeout:boolean;body_break:number|null}
