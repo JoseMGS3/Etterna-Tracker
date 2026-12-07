@@ -30,7 +30,7 @@ function Rhythm({rhythm:r}:{rhythm:Insights["rhythm"]}){
 export function InsightCards({data,total}:{data:Insights;total:number}){
   const d=data.diet,m=data.mods,s=data.sessions,j=data.judgements;
   return <>
-    <Card name="What you play" accent={colors[skills.indexOf(d.rows[0]?.skill??"Overall")-1]??"#e173a6"} right={count(d.analyzed)+" analyzed"}>
+    <Card name="What you play" accent={colors[skills.indexOf(d.rows[0]?.skill??"Overall")-1]??"var(--accent)"} right={count(d.analyzed)+" analyzed"}>
       {d.rows.length?<><div className="diet-bars">{d.rows.map(x=><div className="diet-row" key={x.skill} title={count(x.plays)+" of "+count(d.analyzed)+" classified plays"}><span>{x.skill}</span><span className="skill-track"><span style={{width:(x.plays/d.rows[0].plays*100)+"%",background:colors[skills.indexOf(x.skill)-1]}}/></span><b>{num(x.pct,1,"%")}</b><small>{count(x.plays)}</small></div>)}</div><div className="insight-summary">{num(d.rows[0].pct,1,"%")} of your analyzed 4K plays are <b>{d.rows[0].skill}</b>.</div><small className="insight-coverage">{count(d.analyzed)} / {count(total)} classified · dominant native MSD</small></>:<Empty>No classified charts available.</Empty>}
     </Card>
     <Rhythm rhythm={data.rhythm}/>
@@ -42,7 +42,7 @@ export function InsightCards({data,total}:{data:Insights;total:number}){
       <div className="insight-stats three"><Stat name="Avg duration" value={span(s.avg_seconds)}/><Stat name="Plays / session" value={num(s.avg_plays)}/><Stat name="Longest" value={span(s.longest?.seconds??null)} sub={s.longest?count(s.longest.plays)+" plays · "+s.longest.day:undefined}/></div>
       <small className="insight-coverage" title="Estimated elapsed span from recorded score timestamps and PlayedSeconds; not active playtime.">{s.gap_minutes}m inactivity · {count(s.duration_sessions)}/{count(s.total)} durations estimated</small>
     </Card>
-    <Card name="Judgements" accent="#e173a6" right={count(j.plays)+" analyzed"}>
+    <Card name="Judgements" accent="var(--accent)" right={count(j.plays)+" analyzed"}>
       <div className="insight-stats two"><Stat name="MAX:300 ratio" value={num(j.max_ratio,2)} title="MAX divided by regular 300; undefined when no regular 300s"/><Stat name="Misses" value={num(j.miss_per_1k)} sub="per 1k notes" title="Per 1,000 judgment events; LN releases may be counted separately"/></div>
       <div className="insight-stats two accuracy-stats"><Stat name="Accuracy V1" value={num(j.accuracy_v1,2,"%")}/><Stat name="Accuracy V2" value={num(j.accuracy_v2,2,"%")}/></div>
       <small className="insight-coverage" title="One validated primary replay judgment vector per score; V1 and V2 weighting on the same vector. Diagnostic and incomplete replays excluded.">{count(j.plays)} / {count(total)} verified plays</small>

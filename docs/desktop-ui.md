@@ -801,3 +801,13 @@ row only; native and Dan replay controls, plots and sectional analytics span
 the entire detail grid below. Responsive statistic cards fill available width.
 Narrow windows stack the overview and rail before the replay. No query or
 calculation changes.
+
+### Etterna-inspired visual identity
+
+The attached Etterna icon's dominant purple (RGB 96,65,125 / #60417d)
+informs the theme; lighter #b68ce1 and #d7b9f5 accents provide contrast on
+violet-dark surfaces. Central CSS accent tokens replace the upstream pink
+branding, including navigation, tabs, filters, selection overlays, progress
+bars, cards, charts and the original four-bar Tracker executable icon.
+Semantic judgment, MSD/SSR gradient, Dan tier and skillset colors remain
+unchanged; red/pink-like error and Jack colors are not theme branding.

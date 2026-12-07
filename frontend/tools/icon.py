@@ -12,7 +12,7 @@ def main():
         for x in range(n):
             bar=3<=x<=7 or 10<=x<=14 or 17<=x<=21 or 24<=x<=28
             top=5 if x<8 or 17<=x<=21 else 12
-            pixels.append((240,145,193,255) if bar and top<=y<=26 else (36,27,43,255))
+            pixels.append((182,140,225,255) if bar and top<=y<=26 else (32,21,44,255))
     raw=b"".join(b"\0"+bytes(c for p in pixels[y*n:(y+1)*n] for c in p) for y in range(n))
     def chunk(kind,value):
         return struct.pack(">I",len(value))+kind+value+struct.pack(">I",zlib.crc32(kind+value)&0xffffffff)

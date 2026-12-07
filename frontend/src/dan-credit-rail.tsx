@@ -38,7 +38,7 @@ export function DanCreditRail({play,side}:{play:Play;side:Side}){
  const at=(v:number)=>Math.max(0,Math.min(100,100*(v-lo)/(hi-lo)));
  const landedBand=Math.max(1,Math.min(top(side),Math.floor(credit??chart??1)));
  const suffix=d?.credit_label?.trim().match(/[+-]+$/)?.[0]??"";
- const accent=tierColors[suffix]??"var(--pink)";
+ const accent=tierColors[suffix]??"var(--accent)";
  const shift=chart!=null&&credit!=null?Math.round(credit*100)-Math.round(chart*100):0;
  function read(e:PointerEvent<HTMLDivElement>){
   const b=e.currentTarget.getBoundingClientRect();

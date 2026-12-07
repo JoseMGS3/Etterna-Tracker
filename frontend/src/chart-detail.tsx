@@ -18,7 +18,7 @@ export type DetailTab="score"|"map"|"scores";
 function Bars({values,selected}:{values?:Record<Skill,number|null>|null;selected?:Skill}){
  const rows=skills.slice(1).map(s=>({s,v:positive(values?.[s])})).sort((a,b)=>(b.v??-1)-(a.v??-1));
  const max=Math.max(1,...rows.map(r=>r.v??0));
- return <div className="detail-bars">{rows.map(r=><div key={r.s} className={r.s===selected?"chosen":""}><span>{r.s}</span><span className="skill-track"><span style={{width:((r.v??0)/max*100)+"%",background:r.s===selected?"var(--pink-light)":"var(--pink)"}}/></span><b>{fmt(r.v)}</b></div>)}</div>
+ return <div className="detail-bars">{rows.map(r=><div key={r.s} className={r.s===selected?"chosen":""}><span>{r.s}</span><span className="skill-track"><span style={{width:((r.v??0)/max*100)+"%",background:r.s===selected?"var(--accent-light)":"var(--accent)"}}/></span><b>{fmt(r.v)}</b></div>)}</div>
 }
 function Stat({label,value}:{label:string;value:string}){return <div className="detail-stat"><strong>{value}</strong><small>{label}</small></div>}
 function History({id,onSelect}:{id?:string|null;onSelect:(p:Play)=>void}){
