@@ -17,7 +17,7 @@ const SKILLS: [&str; 8] = ["Overall","Stream","Jumpstream","Handstream","Stamina
 #[derive(Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
-    Info,
+    Info {},
     // Already serialized native note rows at 1x: [column mask, time in seconds].
     Ssr { rows: Vec<(u32, f64)>, rate: f32, goals: Vec<f32> },
     Msd { rows: Vec<(u32, f64)>, rates: Vec<f32> },
@@ -60,7 +60,7 @@ fn info() -> Value {
 }
 fn calculate(req: Request) -> Result<Value, String> {
     match req {
-        Request::Info => {
+        Request::Info {} => {
             if Calc::version() != VERSION { return Err("unexpected CalcVersion".into()); }
             Ok(info())
         }
@@ -163,6 +163,9 @@ mod tests {
         assert!(calculate(Request::Ssr{rows:stream(),rate:2.1,goals:vec![0.97]}).is_err());
         assert!(calculate(Request::Ssr{rows:stream(),rate:1.,goals:vec![1.1]}).is_err());
         assert!(serde_json::from_str::<Request>(r#"{"command":"info","custom_cap":1.0}"#).is_err());
+        assert!(serde_json::from_str::<Request>(r#"{"command":"info"}"#).is_ok());
+        assert!(serde_json::from_str::<Request>(r#"{"command":"msd","rows":[[1,0]],"rates":[1.0],"custom_cap":1.0}"#).is_err());
+        assert!(serde_json::from_str::<Request>(r#"{"command":"ssr","rows":[[1,0]],"rate":1.0,"goals":[0.98],"custom_cap":1.0}"#).is_err());
     }
     #[test]
     fn native_row_identity_is_not_inferred_from_equal_time() {
