@@ -14,11 +14,11 @@ import time
 if __package__:
     from .native_mina_audit import ROOT,DEFAULT_ENGINE,SCHEMA,request,verify_info,compare
     from .native_mina_export import load_manifest,parse_export,serialize_native,digest,write_new
-    from .native_mina_normalizer import normalize,POLICY
+    from .native_mina_normalizer import normalize,POLICY,source_features
 else:
     from native_mina_audit import ROOT,DEFAULT_ENGINE,SCHEMA,request,verify_info,compare
     from native_mina_export import load_manifest,parse_export,serialize_native,digest,write_new
-    from native_mina_normalizer import normalize,POLICY
+    from native_mina_normalizer import normalize,POLICY,source_features
 
 def geometry(a,b):
     # a=reference, b=offline; do not pair unequal row IDs by nearest time.
@@ -114,9 +114,12 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
     if output.exists():raise FileExistsError(output)
     manifest=load_manifest(folder);root=Path(manifest["root"]).resolve(strict=True)
     resolver=LibraryResolver(root)
-    exported=parse_export((root/manifest["destination"]).read_text(encoding="utf-8"),manifest["token"])
+    metadata={}
+    exported=parse_export((root/manifest["destination"]).read_text(encoding="utf-8"),manifest["token"],metadata=metadata)
+    if "targeted" in manifest and "osu_lifts" not in metadata:raise ValueError("Targeted export missing live preference")
+    if "osu_lifts" in metadata and metadata["osu_lifts"]!=use_lifts:raise ValueError("LiftsOnOsuHolds differs from native export; select matching --osu-lifts")
     if set(exported)!={c["id"] for c in manifest["cases"]}:raise ValueError("Export inventory differs")
-    results=[];identity_diagnostics={};started=time.perf_counter()
+    results=[];identity_diagnostics={};feature_inventory={};started=time.perf_counter()
     for c in manifest["cases"]:
         fmt=Path(c["source"]).suffix.lower().lstrip(".")
         base={"id":c["id"],"chart_key":c["chart_key"],"format":fmt,"rate":c["rate"],"goal":c["goal"]}
@@ -134,6 +137,9 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
                     identity_diagnostics[c["chart_key"]]={"chart_key":c["chart_key"],"diagnostic_error":str(diagnostic_error)}
             results.append(dict(base,status="reference_unresolved",reason=str(exc)));continue
         try:
+            if c["chart_key"] not in feature_inventory:
+                try:feature_inventory[c["chart_key"]]=source_features(source)
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError):feature_inventory[c["chart_key"]]=None
             override=cache_timing(root,source,c["chart_key"],resolver) if use_cache_timing else None
             normalized=normalize(source,index,timing_override=override,use_lifts=use_lifts,emulate_cache=emulate_cache)
             if digest(source.read_bytes())!=c["source_sha256"]:raise ValueError("Source changed")
@@ -180,6 +186,16 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
         report["unique_charts_comparable"]=len({r["chart_key"] for r in valid})
         report["unique_charts_exact"]=sum(all(r["status"]=="compared" and r["geometry"]["absolute_times_exact"] and r["serialized_rows_exact"] and r["live_vs_offline"]["max_abs_error"]==0 for r in results if r["chart_key"]==key) for key in {r["chart_key"] for r in results})
     report["identity_diagnostics"]=list(identity_diagnostics.values())
+    report["native_preferences"]=metadata
+    if "targeted" in manifest:report["targeted"]=manifest["targeted"]
+    features={f for fs in feature_inventory.values() if fs is not None for f in fs}
+    report["feature_coverage"]={}
+    for f in sorted(features):
+        keys={key for key,fs in feature_inventory.items() if fs is not None and f in fs}
+        group=[r for r in results if r["chart_key"] in keys]
+        exact_keys={key for key in keys if all(r["status"]=="compared" and r["geometry"]["absolute_times_exact"] and r["serialized_rows_exact"] and r["live_vs_offline"]["max_abs_error"]==0 for r in group if r["chart_key"]==key)}
+        report["feature_coverage"][f]={"charts":len(keys),"exact_charts":len(exact_keys),"scenarios":len(group),"status":dict(Counter(r["status"] for r in group))}
+    report["feature_scan_errors"]=sum(v is None for v in feature_inventory.values())
     report["all_comparable_exact"]=bool(valid) and all(r["geometry"]["absolute_times_exact"] and r["serialized_rows_exact"] and r["live_vs_offline"]["max_abs_error"]==0 for r in valid)
     report["passed"]=report["passed"] and report["all_comparable_exact"]
     if baseline is not None:

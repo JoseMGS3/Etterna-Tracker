@@ -52,6 +52,9 @@ return Def.ActorFrame {
     OnCommand=function(self)
         if running or FILEMAN:DoesFileExist(destination) then return end
         running = true
+        local lifts = PREFSMAN:GetPreference("LiftsOnOsuHolds")
+        assert(type(lifts) == "boolean", "LiftsOnOsuHolds preference unavailable")
+        lines[#lines+1] = "P\tLiftsOnOsuHolds\t"..(lifts and "1" or "0")
         self:sleep(0.5):queuecommand("ExportNext")
     end,
     ExportNextCommand=function(self)

@@ -120,6 +120,49 @@ def prepare_expanded(db,folder,limit,rates,goals,formats=None):
     print("Prepared",len(cases),"unique charts,",len(requests),"native requests; Etterna root:",root)
 
 
+def prepare_targeted(previous_folder,folder,features,limit):
+    """Select unique charts from a verified existing manifest; fresh export
+    token for a separate live preference/configuration. No preference writes.
+    """
+    sys.path.insert(0,str(ROOT))
+    from tracker.desktop_charts import LibraryResolver
+    if __package__:
+        from .native_mina_normalizer import source_features
+    else:
+        from native_mina_normalizer import source_features
+    previous=load_manifest(previous_folder)
+    root=Path(previous["root"]).resolve(strict=True);resolver=LibraryResolver(root)
+    cases=[];seen=set();counts={f:0 for f in features};skips=0
+    for c in previous["cases"]:
+        if c["chart_key"] in seen:continue
+        seen.add(c["chart_key"])
+        try:
+            path=resolver.source(c["source"])
+            if path is None or digest(path.read_bytes())!=c["source_sha256"]:raise ValueError("Source changed")
+            found=set(source_features(path))
+        except (OSError,ValueError,KeyError,TypeError,IndexError,ArithmeticError):
+            skips+=1;continue
+        matches=[f for f in features if f in found and counts[f]<limit]
+        if not matches:continue
+        # Historical SSR cannot be assumed valid under another preference.
+        cases.append(dict(c,expected_ssr=None,source_features=sorted(found)))
+        for f in matches:counts[f]+=1
+    if not cases:raise ValueError("No matching features in existing sample: "+str(counts))
+    token=uuid.uuid4().hex;destination="Save/native-mina-"+token+".tsv"
+    manifest={"schema":"mina527-export-v1","token":token,"root":str(root),
+              "destination":destination,"cases":cases,
+              "targeted":{"requested_features":features,"selected_per_feature":counts,
+                          "limit_per_feature":limit,"source_skips":skips,"parent_token":previous["token"]}}
+    rows=",\n".join("{id="+lua_string(c["id"])+",key="+lua_string(c["chart_key"])+
+                    ",rate="+repr(c["rate"])+",goal="+repr(c["goal"])+"}" for c in cases)
+    template=(ROOT/"scripts/native_mina_export.lua").read_text(encoding="utf-8")
+    actor=template.replace("__CASES__","{\n"+rows+"\n}").replace("__DESTINATION__",lua_string(destination)).replace("__TOKEN__",lua_string(token))
+    folder.mkdir(parents=True,exist_ok=False)
+    write_new(folder/"manifest.json",json.dumps(manifest,ensure_ascii=True,allow_nan=False).encode())
+    write_new(folder/"actor.lua",actor.encode())
+    print("Prepared",len(cases),"targeted charts:",counts)
+
+
 def overlay_path(root,theme):
     if not theme or Path(theme).name!=theme or theme in (".",".."):raise ValueError("Specify the exact active theme folder name")
     base=root/"Themes"/theme/"BGAnimations"
@@ -163,13 +206,17 @@ def restore(folder):
 def decode_hex(s):
     return bytes.fromhex(s).decode("utf-8",errors="strict")
 
-def parse_export(text,token):
+def parse_export(text,token,*,metadata=None):
     lines=text.splitlines()
     if len(lines)<2 or lines[0]!="MINA527\t"+token:raise ValueError("Wrong export token")
-    result={};current=None
+    result={};current=None;preferences_seen=False
     for line in lines[1:-1]:
         p=line.split("\t")
-        if p[0]=="C" and len(p)==4 and current is None:
+        if p[0]=="P" and len(p)==3 and current is None and not result and not preferences_seen:
+            if p[1]!="LiftsOnOsuHolds" or p[2] not in ("0","1"):raise ValueError("Invalid native preference record")
+            preferences_seen=True
+            if metadata is not None:metadata["osu_lifts"]=p[2]=="1"
+        elif p[0]=="C" and len(p)==4 and current is None:
             if p[1] in result:raise ValueError("Duplicate case")
             current={"id":p[1],"key":p[2],"filename":decode_hex(p[3]),"raw":[]}
         elif p[0]=="G" and len(p)==2 and current is not None and not current["raw"]:
@@ -194,7 +241,7 @@ def evaluate(folder,engine,output,tolerance):
     sys.path.insert(0,str(ROOT))
     from tracker.desktop_charts import LibraryResolver
     m=load_manifest(folder);root=Path(m["root"]);resolver=LibraryResolver(root)
-    if m.get("sample"):raise ValueError("Expanded manifest: use native_mina_normalizer_audit.py")
+    if m.get("sample") or m.get("targeted"):raise ValueError("Expanded or targeted manifest: use native_mina_normalizer_audit.py")
     exported=parse_export((root/m["destination"]).read_text(encoding="utf-8"),m["token"])
     if set(exported)!={c["id"] for c in m["cases"]}:raise ValueError("Export case inventory differs")
     if output.exists():raise FileExistsError(output)
@@ -241,6 +288,7 @@ def main():
     sub=p.add_subparsers(dest="command",required=True)
     a=sub.add_parser("prepare");a.add_argument("--desktop-db",type=Path,required=True);a.add_argument("--previous-report",type=Path,required=True);a.add_argument("--folder",type=Path,required=True)
     a=sub.add_parser("prepare-expanded");a.add_argument("--desktop-db",type=Path,required=True);a.add_argument("--folder",type=Path,required=True);a.add_argument("--limit",type=int,default=500);a.add_argument("--rates",type=float,nargs="+",default=[.9,1.,1.1]);a.add_argument("--goals",type=float,nargs="+",default=[.93,.965]);a.add_argument("--formats",choices=["sm","ssc","osu"],nargs="+")
+    a=sub.add_parser("prepare-targeted");a.add_argument("--previous-folder",type=Path,required=True);a.add_argument("--folder",type=Path,required=True);a.add_argument("--features",nargs="+",choices=["sm_negative_bpm","sm_fast_bpm","sm_negative_stop","osu_holds","osu_overlapping_holds","osu_touching_holds"],required=True);a.add_argument("--limit-per-feature",type=int,default=30)
     a=sub.add_parser("install");a.add_argument("--folder",type=Path,required=True);a.add_argument("--theme",required=True)
     a=sub.add_parser("restore");a.add_argument("--folder",type=Path,required=True)
     a=sub.add_parser("compare");a.add_argument("--folder",type=Path,required=True);a.add_argument("--output",type=Path,required=True);a.add_argument("--engine",type=Path,default=DEFAULT_ENGINE);a.add_argument("--tolerance",type=float,default=.01)
@@ -250,6 +298,9 @@ def main():
         if not 1<=a.limit<=500 or len(a.rates)*len(a.goals)>12 or len(set(a.rates))!=len(a.rates) or len(set(a.goals))!=len(a.goals) or any(not math.isfinite(x) or not .7<=x<=2 for x in a.rates) or any(not math.isfinite(x) or not 0<x<=1 for x in a.goals):
             p.error("Invalid expanded sample limits")
         prepare_expanded(a.desktop_db,a.folder,a.limit,a.rates,a.goals,a.formats)
+    elif a.command=="prepare-targeted":
+        if not 1<=a.limit_per_feature<=100 or len(set(a.features))!=len(a.features):p.error("Invalid targeted limits")
+        prepare_targeted(a.previous_folder,a.folder,a.features,a.limit_per_feature)
     elif a.command=="install":install(a.folder,a.theme)
     elif a.command=="restore":restore(a.folder)
     else:

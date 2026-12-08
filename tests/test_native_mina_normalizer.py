@@ -319,3 +319,18 @@ class NativeNormalizerTests(unittest.TestCase):
                 verify_reference_identity(c,e,Resolver())
             alias.write_bytes(raw+b"\n")
             self.assertEqual(diagnose_identity(c,e,Resolver())["classification"],"different_source_bytes")
+
+    def test_source_feature_inventory_and_preference(self):
+        from scripts.native_mina_normalizer import source_features
+        from scripts.native_mina_export import parse_export
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);sm=root/"a.sm";osu=root/"a.osu"
+            sm.write_text("#BPMS:0=120,1=-120,2=10000000;#STOPS:4=-1;")
+            self.assertEqual(source_features(sm),["sm_fast_bpm","sm_negative_bpm","sm_negative_stop"])
+            osu.write_text("[HitObjects]\n64,192,1000,128,0,1500:0:0:0:0:\n64,192,1250,128,0,1750:0:0:0:0:\n64,192,1750,128,0,2000:0:0:0:0:\n")
+            self.assertEqual(source_features(osu),["osu_holds","osu_overlapping_holds","osu_touching_holds"])
+        metadata={}
+        raw="MINA527\tt\nP\tLiftsOnOsuHolds\t1\nEND\t0"
+        self.assertEqual(parse_export(raw,"t",metadata=metadata),{})
+        self.assertEqual(metadata,{"osu_lifts":True})
+        with self.assertRaises(ValueError):parse_export(raw.replace("\t1\n","\t2\n"),"t")

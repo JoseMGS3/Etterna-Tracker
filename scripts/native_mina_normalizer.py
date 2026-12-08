@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import struct
 
-POLICY="native-simfile-527-v7"
+POLICY="native-simfile-527-v9"
 MAX_ROWS=250000
 MAX_ROW=48*100000
 MAX_BYTES=32*1024*1024
@@ -506,6 +506,42 @@ def osu(text,path,*,timing_override=None,use_lifts=False,emulate_cache=False):
     if any(s.read_bytes()!=raw for s,raw in snapshots.items()):
         raise ValueError("Sibling source changed")
     return out,timing
+
+def source_features(path):
+    """Source-level inventory only; not proof that a special event survives
+    native loading or contributes to difficulty. Never modifies the file.
+    """
+    path=Path(path)
+    if path.stat().st_size>MAX_BYTES:raise ValueError("Simfile too large")
+    text=path.read_bytes().decode("utf-8-sig")
+    features=set()
+    if path.suffix.lower()==".sm":
+        for key,value in tags(text):
+            if key not in ("BPMS","STOPS","FREEZES"):continue
+            entries=pairs(value,row_notation=True)
+            if key=="BPMS":
+                if any(v<0 for _,v in entries):features.add("sm_negative_bpm")
+                if any(v>9999999 for _,v in entries):features.add("sm_fast_bpm")
+            elif any(v<0 for _,v in entries):features.add("sm_negative_stop")
+    elif path.suffix.lower()==".osu":
+        sections=osu_sections(text);ranges=[[] for _ in range(4)]
+        for line in sections.get("HitObjects",[]):
+            v=line.split(",")
+            if stoi(v[3])!=128:continue
+            lane=stoi(v[0])//128
+            if not 0<=lane<4:continue
+            start=stoi(v[2]);end=stoi(v[5])
+            if end>start:ranges[lane].append((start,end))
+        if any(ranges):features.add("osu_holds")
+        for lane in ranges:
+            previous=None
+            for start,end in sorted(lane):
+                if previous is not None:
+                    if start<previous:features.add("osu_overlapping_holds")
+                    elif start==previous:features.add("osu_touching_holds")
+                previous=end if previous is None else max(end,previous)
+    return sorted(features)
+
 
 def normalize(path,ordinal,*,timing_override=None,use_lifts=False,emulate_cache=False):
     if timing_override is not None and emulate_cache:raise ValueError("Timing modes are mutually exclusive")
