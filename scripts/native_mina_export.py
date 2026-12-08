@@ -165,6 +165,7 @@ def prepare_targeted(previous_folder,folder,features,limit):
 
 def overlay_path(root,theme,*,rating_only=False):
     if not theme or Path(theme).name!=theme or theme in (".",".."):raise ValueError("Specify the exact active theme folder name")
+    root=Path(root).resolve(strict=True)
     base=root/"Themes"/theme/"BGAnimations"
     # Rebirth loads the active profile when leaving the title menu.
     name="ScreenSelectMusic decorations" if rating_only else "ScreenTitleMenu overlay"

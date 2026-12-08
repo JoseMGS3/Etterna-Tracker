@@ -45,7 +45,7 @@ class RatingTests(unittest.TestCase):
             root=Path(tmp);folder=root/"rating";folder.mkdir();(root/"Save").mkdir()
             base=root/"Themes/Rebirth/BGAnimations/ScreenSelectMusic decorations";base.mkdir(parents=True)
             overlay=base/"default.lua";overlay.write_text("return Def.ActorFrame {}")
-            self.assertEqual(overlay_path(root,"Rebirth",rating_only=True),overlay)
+            self.assertEqual(overlay_path(root,"Rebirth",rating_only=True),overlay.resolve(strict=True))
             matrix={"token":"m","root":str(root)}
             snap={"schema":"mina527-export-v1","rating_only":True,"token":"r","root":str(root),"destination":"Save/r.tsv",
                   "matrix_token":"m","matrix_export_sha256":"matrix-hash","expected_profile_guid":"g","cases":[]}
