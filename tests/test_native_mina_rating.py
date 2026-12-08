@@ -61,3 +61,40 @@ class RatingTests(unittest.TestCase):
             with self.assertRaises(ValueError):rating_metadata(folder,matrix,{"osu_lifts":True},"matrix-hash")
             (folder/"manifest.json").write_text(json.dumps(dict(snap,expected_profile_guid="different")))
             with self.assertRaises(ValueError):rating_metadata(folder,matrix,{"osu_lifts":False},"matrix-hash")
+
+    def test_failed_matrix_profile_does_not_bind_rating(self):
+        from scripts.native_mina_rating import verify_matrix_profile
+        failed={"profile_guid":"inactive","score_snapshot":{"status":"unavailable","reason":"PB total=0"}}
+        self.assertEqual(verify_matrix_profile(failed,"published"),"unavailable_or_absent")
+        self.assertEqual(verify_matrix_profile({},"published"),"unavailable_or_absent")
+        successful={"profile_guid":"published","score_snapshot":{"status":"ok","count":2}}
+        self.assertEqual(verify_matrix_profile(successful,"published"),"verified")
+        with self.assertRaises(ValueError):verify_matrix_profile(successful,"different")
+        with self.assertRaises(ValueError):verify_matrix_profile({"score_snapshot":{"status":"ok"}},"published")
+        with self.assertRaises(ValueError):verify_matrix_profile(failed,None)
+
+    def test_prepare_rating_reuses_matrix_with_failed_profile_capture(self):
+        from unittest.mock import patch,MagicMock
+        from scripts.native_mina_rating import prepare_rating,rating_metadata
+        from scripts.native_mina_export import digest
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);matrix=root/"matrix";matrix.mkdir();(root/"Save").mkdir()
+            manifest={"schema":"mina527-export-v1","token":"m","root":str(root),
+                      "destination":"Save/m.tsv","matrix":{},"cases":[{"id":"a"}]}
+            (matrix/"manifest.json").write_text(json.dumps(manifest))
+            v="\t".join(["1"]*8)
+            raw=("MINA527\tm\nP\tLiftsOnOsuHolds\t0\nA\t696e616374697665\t"+v+
+                 "\nB\tunavailable\t504220746f74616c3d30\nE\ta\t6572726f72\nEND\t1").encode()
+            (root/"Save/m.tsv").write_bytes(raw)
+            db=MagicMock()
+            db.execute.return_value.fetchone.return_value=(json.dumps({"native_root":str(root),"avatar_guid":"published"}),)
+            with patch("tracker.desktop_api.readonly") as readonly:
+                readonly.return_value.__enter__.return_value=db
+                folder=root/"rating";prepare_rating(folder,matrix,root/"desktop.db")
+            snap=json.loads((folder/"manifest.json").read_text())
+            self.assertEqual(snap["expected_profile_guid"],"published")
+            self.assertEqual(snap["matrix_export_sha256"],digest(raw))
+            self.assertEqual(snap["matrix_profile_binding"],"unavailable_or_absent")
+            self.assertEqual(snap["cases"],[])
+            self.assertIn("local cases = {}",(folder/"actor.lua").read_text())
+            self.assertEqual((root/"Save/m.tsv").read_bytes(),raw)

@@ -409,3 +409,15 @@ records its own token/manifest/TSV hashes in rating and gain reports.
 No prior report or export is overwritten. A missing or inconsistent
 live snapshot remains a blocker; no approximation from saved profile
 ratings is substituted. No production integration.
+
+### 6O.5 failed title-menu profile binding
+
+The title-menu capture may contain an A (GUID/rating) record followed
+by B unavailable (zero PBs). That GUID is not authoritative for the
+profile-independent 6O.4 matrix. Only B ok binds the original matrix
+to a profile; a successful mismatching snapshot still fails closed.
+For an unavailable/absent snapshot, use the published desktop profile
+GUID and verify the new song-selection snapshot against it. Preserve
+the exact original matrix TSV hash, token, root and lift setting.
+The rating-only manifest records matrix_profile_binding. No new matrix
+export or engine build is needed; rerun the same prepare-rating command.

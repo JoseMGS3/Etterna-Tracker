@@ -97,6 +97,20 @@ def load_snapshot(folder):
     if set(native)!={c["id"] for c in manifest["cases"]}:raise ValueError("Export inventory differs")
     return manifest,native,metadata,digest(data)
 
+def verify_matrix_profile(metadata,expected_guid):
+    """Only a successful native score snapshot binds a matrix to a profile.
+    An A record from ScreenTitleMenu can precede a failed B record and
+    identify an inactive/default profile. Chart geometry is independent.
+    """
+    if not isinstance(expected_guid,str) or not expected_guid:
+        raise ValueError("Published profile GUID missing")
+    if metadata.get("score_snapshot",{}).get("status")=="ok":
+        if metadata.get("profile_guid")!=expected_guid:
+            raise ValueError("Original successful matrix profile differs")
+        return "verified"
+    return "unavailable_or_absent"
+
+
 def prepare_rating(folder,matrix_folder,desktop_db):
     """Capture only ratings and PBs, on ScreenSelectMusic, not 2400 SSRs."""
     manifest,_,meta,export_hash=load_snapshot(matrix_folder)
@@ -110,12 +124,13 @@ def prepare_rating(folder,matrix_folder,desktop_db):
     root=Path(manifest["root"]).resolve(strict=True)
     if Path(profile["native_root"]).resolve(strict=True)!=root:raise ValueError("Profile root differs from matrix")
     guid=profile.get("avatar_guid")
-    if not isinstance(guid,str) or not guid:raise ValueError("Published profile GUID missing")
-    if meta.get("profile_guid") and meta["profile_guid"]!=guid:raise ValueError("Original matrix profile differs")
+    profile_binding=verify_matrix_profile(meta,guid)
+    if profile_binding!="verified":print("Previous rating snapshot unavailable; use the published profile GUID for the new capture.")
     token=uuid.uuid4().hex;destination="Save/native-mina-"+token+".tsv"
     snapshot={"schema":"mina527-export-v1","rating_only":True,"token":token,"root":str(root),
               "destination":destination,"cases":[],"matrix_token":manifest["token"],
-              "matrix_export_sha256":export_hash,"expected_profile_guid":guid}
+              "matrix_export_sha256":export_hash,"expected_profile_guid":guid,
+              "matrix_profile_binding":profile_binding}
     template=(ROOT/"scripts/native_mina_export.lua").read_text(encoding="utf-8")
     actor=template.replace("__CASES__","{}").replace("__DESTINATION__",lua_string(destination)).replace("__TOKEN__",lua_string(token))
     folder.mkdir(parents=True,exist_ok=False)
@@ -130,6 +145,7 @@ def rating_metadata(folder,manifest,metadata,export_hash):
         or snapshot.get("matrix_token")!=manifest["token"] or snapshot.get("matrix_export_sha256")!=export_hash
         or Path(snapshot["root"]).resolve(strict=True)!=Path(manifest["root"]).resolve(strict=True)):
         raise ValueError("Rating snapshot does not belong to this matrix")
+    verify_matrix_profile(metadata,snapshot["expected_profile_guid"])
     path=Path(snapshot["root"])/snapshot["destination"]
     data=path.read_bytes();rating={}
     if parse_export(data.decode("utf-8"),snapshot["token"],metadata=rating):raise ValueError("Rating-only export contains chart cases")
