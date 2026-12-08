@@ -50,6 +50,42 @@ def verify_reference_identity(c,e,resolver):
     return source
 
 
+def diagnose_identity(c,e,resolver,*,emulate_cache=False,use_lifts=False):
+    """Read-only evidence for aliases. Never promote a path mismatch.
+    Paths stay local; hashes and matching geometry are reported separately.
+    """
+    source=resolver.source(c["source"])
+    exported=resolver.source(e["filename"])
+    if source is None or exported is None:raise ValueError("Unresolved diagnostic source")
+    raw=source.read_bytes();other=exported.read_bytes()
+    result={"chart_key":c["chart_key"],"same_chart_key":e["key"]==c["chart_key"],
+            "manifest_sha256":c["source_sha256"],"source_sha256":digest(raw),
+            "native_source_sha256":digest(other),"byte_identical":raw==other,
+            "same_folder":source.parent==exported.parent,
+            "native_format":exported.suffix.lower().lstrip("."),
+            "manifest_format":source.suffix.lower().lstrip(".")}
+    result["source_unchanged"]=result["source_sha256"]==c["source_sha256"]
+    if not result["same_chart_key"] or not result["source_unchanged"]:
+        result["classification"]="identity_or_source_changed"
+    elif not result["byte_identical"]:
+        result["classification"]="different_source_bytes"
+    elif result["native_format"]!=result["manifest_format"]:
+        result["classification"]="identical_bytes_different_format"
+    else:
+        result["classification"]="byte_identical_alias"
+        # OSU may use sibling timing; compare the selected source's
+        # actual normalized geometry rather than assume equivalence.
+        try:
+            normalized=normalize(source,ordinal(c),emulate_cache=emulate_cache,use_lifts=use_lifts)
+            result["geometry"]=geometry(e["raw"],normalized["raw_rows"])
+            result["serialized_rows_exact"]=serialize_native(e["raw"])==normalized["rows"]
+            if source.read_bytes()!=raw or exported.read_bytes()!=other:raise ValueError("Source changed during alias diagnostic")
+        except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as exc:
+            result["diagnostic_error"]=str(exc)
+            result.pop("geometry",None);result.pop("serialized_rows_exact",None)
+    return result
+
+
 def baseline_check(report,baseline):
     for key in ("token","engine_sha256","osu_lifts"):
         if report[key]!=baseline[key]:raise ValueError("Baseline identity differs: "+key)
@@ -80,7 +116,7 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
     resolver=LibraryResolver(root)
     exported=parse_export((root/manifest["destination"]).read_text(encoding="utf-8"),manifest["token"])
     if set(exported)!={c["id"] for c in manifest["cases"]}:raise ValueError("Export inventory differs")
-    results=[];started=time.perf_counter()
+    results=[];identity_diagnostics={};started=time.perf_counter()
     for c in manifest["cases"]:
         fmt=Path(c["source"]).suffix.lower().lstrip(".")
         base={"id":c["id"],"chart_key":c["chart_key"],"format":fmt,"rate":c["rate"],"goal":c["goal"]}
@@ -91,6 +127,11 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
             index=ordinal(c)
             reference=serialize_native(e["raw"])
         except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as exc:
+            if str(exc)=="Native filename mismatch" and c["chart_key"] not in identity_diagnostics:
+                try:
+                    identity_diagnostics[c["chart_key"]]=diagnose_identity(c,e,resolver,emulate_cache=emulate_cache,use_lifts=use_lifts)
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as diagnostic_error:
+                    identity_diagnostics[c["chart_key"]]={"chart_key":c["chart_key"],"diagnostic_error":str(diagnostic_error)}
             results.append(dict(base,status="reference_unresolved",reason=str(exc)));continue
         try:
             override=cache_timing(root,source,c["chart_key"],resolver) if use_cache_timing else None
@@ -138,6 +179,7 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
         report["sample"]=manifest["sample"]
         report["unique_charts_comparable"]=len({r["chart_key"] for r in valid})
         report["unique_charts_exact"]=sum(all(r["status"]=="compared" and r["geometry"]["absolute_times_exact"] and r["serialized_rows_exact"] and r["live_vs_offline"]["max_abs_error"]==0 for r in results if r["chart_key"]==key) for key in {r["chart_key"] for r in results})
+    report["identity_diagnostics"]=list(identity_diagnostics.values())
     report["all_comparable_exact"]=bool(valid) and all(r["geometry"]["absolute_times_exact"] and r["serialized_rows_exact"] and r["live_vs_offline"]["max_abs_error"]==0 for r in valid)
     report["passed"]=report["passed"] and report["all_comparable_exact"]
     if baseline is not None:

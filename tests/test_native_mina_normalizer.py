@@ -298,3 +298,24 @@ class NativeNormalizerTests(unittest.TestCase):
             chart.write_text(header+"0,-50\n[HitObjects]\n64,192,500,2,0\n64,192,1000,1,0\n192,192,1250,1,0\n")
             self.assertEqual(normalize(chart,None,emulate_cache=True)["raw_rows"],[[0,1,1.],[24,2,1.25]])
             with self.assertRaises(NotImplementedError):normalize(chart,None)
+
+    def test_alias_diagnostics_do_not_relax_identity(self):
+        from scripts.native_mina_normalizer_audit import diagnose_identity,verify_reference_identity
+        from scripts.native_mina_export import digest
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"a.sm";alias=root/"b.sm"
+            raw=b"#BPMS:0=120;#NOTES:dance-single::Hard:5:0,0,0,0,0:\n1000\n0100\n0010\n0001\n;"
+            source.write_bytes(raw);alias.write_bytes(raw)
+            class Resolver:
+                def source(self,p):return root/p
+            sha=digest(raw)
+            c={"source":"a.sm","chart_key":"X1","source_sha256":sha,"variant_key":"V1:"+sha+":0"}
+            e={"filename":"b.sm","key":"X1","raw":[(0,1,0.),(48,2,.5),(96,4,1.),(144,8,1.5)]}
+            result=diagnose_identity(c,e,Resolver(),emulate_cache=True)
+            self.assertEqual(result["classification"],"byte_identical_alias")
+            self.assertTrue(result["geometry"]["absolute_times_exact"])
+            self.assertTrue(result["serialized_rows_exact"])
+            with self.assertRaisesRegex(ValueError,"Native filename mismatch"):
+                verify_reference_identity(c,e,Resolver())
+            alias.write_bytes(raw+b"\n")
+            self.assertEqual(diagnose_identity(c,e,Resolver())["classification"],"different_source_bytes")
