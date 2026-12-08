@@ -589,3 +589,43 @@ synthetic tests; live-profile coverage is reported separately and is not
 assumed. The report includes cold/warm wall-time speedup ratios and
 prepared axis calculation time. No minimum speedup is asserted before
 measurement on the user's machine.
+
+### 6O.7 observed performance acceptance checkpoint
+
+Implementation revision: `6d25cc93b933f79f3ffae878dd3cce3c1200eaa1`.
+User-run benchmark.json SHA-256:
+`bf33e4231049e3af9294d9993450c73e56ea4c47f1097169e68a3214208715e9`.
+The full report was inspected. Its engine and three reference report
+hashes match the preceding acceptance checkpoint; passed is true.
+
+| Measurement | Uncached | Cold batched | Warm reopened |
+| --- | ---: | ---: | ---: |
+| Matrix wall seconds | 7.1396663 | 5.4219998 | 0.7068702 |
+| Gain wall seconds | 1.5930060 | 0.9953599 | 0.8246766 |
+| Combined seconds | 8.7326723 | 6.4173597 | 1.5315468 |
+| Native process launches | 422 | 86 | 1 |
+
+All six matrix/gain report equality checks and the independent rating
+reference check passed. Rating absolute error was zero. The matrix
+alone launched 410, 74 and 1 processes, respectively. Warm cache
+had 422/422 hits, no misses, 422 entries, 961487 payload bytes and
+1540096 file bytes. The one process only verifies engine info.
+Measured warm speedups: matrix 10.1004x, gain 1.9317x, combined 5.70x.
+All 48 extra hypothetical live-profile scenarios matched reference
+exactly: 24 PB replacements (including two nonselected), 24
+no-improvement rejections. No ambiguous/invalid case was observed
+in that batch; synthetic coverage is separate.
+
+All three CI workflows passed for this implementation revision:
+Phase 1 import tests 47969236435, Phase 6O candidate 47969236401,
+Phase 2 SSR 47969236420.
+
+Close 6O.7 within the measured experimental scope. This was a single
+local benchmark, not a full-library scalability or memory/RSS study.
+No independent gameplay validation of counterfactual rating, general
+MSD provenance rule, or universal simfile parity has been demonstrated.
+Keep production_enabled and native_parity_proven false. Proceed to
+6O.8 only with explicit opt-in, isolated caches, source/engine/profile
+identity and fail-closed handling, bounded work, rollback to existing
+behavior, and separate verification before any default migration.
+No algorithms or production settings changed in this checkpoint.
