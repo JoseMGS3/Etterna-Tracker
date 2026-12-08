@@ -41,7 +41,7 @@ export const getRegularRating=(skill:RegularSkill|null=null)=>invoke<RegularRati
 
 export interface LibraryDanHalf {family:string;raw_dan:number;label:string|null;variant?:string|null;display_name?:string|null;boundary?:unknown}
 export interface LibraryDan {category:string;rice:LibraryDanHalf|null;ln:LibraryDanHalf|null;primary:LibraryDanHalf|null;od:number;od_source:string;msds:Record<string,number>;tiles:string[];tile_reason?:string|null;candidate_sides:string[]}
-export interface Chart {msd_engine?:"native527";msd_comparison?:string;msd_timing?:string|null;msd_max_abs_error?:number|null;analysis?:LibraryDan|null;analysis_rate?:number; chart_id:string; chart_key:string; title:string; artist:string|null; charter:string|null; difficulty:string|null; pack:string|null; msd:number|null; msds:Record<Skill,number|null>|null; dominant:Skill|null; plays:number }
+export interface Chart {msd_engine?:"native527";msd_comparison?:string;msd_reason?:string|null;msd_timing?:string|null;msd_max_abs_error?:number|null;analysis?:LibraryDan|null;analysis_rate?:number; chart_id:string; chart_key:string; title:string; artist:string|null; charter:string|null; difficulty:string|null; pack:string|null; msd:number|null; msds:Record<Skill,number|null>|null; dominant:Skill|null; plays:number }
 export interface ChartPage {items:Chart[];total:number;limit:number;offset:number}
 export const getCharts=(args:{query:string;skill:Skill;played:string;sort:string;direction:string;limit:number;offset:number;min_msd?:number;max_msd?:number})=>invoke<ChartPage>("desktop_query",{command:"charts",args});
 export const getHistory=(chart_id:string,sort:string,offset:number)=>invoke<Page>("desktop_query",{command:"history",args:{chart_id,sort,offset,limit:20}});

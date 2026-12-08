@@ -85,6 +85,7 @@ def open_db(path,write=False):
         if write:
             if conn.execute("PRAGMA quick_check").fetchone()[0]!="ok":raise ValueError("Corrupt native library database")
             conn.execute("PRAGMA journal_mode=WAL")
+            with conn:conn.execute("CREATE TABLE IF NOT EXISTS issues(id TEXT PRIMARY KEY,namespace TEXT NOT NULL,inventory_identity TEXT NOT NULL,state TEXT NOT NULL,reason TEXT NOT NULL)")
         return conn
     except BaseException:conn.close();raise
 
@@ -131,7 +132,18 @@ def load(conn,ns):
 def save(conn,cid,ns,payload):
     raw=encode(payload)
     if len(raw)>MAX_RECORD_BYTES:raise ValueError("Native library record exceeds bound")
-    with conn:conn.execute("INSERT OR REPLACE INTO results VALUES(?,?,?,?)",(cid,ns,raw,digest(raw)))
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO results VALUES(?,?,?,?)",(cid,ns,raw,digest(raw)))
+        conn.execute("DELETE FROM issues WHERE id=?",(cid,))
+
+def record_issue(conn,cid,ns,item,state,reason):
+    with conn:
+        conn.execute("DELETE FROM results WHERE id=?",(cid,))
+        conn.execute("INSERT OR REPLACE INTO issues VALUES(?,?,?,?,?)",(cid,ns,identity(item),state,str(reason)[:300]))
+
+def load_issues(conn,ns):
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='issues'").fetchone() is None:return {}
+    return {cid:(ident,state,reason) for cid,ident,state,reason in conn.execute("SELECT id,inventory_identity,state,reason FROM issues WHERE namespace=?",(ns,))}
 
 def valid_result(root,path,item,payload,*,strict=False):
     if payload.get("inventory_identity")!=identity(item):return False
@@ -187,6 +199,8 @@ def run(db,c):
             with conn:
                 conn.execute("DELETE FROM results WHERE namespace<>?",(ns,))
                 conn.executemany("DELETE FROM results WHERE id=?",[(k,) for (k,) in conn.execute("SELECT id FROM results") if k not in rows])
+                conn.execute("DELETE FROM issues WHERE namespace<>?",(ns,))
+                conn.executemany("DELETE FROM issues WHERE id=?",[(k,) for (k,) in conn.execute("SELECT id FROM issues") if k not in rows])
             existing=load(conn,ns);index=build_index(root);resolver=LibraryResolver(root)
             service=stack.enter_context(NativeMinaService(db,config,engine=engine,timeout=90,evict=True))
             emit(True,total=len(ids),charts=len(ids),message="Calculating full 14-rate native MSD grids")
@@ -212,14 +226,14 @@ def run(db,c):
                         if source_snapshot(root,source,strict=True)[:2]!=(tokens,proof):raise ValueError("Source changed during normalization")
                         payload=None
                 except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as exc:
-                    with conn:conn.execute("DELETE FROM results WHERE id=?",(cid,))
+                    record_issue(conn,cid,ns,item,"unsupported" if isinstance(exc,NotImplementedError) else "unresolved",exc)
                     s["failed"]+=1;s["done"]+=1;s["last_error"]=str(exc)[:300];emit();continue
                 if payload is None:
                     # Engine/cache errors stop the run rather than silently
                     # converting thousands of failures into unsupported maps.
                     result=service.calculate_rows(n["rows"],[{"command":"msd","rates":GRID}])
                     if source_snapshot(root,source,strict=True)[:2]!=(tokens,proof):
-                        with conn:conn.execute("DELETE FROM results WHERE id=?",(cid,))
+                        record_issue(conn,cid,ns,item,"unresolved","Source changed during calculation")
                         s["failed"]+=1;s["done"]+=1;s["last_error"]="Source changed during calculation";emit();continue
                     payload=dict(grid_payload(result,raw),inventory_identity=identity(item),stat_digest=tokens,source_digest=proof,
                         source_sha256=source_sha,variant_key=variant_key(source_sha,variant["chart_index"]),timing=TIMING,
@@ -243,23 +257,26 @@ def chart_page(db,args):
     limit,offset=page_args(args);rate=args.get("rate",100);skill=args.get("skill","Overall")
     sort=args.get("sort","msd");direction=args.get("direction","desc");played=args.get("played","all")
     query=args.get("query","");category=args.get("category","all")
-    if type(rate) is not int or not 70<=rate<=200 or rate%5 or skill not in SKILLS or sort not in ("msd","title","plays") or direction not in ("asc","desc") or played not in ("all","played","unplayed") or category not in ("all","analyzed","missing","exact_cache_match","differs_from_cache","missing_reference") or args.get("tile","all")!="all" or not isinstance(query,str) or len(query)>300:
+    if type(rate) is not int or not 70<=rate<=200 or rate%5 or skill not in SKILLS or sort not in ("msd","title","plays") or direction not in ("asc","desc") or played not in ("all","played","unplayed") or category not in ("all","analyzed","missing","exact_cache_match","differs_from_cache","missing_reference","unsupported","unresolved","stale","not_analyzed") or args.get("tile","all")!="all" or not isinstance(query,str) or len(query)>300:
         raise ValueError("Invalid native chart filter")
     config,root,engine,sha=config_root(db);rows=legacy.inventory(root);path=db_path(db,root,config)
-    ns=namespace(root,sha);results={}
+    ns=namespace(root,sha);results={};issues={}
     if path.is_file():
-        with closing(open_db(path)) as conn:results=load(conn,ns)
+        with closing(open_db(path)) as conn:
+            conn.execute("BEGIN");results=load(conn,ns);issues=load_issues(conn,ns)
     items=[];bounds=msd_bounds(args)
     with readonly(db,check=True) as conn:
         for payload,search,plays in conn.execute("SELECT c.payload,c.search,(SELECT count(*) FROM play_charts pc WHERE pc.chart_id=c.chart_id) FROM library c"):
             if any(q not in search for q in query.casefold().split()) or (played=="played" and not plays) or (played=="unplayed" and plays):continue
             chart=json.loads(payload);cid=chart["chart_id"];item=rows.get(cid);v=results.get(cid)
-            if v and item:
-                p=local_simfile(root,item[0])
-                if not p or not valid_result(root,p,item,v):v=None
-            else:v=None
-            state=v["comparison"] if v else "missing"
-            if category!="all" and (category=="analyzed" and v is None or category!="analyzed" and state!=category):continue
+            state="not_analyzed";reason=None
+            if v:
+                p=local_simfile(root,item[0]) if item else None
+                if not p or not valid_result(root,p,item,v):v=None;state="stale"
+            if v:state=v["comparison"]
+            elif cid in issues and item and issues[cid][0]==identity(item):
+                _,state,reason=issues[cid]
+            if category=="analyzed" and v is None or category=="missing" and v is not None or category not in ("all","analyzed","missing") and state!=category:continue
             values=values_at(v,rate) if v else None
             axes={k:x for k,x in (values or {}).items() if k!="Overall"}
             dominant=max(axes,key=axes.get) if axes and max(axes.values())>0 else None
@@ -268,13 +285,13 @@ def chart_page(db,args):
             if not within_msd(overall,bounds):continue
             chart.update(msd=overall,msds=values,dominant=dominant,plays=plays,analysis_rate=rate/100,analysis=None,
                 msd_engine="native527",msd_comparison=state,msd_timing=TIMING if v else None,
-                msd_max_abs_error=v["max_abs_error"] if v else None)
+                msd_max_abs_error=v["max_abs_error"] if v else None,msd_reason=reason)
             items.append(chart)
     def field(c):return c["title"].casefold() if sort=="title" else c[sort]
     items.sort(key=lambda c:c["chart_id"])
     known=[c for c in items if field(c) is not None];unknown=[c for c in items if field(c) is None]
     known.sort(key=field,reverse=direction=="desc");items=known+unknown
-    return {"items":items[offset:offset+limit],"total":len(items),"limit":limit,"offset":offset,"inventory_ready":bool(results)}
+    return {"items":items[offset:offset+limit],"total":len(items),"limit":limit,"offset":offset,"inventory_ready":bool(results or issues)}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--db",type=Path,required=True);p.add_argument("--options",required=True)

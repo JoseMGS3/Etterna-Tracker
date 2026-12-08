@@ -788,3 +788,11 @@ UI: Library Analysis engine selector and separate 527 MSD experimental
 Charts view, with comparison state and provenance on map detail.
 Recommended/Dan/Ethan/SSR Gain/general rating remain unchanged.
 One-time legacy checkpoint invalidation possible due runtime orchestration.
+
+Failed source/variant attempts are recorded separately from valid grids
+with explicit unsupported/unresolved states and bounded diagnostic reason.
+The view distinguishes stale and not-analyzed results, without substituting
+saved game MSD. Failure reasons are labeled as last attempts, not fresh
+proof. Diagnostics retry on resume. The frontend avoids requerying the
+whole native library after every progress tick while a scan runs; final
+and paused/cancelled states refresh the view.
