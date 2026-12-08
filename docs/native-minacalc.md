@@ -253,3 +253,39 @@ and cannot prove the alternate setting. If no suitable real charts are
 present, record that coverage gap; do not claim live parity from unit tests.
 MSD, overall rating, SSR Gain migration and release integration remain
 separate subsequent phases.
+
+### 6O.3 acceptance record — limited scope (2026-12-07)
+
+Accepted implementation: 68b324ed146b887c7bef42e9157c542c86c04654
+(policy native-simfile-527-v10-rc1). Phase 1, Phase 2 and Phase 6O CI
+all completed successfully for that commit (runs 47960908350,
+47960908387 and 47960908228 respectively).
+
+User-supplied mina-expanded-v10-rc1.json SHA256:
+90dcd0d29e7da53e5302938007e308a2e958ab1924fda9266b0e6ca6f5b270d5
+Engine SHA256:
+9b8ae618391c9247411cfbd12dc55a9c6aee3f0644f5f3f7015b7eb48a25ca28
+Same 500-chart, 3500-scenario export as v9, emulated-cache timing,
+osu lifts disabled. Direct comparison of all report rows with v9
+found identical records. 464 charts and 3248 scenarios exact,
+765140 unique-chart reference rows, 25984 exact live SSR values.
+No regressions, unexpected exclusions or parser errors; candidate
+acceptance passed. Strict full-inventory passed and native_parity_proven
+remain false. The export predates live preference recording.
+
+Excluded cases remain excluded:
+- 20 osu charts (140 scenarios): all 20 match absolute geometry and
+  serialized rows with separately read native cache timing. This is
+  geometry evidence, not an independent normalization or additional SSR
+  audit, and does not certify cache freshness.
+- 16 source identity conflicts (112 scenarios): different source bytes;
+  each native file has exactly one matching enumerated 4K variant.
+  15 manifest variants differ in geometry, one matches. None promoted.
+- Real-game lift-enabled, finite negative SM timing and overlapping/
+  touching osu hold coverage remains unproven in this sample.
+
+6O.3 is accepted as an experimental standalone normalizer with the above
+bounded scope; no production adoption is authorized. Freeze this reference
+before 6O.4 MSD/SSR verification. Keep the excluded cases visible; do not
+silently use cache timing or substitute another source. Further live
+special-case validation and independent coverage work remain follow-ups.
