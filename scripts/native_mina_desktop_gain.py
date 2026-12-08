@@ -197,19 +197,47 @@ def prepare_baseline(db,root,config):
                           "profile_sha256":sha,"source":"saved_profile_unique_or_equivalent_pb",
                           "live_pb_identity_proven":False,"profile_recovery_warnings":recovery},path,token
 
+def equivalent_grid_group(root,members,results):
+    """All installed variants must agree in serialized inputs and both grids.
+    Exact MSD alone (or the same ChartKey) is not sufficient. Strictly check
+    current source bytes for every member before admitting the group.
+    """
+    first=None;accepted={}
+    for cid,item in members:
+        v=results.get(cid)
+        if not v or v.get("comparison")!="exact_cache_match":return None
+        if not isinstance(v.get("rows_sha256"),str) or len(v["rows_sha256"])!=64 or not v.get("row_count"):
+            return None
+        sig=(v["rows_sha256"],v["row_count"],v.get("timing"),v.get("engine_sha256"),v.get("grid"),v.get("full_grid"))
+        if sig[2]!=library.TIMING or not sig[3] or sig[4] is None or sig[5] is None:return None
+        if first is not None and sig!=first:return None
+        first=sig
+        path=local_simfile(root,item[0])
+        if not path or not library.valid_result(root,path,item,v,strict=True):return None
+        accepted[cid]=(item,v)
+    return accepted if len(accepted)>1 else None
+
 def current_grids(dbpath,root,config,sha):
     rows=library.legacy.inventory(root);ns=library.namespace(root,sha)
     path=library.db_path(dbpath,root,config)
     if not path.is_file():raise ValueError("Run experimental MinaCalc 527 Library Analysis first")
     with closing(library.open_db(path)) as conn:results=library.load(conn,ns)
-    keys=Counter(item[2] for item in rows.values());out={}
-    for cid,v in results.items():
-        item=rows.get(cid)
-        if not item or keys[item[2]]!=1 or v.get("comparison")!="exact_cache_match":continue
+    groups=defaultdict(list);out={};equivalent={};diag=Counter()
+    for cid,item in rows.items():groups[item[2]].append((cid,item))
+    for key,members in groups.items():
+        if len(members)>1:
+            admitted=equivalent_grid_group(root,members,results)
+            if admitted:
+                out.update(admitted);equivalent[key]=tuple(sorted(admitted))
+                diag["equivalent_duplicate_groups"]+=1;diag["equivalent_duplicate_variants"]+=len(admitted)
+            else:diag["blocked_duplicate_groups"]+=1;diag["blocked_duplicate_variants"]+=len(members)
+            continue
+        cid,item=members[0];v=results.get(cid)
+        if not v or v.get("comparison")!="exact_cache_match":continue
         path=local_simfile(root,item[0])
         if path and library.valid_result(root,path,item,v):out[cid]=(item,v)
     if not out:raise ValueError("No current unambiguous 527 grids with exact stored MSD match; run Library Analysis")
-    return out,len(rows)
+    return out,len(rows),equivalent,dict(diag)
 
 def grid_at(v,rate):
     if not f32(.7)<=rate<=2:return None
@@ -261,21 +289,27 @@ def recommend(dbpath,db,a):
             scores,prepared,proof,path,token=prepare_baseline(db,root,config)
             mark("baseline")
             result.update(gain_baseline=prepared.before[axis],gain_saved=proof["saved"][axis],gain_baseline_proof=proof)
-            grids,inventory_count=current_grids(dbpath,root,config,sha)
+            grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha)
             mark("grid_scan")
-            result.update(available_rates=rates,gain_grid_charts=len(grids),gain_inventory_charts=inventory_count)
+            result.update(available_rates=rates,gain_grid_charts=len(grids),gain_inventory_charts=inventory_count,
+                          gain_grid_diagnostics=grid_diagnostics,gain_unique_grid_keys=len({item[2] for item,v in grids.values()}))
             model=build_personal_model(personal_rows(db,grids,scores));pool=model["native"][axis]
             mark("personal_model")
             result.update(anchor=pool["anchor"],anchor_maps=pool["anchor_maps"],pool_maps=pool["maps"],as_of=model["as_of"])
             if not pool["maps"]:raise ValueError("No linked valid CalcVersion 527 historical samples with current exact source grids; analyze more charts")
-            known={s["chart_key"] for s in scores};candidates=[];diagnostics=Counter()
+            known={s["chart_key"] for s in scores};candidates=[];diagnostics=Counter();seen_equivalent=set()
             pb={(s["chart_key"],rate_key(s["rate"])):s["goal"] for s in scores if s["pb"]}
-            for raw,source,search,plays in db.execute("SELECT c.payload,c.source,c.search,(SELECT count(*) FROM play_charts p WHERE p.chart_id=c.chart_id) FROM library c"):
+            for raw,source,search,plays in db.execute("SELECT c.payload,c.source,c.search,(SELECT count(*) FROM play_charts p WHERE p.chart_id=c.chart_id) FROM library c ORDER BY c.chart_id"):
                 if time.monotonic()-start>BUDGET_SECONDS:result["gain_truncated"]=True;break
                 chart=json.loads(raw);g=grids.get(chart["chart_id"])
                 if not g or g[0][0]!=source:continue
                 linked=chart["chart_key"] in known
                 if any(q not in search for q in a["query"].casefold().split()) or a["played"]=="played" and not linked or a["played"]=="unplayed" and linked:continue
+                # Identical geometry means identical candidate values for this
+                # key/rate. Preserve the first matching display variant after filters.
+                if chart["chart_key"] in equivalent:
+                    if chart["chart_key"] in seen_equivalent:continue
+                    seen_equivalent.add(chart["chart_key"])
                 for r in rates:
                     values=grid_at(g[1],r/100)
                     axes={k:values[k] for k in SKILLS[1:]};dominant=max(axes,key=axes.get) if max(axes.values())>0 else None
@@ -321,10 +355,14 @@ def recommend(dbpath,db,a):
             if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token:
                 raise ValueError("Profile or native inventory changed during projection")
             # Strictly revalidate the returned source candidates after the batch.
-            for candidate in selected:
-                item,v=grids[candidate["chart"]["chart_id"]];source=local_simfile(root,item[0])
+            # Equivalent variants can also feed the historical model, so
+            # recheck every admitted duplicate member, not only returned maps.
+            final_ids={candidate["chart"]["chart_id"] for candidate in selected}
+            final_ids.update(cid for members in equivalent.values() for cid in members)
+            for cid in final_ids:
+                item,v=grids[cid];source=local_simfile(root,item[0])
                 if source is None or not library.valid_result(root,source,item,v,strict=True):
-                    raise ValueError("Returned gain source changed during projection")
+                    raise ValueError("Returned gain source or equivalent variant changed during projection")
             selected.sort(key=lambda x:(-x["rating_gain"],-x["estimate"]["maps"],x["chart"]["chart_id"],x["chart"]["analysis_rate"]))
             unique=[];seen=set()
             for item in selected:

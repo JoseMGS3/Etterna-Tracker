@@ -1068,3 +1068,49 @@ tie-break. Duplicate keys require proof of equivalent geometry across
 variants before loosening exclusion. Future namespace migration must
 preserve unchanged proven grids only with explicit dependency proof,
 not blindly reuse prior results. No universal parity claim.
+
+### 6O.8.4a — measured triage and bounded recovery candidate
+
+Verified uploaded original bytes SHA-256:
+- mina-library-triage.json: 3ace5c319de353c968a7e5e3eb8d04fe0e8bd33bafeef300742344ac6396650f
+- mina-gain-performance.json: 08000a796b95c84e43c054f33ac4ea6d1bd55c3c707380ed883aaada83b1a344
+
+9983 inventory, 9026 admitted, 465 mismatches, 253 exact grids excluded
+only by duplicate key, 239 failures. No stale/orphan records reported.
+Failures: 145 order-dependent osu timing (67 same-offset, 78 state
+bound), 55 UTF-8, 12 variant identity, 7 orphan hold tails, 7 4K loader
+rejections, 6 duplicate BPM rows, 4 legacy warp initial BPM, 3 collapsed
+note rows. Of 465 differences, 338 <=0.1, 114 >0.1 through 1, 13 >1;
+median 0.07999992370605469, maximum 2.8600006103515625; 146 round to
+0.08; 56 single components, 134 Overall exact, zero full precision
+exact. Duplicate variants represent 130 ChartKeys, 117 groups (239
+files) have every variant reported exact, but geometry not proven
+by triage alone.
+
+Gain passed, 24 recommendations, 21331 candidates, same baseline and
+top gain. 9.991503s total; grid_scan 4.945484, baseline 1.714558,
+projection_batch 2.662407 (24 calls 2.585616), shortlist .468706,
+personal_model .160352, configuration .007542, final .032424.
+6.660042s in baseline + grid scan; prioritize snapshot/index reuse
+before persistent Rust or batching. Current one-shot backend requires
+a safe session invalidation design; no speedup claim yet.
+CI on e915aa8: Phase 1 48184882937, native 48184882811,
+Phase 2 48184882804 success.
+
+Allow equivalent duplicate candidates only when every installed member
+has current exact grid, same serialized rows hash/count, timing, engine
+and full/quantized grid. Strict source hash checks at admission and
+final validation of all admitted duplicate members. Keep variant links
+for historical observations; candidate scan deduplicates equivalent
+ChartKeys after filtering, so no alias crowds the shortlist. Native
+rating still groups by ChartKey. No duplicate live identity claim.
+Reports include admitted/blocked duplicate groups and unique grid keys.
+
+Add native_mina_timing_probe: bounded 24 mismatch/16 osu-failure sample
+stratified by format/error or recorded failure reason; compare independent
+simfile and actual native cache timing hypotheses to stored MSD, never
+promote one based on agreement. Reuse verified variant/source proof
+for mismatches; resolve failed osu variant as in existing library path.
+No library or engine cache writes; same namespace. No live SSR or
+geometry parity claim. UTF-8 and other loader changes pending targeted
+evidence and safe namespace migration. No full library recalculation.

@@ -178,3 +178,21 @@ class DesktopGainTests(unittest.TestCase):
         self.assertEqual(selection_variants(rows)[0]["X1"][0]["values"],{k:0. for k in SKILLS})
         with self.assertRaises(ValueError):
             reconstruct([score("a",.96,stored_ssrs={k:None for k in SKILLS})],{"X1"})
+
+    def test_equivalent_duplicate_grids_require_all_members(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts import native_mina_desktop_gain as gain
+        members=[("a",("a.sm","","X1","","")),("b",("b.sm","","X1","",""))]
+        v={"comparison":"exact_cache_match","rows_sha256":"a"*64,"row_count":100,
+           "timing":gain.library.TIMING,"engine_sha256":"e"*64,
+           "grid":[dict.fromkeys(SKILLS,1.)]*14,"full_grid":[dict.fromkeys(SKILLS,1.001)]*14}
+        with patch.object(gain,"local_simfile",side_effect=lambda root,rel:Path(rel)),patch.object(gain.library,"valid_result",return_value=True) as check:
+            self.assertEqual(set(gain.equivalent_grid_group(Path("."),members,{"a":v,"b":dict(v)})),{"a","b"})
+            self.assertTrue(all(call.kwargs["strict"] for call in check.call_args_list))
+            self.assertIsNone(gain.equivalent_grid_group(Path("."),members,{"a":v}))
+            for field,value in (("comparison","differs_from_cache"),("rows_sha256","b"*64),
+                                ("full_grid",[]),("timing","simfile"),("row_count",101)):
+                self.assertIsNone(gain.equivalent_grid_group(Path("."),members,{"a":v,"b":dict(v,**{field:value})}))
+            check.return_value=False
+            self.assertIsNone(gain.equivalent_grid_group(Path("."),members,{"a":v,"b":v}))
