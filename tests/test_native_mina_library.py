@@ -55,3 +55,57 @@ class NativeLibraryTests(unittest.TestCase):
                     self.assertEqual(cache.summary()["entries"],2);self.assertEqual(cache.stats["evictions"],1)
                     cache.request(engine,cmd(.9));self.assertEqual(cache.stats["hits"],1)
                     cache.request(engine,cmd(.7));self.assertEqual(cache.stats["evictions"],2)
+    def test_integrated_job_resume_and_query_without_fallback(self):
+        import json
+        import sqlite3
+        from tracker.charts import Chart
+        from tracker.desktop_api import SCHEMA,APP,VERSION
+        from tracker.desktop_charts import LIBRARY_SCHEMA
+        from tracker.desktop_runtime import atomic_json,read_json
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp);root=base/"Etterna";folder=root/"Songs/Pack/Song";folder.mkdir(parents=True)
+            source=folder/"a.sm";source.write_text("#OFFSET:0;#BPMS:0=180;#NOTES:dance-single::Hard:5:0,0,0,0,0:\n1000\n0100\n0010\n0001\n;")
+            unsupported=folder/"b.sm";unsupported.write_text("bad simfile")
+            db=base/"desktop.db";engine=base/"engine";engine.write_bytes(b"test")
+            sha=digest(engine.read_bytes())
+            config={"mina_engine":"native527","mina527_sha256":sha,"mina527_cache":True,"root":str(root),
+                    "cpu_limit":0,"process_priority":"normal"}
+            raw=":".join(",".join(["4"]*8) for _ in range(14))
+            rows={"a":(str(source.relative_to(root)),raw,"X1","",""),"b":(str(unsupported.relative_to(root)),raw,"X2","","")}
+            index={"X1":[Chart("X1",str(source),"","","hard",5,"A","","dance-single")],
+                   "X2":[Chart("X2",str(unsupported),"","","hard",5,"B","","dance-single")]}
+            with closing(sqlite3.connect(db)) as conn,conn:
+                conn.executescript(SCHEMA)
+                for sql in LIBRARY_SCHEMA:conn.execute(sql)
+                conn.execute("PRAGMA application_id="+str(APP));conn.execute("PRAGMA user_version="+str(VERSION))
+                for k in rows:
+                    payload=json.dumps({"chart_id":k,"title":k,"msd":99,"msds":{s:99 for s in SKILLS}})
+                    conn.execute("INSERT INTO library VALUES(?,?,?,?,?,?,?,?,?)",(k,k,k,"Pack","Stream",99,"test",rows[k][0],payload))
+            def variant(entry):
+                if entry.chart_key=="X2":raise NotImplementedError("fixture unsupported")
+                return {"file_sha256":digest(source.read_bytes()),"chart_index":0}
+            c=lib.options({"engine":"native527","min_msd":0,"max_msd":1000})
+            with patch.object(lib,"config_root",return_value=(config,root,engine,sha)), \
+                 patch.object(lib,"namespace",return_value="fixture"), \
+                 patch.object(lib.legacy,"inventory",return_value=rows), \
+                 patch.object(lib,"build_index",return_value=index), \
+                 patch.object(lib,"select_variant",side_effect=variant), \
+                 patch.object(lib,"NativeMinaService",side_effect=lambda *args,**kw:NativeMinaService(*args,**kw,transport=fixtures.fake)), \
+                 patch("tracker.desktop_resources.UpdateResources") as resource:
+                resource.return_value.metrics.return_value={};resource.return_value.warning=None
+                self.assertEqual(lib.run(db,c),0)
+                first=read_json(lib.legacy.status_path(db))
+                self.assertEqual((first["calculated"],first["failed"],first["exact_cache_match"]),(1,1,1))
+                page=lib.chart_page(db,{"rate":100})
+                self.assertEqual(page["items"][0]["msd"],4)
+                self.assertEqual(page["items"][1]["msd_comparison"],"unsupported")
+                self.assertIsNone(page["items"][1]["msd"])
+                self.assertEqual(lib.chart_page(db,{"category":"unsupported"})["total"],1)
+                self.assertEqual(lib.run(db,c),0)
+                self.assertEqual(read_json(lib.legacy.status_path(db))["cached"],1)
+                source.write_text(source.read_text()+"\n// modified")
+                stale=lib.chart_page(db,{"category":"stale"})
+                self.assertEqual(stale["total"],1);self.assertIsNone(stale["items"][0]["msd"])
+                atomic_json(lib.legacy.control_path(db),{"action":"pause"})
+                self.assertEqual(lib.run(db,c),0)
+                self.assertEqual(read_json(lib.legacy.status_path(db))["state"],"paused")
