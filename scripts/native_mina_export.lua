@@ -37,6 +37,11 @@ local function export(c)
         lines[#lines+1] = "R\t"..num(times[i].row).."\t"..num(mask).."\t"..num(times[i].time)
         end
     end
+    if c.msd then
+        local msd = {"M"}
+        for skill = 1, 8 do msd[#msd+1] = num(st:GetMSD(c.rate, skill)) end
+        lines[#lines+1] = table.concat(msd, "\t")
+    end
     local ssr = st:GetSSRs(c.rate, c.goal)
     assert(type(ssr) == "table" and #ssr == 8, "SSR unavailable")
     local scores = {"S"}
@@ -55,6 +60,17 @@ return Def.ActorFrame {
         local lifts = PREFSMAN:GetPreference("LiftsOnOsuHolds")
         assert(type(lifts) == "boolean", "LiftsOnOsuHolds preference unavailable")
         lines[#lines+1] = "P\tLiftsOnOsuHolds\t"..(lifts and "1" or "0")
+        if cases[1] and cases[1].rating then
+            local ok, record = pcall(function()
+                local profile = assert(PROFILEMAN:GetProfile(PLAYER_1), "profile unavailable")
+                local a = {"A", hex(profile:GetGUID()), num(profile:GetPlayerRating())}
+                for _, skill in ipairs({"Stream","Jumpstream","Handstream","Stamina","JackSpeed","Chordjack","Technical"}) do
+                    a[#a+1] = num(profile:GetPlayerSkillsetRating("Skillset_"..skill))
+                end
+                return table.concat(a, "\t")
+            end)
+            if ok then lines[#lines+1] = record end
+        end
         self:sleep(0.5):queuecommand("ExportNext")
     end,
     ExportNextCommand=function(self)

@@ -209,13 +209,18 @@ def decode_hex(s):
 def parse_export(text,token,*,metadata=None):
     lines=text.splitlines()
     if len(lines)<2 or lines[0]!="MINA527\t"+token:raise ValueError("Wrong export token")
-    result={};current=None;preferences_seen=False
+    result={};current=None;preferences_seen=False;rating_seen=False
     for line in lines[1:-1]:
         p=line.split("\t")
         if p[0]=="P" and len(p)==3 and current is None and not result and not preferences_seen:
             if p[1]!="LiftsOnOsuHolds" or p[2] not in ("0","1"):raise ValueError("Invalid native preference record")
             preferences_seen=True
             if metadata is not None:metadata["osu_lifts"]=p[2]=="1"
+        elif p[0]=="A" and len(p)==10 and current is None and not result and not rating_seen:
+            rating_seen=True
+            if metadata is not None:
+                metadata["profile_guid"]=decode_hex(p[1])
+                metadata["live_ratings"]=numbers(dict(zip(SKILLS,map(float,p[2:]))))
         elif p[0]=="C" and len(p)==4 and current is None:
             if p[1] in result:raise ValueError("Duplicate case")
             current={"id":p[1],"key":p[2],"filename":decode_hex(p[3]),"raw":[]}
@@ -227,6 +232,8 @@ def parse_export(text,token,*,metadata=None):
             current["shared_geometry"]=True
         elif p[0]=="R" and len(p)==4 and current is not None and not current.get("shared_geometry"):
             current["raw"].append((int(p[1]),int(p[2]),float(p[3])))
+        elif p[0]=="M" and len(p)==9 and current is not None and "live_msd" not in current:
+            current["live_msd"]=numbers(dict(zip(SKILLS,map(float,p[1:]))))
         elif p[0]=="S" and len(p)==9 and current is not None:
             current["live_ssr"]=numbers(dict(zip(SKILLS,map(float,p[1:]))))
             result[current["id"]]=current;current=None
