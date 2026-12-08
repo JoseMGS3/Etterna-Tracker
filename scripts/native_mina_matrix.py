@@ -107,7 +107,7 @@ def validate_response(answer,mode,length):
         raise ValueError("Unexpected "+mode+" response: "+str(answer.get("error","")))
     return answer["rows"]
 
-def run(folder,engine,output):
+def run(folder,engine,output,*,diagnose_msd=False):
     if output.exists():raise FileExistsError(output)
     manifest=load_manifest(folder)
     if "matrix" not in manifest:raise ValueError("Not a 6O.4 matrix manifest")
@@ -163,6 +163,28 @@ def run(folder,engine,output):
                 direct=msd_interpolate(rate,grid);cache=msd_interpolate(rate,cached)
                 out["msd"].append({"rate":rate,"mode":"grid" if rate in GRID else "interpolated",
                     "full_precision":compare(m[0],direct,0.),"cache_precision":compare(m[0],cache,0.)})
+            if diagnose_msd and any(s["cache_precision"]["max_abs_error"] for s in out["msd"]) and any(s["full_precision"]["max_abs_error"] for s in out["msd"]):
+                # A fresh song load may calculate MSD before timing is
+                # rounded into cache. Test that independent hypothesis
+                # without using native MSD values to choose rows.
+                diagnostic={"timing_source":"simfile","promoted":False}
+                try:
+                    original=normalize(source,ordinal(c),emulate_cache=False)
+                    diagnostic["geometry"]=geometry(raw,original["raw_rows"])
+                    diagnostic["serialized_rows_exact"]=rows==original["rows"]
+                    info,answer=request(engine,[{"command":"info"},{"command":"msd","rows":original["rows"],"rates":GRID}])
+                    verify_info(info);raw_grid={}
+                    for rate,row in zip(GRID,validate_response(answer,"msd",len(GRID))):
+                        if f32(rate)!=row["rate"]:raise ValueError("Raw MSD rate echo differs")
+                        raw_grid[rate]=row["values"]
+                    raw_cache={rate:{k:msd_cache_value(v) for k,v in x.items()} for rate,x in raw_grid.items()}
+                    diagnostic["msd"]=[{"rate":s["rate"],"full_precision":compare(s["full_precision"]["expected"],msd_interpolate(s["rate"],raw_grid),0.),
+                        "cache_precision":compare(s["cache_precision"]["expected"],msd_interpolate(s["rate"],raw_cache),0.)} for s in out["msd"]]
+                    diagnostic["full_exact"]=all(s["full_precision"]["max_abs_error"]==0 for s in diagnostic["msd"])
+                    diagnostic["cache_exact"]=all(s["cache_precision"]["max_abs_error"]==0 for s in diagnostic["msd"])
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError,subprocess.SubprocessError) as exc:
+                    diagnostic["reason"]=str(exc)
+                out["raw_timing_msd_diagnostic"]=diagnostic
             if digest(source.read_bytes())!=c["source_sha256"]:raise ValueError("Source changed during audit")
             out["status"]="compared"
         except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError,subprocess.SubprocessError) as exc:
@@ -194,10 +216,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest="cmd",required=True)
     a=sub.add_parser("prepare");a.add_argument("--previous-folder",type=Path,required=True);a.add_argument("--baseline-report",type=Path,required=True);a.add_argument("--folder",type=Path,required=True)
     a=sub.add_parser("retry");a.add_argument("--previous-folder",type=Path,required=True);a.add_argument("--folder",type=Path,required=True)
-    a=sub.add_parser("audit");a.add_argument("--folder",type=Path,required=True);a.add_argument("--engine",type=Path,default=DEFAULT_ENGINE);a.add_argument("--output",type=Path,required=True)
+    a=sub.add_parser("audit");a.add_argument("--folder",type=Path,required=True);a.add_argument("--engine",type=Path,default=DEFAULT_ENGINE);a.add_argument("--output",type=Path,required=True);a.add_argument("--diagnose-msd",action="store_true")
     a=p.parse_args()
     if a.cmd=="prepare":prepare(a.previous_folder,a.baseline_report,a.folder);return 0
     if a.cmd=="retry":retry(a.previous_folder,a.folder);return 0
-    return run(a.folder,a.engine.resolve(strict=True),a.output)
+    return run(a.folder,a.engine.resolve(strict=True),a.output,diagnose_msd=a.diagnose_msd)
 
 if __name__=="__main__":raise SystemExit(main())

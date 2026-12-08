@@ -43,7 +43,8 @@ def counterfactual(scores,selected,chart_key,rate,goal,values):
                   "pb":True,"values":values}
     if any(s["score_key"]==hypothetical["score_key"] for s in scores):raise ValueError("Synthetic score key collision")
     group.append(hypothetical)
-    replacement=select_chart(group);trial=dict(selected);trial[chart_key]=replacement
+    # A tied target may have invariant rating but uncertain selection identity.
+    replacement=select_chart(group,strict_identity=True);trial=dict(selected);trial[chart_key]=replacement
     before=ratings(selected);after=ratings(trial)
     delta={k:after[k]-before[k] for k in SKILLS}
     return {"status":"projected","selected":any(s is hypothetical for s in replacement),

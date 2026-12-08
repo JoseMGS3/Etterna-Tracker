@@ -21,7 +21,13 @@ class RatingTests(unittest.TestCase):
         a["pb"]=False
         self.assertEqual({s["score_key"] for s in select_chart([cc,a])},set())
         with self.assertRaises(ValueError):select_chart([cc,dict(a,pb=True)])
-        with self.assertRaises(NotImplementedError):select_chart([a|{"pb":True},b|{"values":a["values"]},c|{"values":a["values"]}])
+        tied=[a|{"pb":True},b|{"values":a["values"]},c|{"values":a["values"]}]
+        diag=[]
+        self.assertEqual(len(select_chart(tied,diagnostics=diag)),2)
+        self.assertTrue(diag[0]["equivalent"])
+        with self.assertRaises(NotImplementedError):select_chart(tied,strict_identity=True)
+        tied[2]=dict(tied[2],values=dict(tied[2]["values"],Stream=21.))
+        with self.assertRaises(NotImplementedError):select_chart(tied)
 
     def test_float_grid_and_overall(self):
         self.assertAlmostEqual(aggregate_skill([]),.0105,places=7)
@@ -98,3 +104,17 @@ class RatingTests(unittest.TestCase):
             self.assertEqual(snap["cases"],[])
             self.assertIn("local cases = {}",(folder/"actor.lua").read_text())
             self.assertEqual((root/"Save/m.tsv").read_bytes(),raw)
+
+    def test_cutoff_contribution_not_just_overall(self):
+        from scripts.native_mina_rating import select_all
+        a=score("a",1.,.95,30.)
+        b=score("b",1.1,.95,20.)
+        c=score("c",1.2,.95,20.)
+        d=dict(c,values=dict(c["values"],Stream=19.))
+        diagnostics=[]
+        with self.assertRaises(NotImplementedError):select_all([a,b,d],diagnostics=diagnostics)
+        self.assertEqual(diagnostics[0]["kind"],"top-two Overall SSR cutoff")
+        self.assertFalse(diagnostics[0]["equivalent"])
+        self.assertEqual(diagnostics[-1]["kind"],"blocked_chart")
+        self.assertEqual(len(select_all([a,b,c])["X1"]),2)
+        self.assertEqual(ratings(select_all([a,b,c])),ratings(select_all([c,a,b])))

@@ -421,3 +421,33 @@ GUID and verify the new song-selection snapshot against it. Preserve
 the exact original matrix TSV hash, token, root and lift setting.
 The rating-only manifest records matrix_profile_binding. No new matrix
 export or engine build is needed; rerun the same prepare-rating command.
+
+### 6O.4–6O.5 live results and invariant tie diagnostics
+
+The user supplied matrix for token 0e7895d987ee4a93829fa1d73b095309:
+2400/2400 exact SSR vectors (19200 values), all 24 source geometries
+and serialized rows exact. MSD cache representation 374/384 exact;
+22/24 charts fully match. Two unresolved charts:
+X6115611993f682e7df5341c723585ae0e8829d68 (SM, 5 rates, max .12000274658203125)
+and Xacd718816d6acf5c2a0de89d21f4b397903c93a9 (OSU, 5 rates, max .07999992370605469).
+Original strict matrix acceptance is false. The optional --diagnose-msd
+runs the independent unrounded simfile timing hypothesis only on charts
+not matching either coherent MSD representation. It reports geometry
+and raw/cache-truncated MSD comparison separately, never promotes it.
+No native cache, profile or simfile writes. No new game export.
+
+The subsequent active-profile capture succeeded (3597 scores) but
+selection rejected an Overall SSR tie at the top-two cutoff. The new
+selection accepts a cutoff tie only if all possible tied candidates
+contribute the same exact seven-axis vector or all contribute nothing
+under the existing selection rules. Non-CC PB accuracy ties are
+equivalent only if their eligibility and eligible Overall rank match
+when none is the overall PB. Canonical representatives are not evidence
+of native score identity. Unequal contributions still fail closed.
+Report all blocked charts and tie diagnostics without score keys, and
+include expected profile rating even on selection failure. Gain target
+selection remains strict about identity; strict full matrix and rating
+gates are unchanged. Reuse the existing rating-only export.
+
+    python scripts/native_mina_rating.py --folder pruebasgpt/mina-6o4-fixed --rating-folder pruebasgpt/mina-6o5-profile --output pruebasgpt/mina-6o5-ties.json
+    python scripts/native_mina_matrix.py audit --folder pruebasgpt/mina-6o4-fixed --diagnose-msd --output pruebasgpt/mina-6o4-diagnostics.json

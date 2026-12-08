@@ -47,10 +47,18 @@ def aggregate_skill(values):
 def eligible(s):
     return s is not None and s["calc_version"]==527 and s["valid"] and not s["failed"]
 
-def select_chart(scores):
-    """Use native observed overall PB identity; derive nocc PB where unique.
-    Reject order-dependent nocc or top cutoff instead of inventing ties.
+def select_chart(scores,*,diagnostics=None,strict_identity=False):
+    """Accept only ties invariant in their final rating contributions.
+    The representative is not a claim of native TopScore identity.
     """
+    def note(kind,items,equivalent):
+        if diagnostics is not None:
+            diagnostics.append({"chart_key":items[0]["chart_key"],"kind":kind,
+                "equivalent":equivalent,"candidates":[{"rate":s["rate"],"goal":s["goal"],
+                "pb":s["pb"],"no_cc":s["no_cc"],"eligible":eligible(s),
+                "values":s["values"]} for s in items]})
+        if not equivalent or strict_identity:
+            raise NotImplementedError("Ambiguous "+kind)
     by_rate=defaultdict(list)
     for s in scores:by_rate[rate_key(s["rate"])].append(s)
     slots=[]
@@ -62,23 +70,45 @@ def select_chart(scores):
             high=max(s["goal"] for s in nc);top=[s for s in nc if s["goal"]==high]
             if pb["no_cc"]:nc=pb
             elif len(top)==1:nc=top[0]
-            else:raise NotImplementedError("Ambiguous equal-accuracy non-CC PB")
+            else:
+                # These candidates are all non-overall-PBs. Their only
+                # possible influence is eligibility and Overall rank.
+                equivalent=len({(eligible(s),s["values"]["Overall"] if eligible(s) else None) for s in top})==1
+                note("equal-accuracy non-CC PB",top,equivalent)
+                nc=min(top,key=lambda s:s["score_key"])
         else:nc=None
         slots.append((pb,nc))
     candidates=[nc for pb,nc in slots if eligible(nc)]
     if len(candidates)<2:candidates.extend(pb for pb,nc in slots if eligible(pb) and not pb["no_cc"])
-    ordered=sorted(candidates,key=lambda s:-s["values"]["Overall"])
+    ordered=sorted(candidates,key=lambda s:(-s["values"]["Overall"],rate_key(s["rate"]),s["score_key"]))
     if len(ordered)>2 and ordered[1]["values"]["Overall"]==ordered[2]["values"]["Overall"]:
-        raise NotImplementedError("Ambiguous top-two Overall SSR cutoff")
+        cutoff=ordered[1]["values"]["Overall"]
+        tied=[s for s in ordered if s["values"]["Overall"]==cutoff]
+        # SortTopSSRPtrs aggregates only eligible non-CC overall PBs.
+        # The candidate may be a non-PB or a CC fallback, in which
+        # case selecting it contributes nothing. Otherwise all seven
+        # axis values must match exactly, not just Overall.
+        contribution_ids={pb["score_key"] for pb,nc in slots if pb["no_cc"] and eligible(pb)}
+        signatures={tuple(s["values"][k] for k in AXES) if s["score_key"] in contribution_ids else None for s in tied}
+        note("top-two Overall SSR cutoff",tied,len(signatures)==1)
     selected={s["score_key"] for s in ordered[:2]}
     return [pb for pb,nc in slots if pb["score_key"] in selected and pb["no_cc"] and eligible(pb)]
 
-def select_all(scores):
+def select_all(scores,*,diagnostics=None):
     by_chart=defaultdict(list);seen=set()
     for s in scores:
         if s["score_key"] in seen:raise ValueError("Duplicate score")
         seen.add(s["score_key"]);by_chart[s["chart_key"]].append(s)
-    return {k:select_chart(v) for k,v in by_chart.items()}
+    selected={};blocked=[]
+    for k,v in by_chart.items():
+        try:selected[k]=select_chart(v,diagnostics=diagnostics)
+        except (ValueError,NotImplementedError) as exc:
+            if diagnostics is None:raise
+            blocked.append({"chart_key":k,"reason":str(exc)})
+    if blocked:
+        diagnostics.extend(dict(x,kind="blocked_chart",equivalent=False) for x in blocked)
+        raise NotImplementedError(f"{len(blocked)} chart(s) have unresolved score selection; see selection_diagnostics")
+    return selected
 
 def ratings(selected):
     pool=[s for group in selected.values() for s in group]
@@ -169,8 +199,10 @@ def audit(folder,rating_folder=None):
         if report["snapshot"]["status"]!="ok" or not scores or not metadata.get("profile_guid") or not metadata.get("live_ratings"):
             raise ValueError(report["snapshot"].get("reason","Missing live profile rating or score inventory"))
         if metadata.get("osu_lifts") is not False:raise ValueError("Unexpected lift setting")
-        selected=select_all(scores);actual=ratings(selected)
         expected=metadata["live_ratings"]
+        report.update(scores=len(scores),charts=len({s["chart_key"] for s in scores}),
+                      expected=expected,selection_diagnostics=[])
+        selected=select_all(scores,diagnostics=report["selection_diagnostics"]);actual=ratings(selected)
         delta={k:actual[k]-expected[k] for k in SKILLS}
         report.update(scores=len(scores),charts=len(selected),selected_scores=sum(map(len,selected.values())),
                       expected=expected,actual=actual,delta=delta,max_abs_error=max(map(abs,delta.values())),
