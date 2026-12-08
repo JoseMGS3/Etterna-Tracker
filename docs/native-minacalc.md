@@ -934,3 +934,44 @@ remains because its accessor semantics differ. Preferences.ini is
 still observed for concurrent changes. The exact user's score
 contents are not available; the new audit will determine whether
 the failure was a normal omitted block or a partial vector.
+
+### 6O.8.4 — real saved-profile baseline acceptance
+
+User-provided mina-6o8-gain-baseline-v6.json was inspected directly.
+SHA-256 of uploaded bytes:
+`62561a2e0fe236e506a947693f5629004a77ffc39bdb0875e13fecc71b90792a`.
+Report passed=true, production_rating_changed=false.
+Engine SHA-256 matches prior accepted binary
+`9b8ae618391c9247411cfbd12dc55a9c6aee3f0644f5f3f7015b7eb48a25ca28`.
+Saved profile SHA-256
+`a4f11d1300d315fa34e0252f687e7764e55567e0375ef415f4b837d895b77079`.
+Repository head when checked: 074b64c6c5056efcacb0859202b8476104947f02;
+the report itself does not bind a source revision.
+
+All eight reconstructed ratings equal saved GeneralData at its
+six-decimal precision. Overall 26.42549705505371 vs 26.425497,
+maximum absolute error 4.975585952138317e-7 (Stamina), tolerance 1e-4.
+3719 saved scores; 3611 within current installed 4K cache membership;
+108 excluded from that membership, including one documented desktop
+non-4K omission. 75 empty SSR vectors were reconstructed as native
+loader defaults; 57 failed, 70 invalid, 24 other-version, zero eligible
+under current selection rules (counts overlap). The previously
+blocking ScoreKey appears in the defaulted sample. Four invalid UTF-8
+bytes recovered in memory, with no rating-relevant replacement
+characters under the gate. Two top-two selection variants yielded
+invariant ratings; zero equivalent overall-PB ties. Normalized
+PB accuracy field is SSRNormPercent, regardless of display sorting.
+
+Accept the saved-profile baseline checkpoint only. No independent
+proof of live PB identity, no direct full-precision live comparison
+for this newer profile, no new SSR projections in this report. The
+full Library Analysis and actual desktop SSR Gain recommendation
+audit remain pending. The native primary-engine promotion remains
+gated on integration and validation.
+
+CI on 074b64c: Phase 1 run 48169391010 and native Phase 6O run
+48169390981 failed on the same synthetic null-vector test, due to
+struct.pack raising struct.error for None before validation.
+This commit validates numeric saved inputs before Float32 conversion
+and retains the existing bounds and diagnostic rejection, without
+changing valid-input rating math. New CI must confirm the fix.

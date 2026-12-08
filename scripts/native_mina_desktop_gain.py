@@ -69,7 +69,12 @@ def reconstruct(scores,installed):
         defaulted=not s.stored_ssrs
         if defaulted:values={k:0. for k in SKILLS}
         else:
-            try:values=numbers({k:f32(s.stored_ssrs[k]) for k in SKILLS})
+            try:
+                # Validate saved values before Float32 conversion: struct.pack
+                # raises struct.error on None, not TypeError.
+                raw=numbers({k:s.stored_ssrs[k] for k in SKILLS})
+                if any(v>100 for v in raw.values()):raise ValueError("Saved SSR exceeds native rating bounds")
+                values=numbers({k:f32(v) for k,v in raw.items()})
             except (KeyError,TypeError,ValueError,OverflowError) as exc:
                 missing=[k for k in SKILLS if k not in s.stored_ssrs or s.stored_ssrs[k] is None]
                 raise ValueError("Incomplete saved SSR vector: "+s.score_key+
