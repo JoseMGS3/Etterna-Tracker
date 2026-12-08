@@ -89,3 +89,17 @@ class PerfTests(unittest.TestCase):
                 self.assertEqual(b.request(DEFAULT_ENGINE,cmds)[1:],ref)
                 self.assertEqual(b.summary()["hits"],3)
                 self.assertEqual(b.summary()["misses"],0)
+
+    def test_specific_counterfactual_paths(self):
+        scores=[score("a",1.,.94,30.),score("b",1.1,.94,25.)]
+        variants=selection_variants(scores);prepared=PreparedGain(scores,variants)
+        for rate,goal,value,status,selected in [(1.,.98,40.,"projected",True),
+            (1.,.94,40.,"not_pb_improvement",None),(1.2,.98,10.,"projected",False)]:
+            args=(scores,variants[0],"X1",rate,goal,{k:value for k in SKILLS})
+            a=counterfactual(*args,variants=variants)
+            b=counterfactual(*args,variants=variants,prepared=prepared)
+            self.assertEqual(a,b);self.assertEqual(b["status"],status)
+            self.assertEqual(b.get("selected"),selected)
+        for prep in (None,prepared):
+            with self.assertRaisesRegex(NotImplementedError,"Ambiguous top-two"):
+                counterfactual(scores,variants[0],"X1",1.2,.98,{k:25. for k in SKILLS},variants=variants,prepared=prep)

@@ -181,7 +181,9 @@ class PreparedGain:
         if vector in self.memo:
             self.stats["axis_hits"]+=1;self.memo.move_to_end(vector);return self.memo[vector]
         self.stats["axis_calculations"]+=1
+        start=time.perf_counter()
         value=aggregate_skill(vector)
+        self.stats["axis_seconds"]+=time.perf_counter()-start
         if len(vector)<=500000:
             while self.memo and (self.memo_values+len(vector)>500000 or len(self.memo)>=256):
                 old,_=self.memo.popitem(last=False);self.memo_values-=len(old)

@@ -86,10 +86,13 @@ def edge_cases(folder,rating_folder,matrix_report):
             a=evaluate(None);b=evaluate(prepared)
             rows.append({"chart_key":key,"rate":ssr["rate"],"goal":ssr["goal"],"kind":kind,
                          "status":a["status"],"selected":a.get("selected"),"exact":a==b})
+    coverage={"replacement_projected":sum(r["kind"]=="replacement" and r["status"]=="projected" for r in rows),
+              "no_improvement_rejected":sum(r["kind"]=="no_improvement" and r["status"]=="not_pb_improvement" for r in rows),
+              "nonselected":sum(r["selected"] is False for r in rows),
+              "ambiguous_or_invalid_rejected":sum(r["status"]=="rejected" for r in rows)}
     return {"rows":rows,"coverage":dict(Counter(r["kind"] for r in rows)),
-            "status":dict(Counter(r["status"] for r in rows)),
-            "nonselected":sum(r["selected"] is False for r in rows),
-            "passed":bool(rows) and all(r["exact"] for r in rows),
+            "status":dict(Counter(r["status"] for r in rows)),"observed_paths":coverage,
+            "passed":all(r["exact"] for r in rows) and coverage["replacement_projected"]>0 and coverage["no_improvement_rejected"]>0,
             "rating_cache":dict(prepared.stats)}
 
 def run(a):
@@ -145,6 +148,9 @@ def run(a):
         print("6O.7: existing PB scenarios",flush=True)
         edge,et=measure(lambda:edge_cases(folder,rf,reference["matrix"]),a.trace_memory)
         report["edge_cases"]={**edge,**et}
+        reference_run=report["runs"]["uncached"]
+        report["speedup"]={name:{part:reference_run[part]["wall_seconds"]/run[part]["wall_seconds"]
+                                  for part in ("matrix","gain")} for name,run in report["runs"].items() if name!="uncached"}
         report["passed"]=report["cache_reuse"]["passed"] and edge["passed"] and digest(engine.read_bytes())==h
     except (OSError,ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError,sqlite3.Error,subprocess.SubprocessError) as exc:
         report["reason"]=str(exc)

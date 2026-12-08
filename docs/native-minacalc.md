@@ -580,3 +580,12 @@ batch/cache exactness tests. Live Windows performance is pending.
 
 Inspect benchmark.json; other output files and SQLite remain local.
 No production migration. No additional native export required.
+
+Benchmark acceptance additionally requires at least one observed projected
+replacement of an existing rate PB and one observed no-improvement
+rejection, with exact optimized/reference outcomes for all sampled paths.
+Nonselection and ambiguous target rejection are explicitly asserted in
+synthetic tests; live-profile coverage is reported separately and is not
+assumed. The report includes cold/warm wall-time speedup ratios and
+prepared axis calculation time. No minimum speedup is asserted before
+measurement on the user's machine.
