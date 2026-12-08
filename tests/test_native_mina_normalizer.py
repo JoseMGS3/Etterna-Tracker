@@ -277,3 +277,24 @@ class NativeNormalizerTests(unittest.TestCase):
         base={"token":"t","engine_sha256":"h","osu_lifts":False,"rows":[case]}
         self.assertTrue(baseline_check(base,base)["passed"])
         self.assertEqual(baseline_check(dict(base,rows=[]),base)["regressions"],["a"])
+
+    def test_osu_timing_clamps_and_overwrites_before_validation(self):
+        from scripts.native_mina_normalizer import osu_effective_bpms,osu_bpm_timing
+        self.assertEqual(osu_effective_bpms({"TimingPoints":["-100,-50","-50,500","0,-50"]}),((0,60.),))
+        self.assertEqual(osu_effective_bpms({"TimingPoints":["-100,500","-50,250","0,500"]}),((0,120.),))
+        self.assertEqual(osu_effective_bpms({"TimingPoints":["-100,500","-100,250","0,400"]}),((0,150.),))
+        with self.assertRaises(NotImplementedError):
+            osu_effective_bpms({"TimingPoints":["0,500","1000,500","1000,-50"]})
+        with self.assertRaises(NotImplementedError):
+            osu_effective_bpms({"TimingPoints":["0,-50"]})
+        self.assertEqual(osu_bpm_timing({"TimingPoints":["0,500","1000,250","1001,500"]}).bps,{0:2.})
+        self.assertEqual(osu_bpm_timing({"TimingPoints":["0,500","1000,250","1001,300"]}).bps,{0:2.,96:div(200.,60.)})
+
+    def test_osu_ignores_other_objects_and_nonowner_timing(self):
+        header="osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);first=root/"a.osu";chart=root/"b.osu"
+            first.write_text(header+"0,500\n[HitObjects]\n64,192,1000,1,0\n")
+            chart.write_text(header+"0,-50\n[HitObjects]\n64,192,500,2,0\n64,192,1000,1,0\n192,192,1250,1,0\n")
+            self.assertEqual(normalize(chart,None,emulate_cache=True)["raw_rows"],[[0,1,1.],[24,2,1.25]])
+            with self.assertRaises(NotImplementedError):normalize(chart,None)

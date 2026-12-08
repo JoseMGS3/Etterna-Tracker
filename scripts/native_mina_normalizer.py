@@ -6,12 +6,13 @@ NotesLoaderSM/SSC/OSU.cpp. No Ethan timing, no rating/cache writes.
 Fail closed on unsupported syntax instead of emitting approximate rows.
 """
 from bisect import bisect_right
+from itertools import groupby, permutations
 import math
 from pathlib import Path
 import re
 import struct
 
-POLICY="native-simfile-527-v6"
+POLICY="native-simfile-527-v7"
 MAX_ROWS=250000
 MAX_ROW=48*100000
 MAX_BYTES=32*1024*1024
@@ -342,34 +343,63 @@ def osu_sections(text):
 def osu_fields(sections,key):
     return dict(tuple(map(str.strip,l.split(":",1))) for l in sections.get(key,[]) if ":" in l)
 
-def osu_bpm_timing(sections):
-    # std::map orders raw keys; std::sort only compares integer offsets.
-    # Equal offsets with distinct effective BPM are ambiguous across builds.
+def osu_effective_bpms(sections):
+    """SetTimingData: order by original integer offset, then clamp and
+    overwrite. std::sort does not specify tie order. Explore only bounded
+    distinct tie permutations and accept if the final result is invariant.
+    """
     tp=[]
     for line in sorted(set(sections.get("TimingPoints",[]))):
         v=line.split(",");tp.append((stoi(v[0]),f32(float(v[1]))))
     tp.sort(key=lambda x:x[0])
-    last=None;bpms={}
-    for offset,period in tp:
-        if period>0:last=div(60000.,period);bpm=last
-        elif last is not None and period<0:bpm=mul(last,abs(div(period,100.)))
-        else:raise NotImplementedError("Unsupported osu timing period")
-        if bpm<=0 or bpm>9999999:raise NotImplementedError("Extreme osu BPM")
-        offset=max(0,offset)
-        if offset in bpms and bpms[offset]!=bpm:
-            # Distinct original offsets that clamp to zero are ordered, but
-            # ties in std::sort are not guaranteed; cache timing can resolve.
-            raise NotImplementedError("Conflicting osu timing at same offset")
-        bpms[offset]=bpm
-    timing=Timing([(0.,next(iter(bpms.values()),120.))])
-    for ms,bpm in bpms.items():
+    # (last positive BPM, immutable list of effective offset/BPM pairs).
+    states={(0.,())}
+    for offset,group in groupby(tp,key=lambda x:x[0]):
+        periods=tuple(v for _,v in group)
+        if len(set(periods))==1:
+            orders=[periods]
+        elif len(periods)<=6:
+            orders=set(permutations(periods))
+        else:raise NotImplementedError("Too many tied osu timing points")
+        next_states=set()
+        for last,history in states:
+            for order in orders:
+                positive=last
+                for period in order:
+                    if period>0:positive=div(60000.,period);bpm=positive
+                    else:bpm=mul(positive,abs(div(period,100.)))
+                ms=max(0,offset)
+                # Intermediate zero BPMs at clamped/repeated offsets are
+                # overwritten in the original vector before AddSegment.
+                entries=history[:-1] if history and history[-1][0]==ms else history
+                next_states.add((positive,entries+((ms,bpm),)))
+                if len(next_states)>256:raise NotImplementedError("Order-dependent osu timing points")
+        states=next_states
+    alternatives={history for _,history in states}
+    if len(alternatives)!=1:raise NotImplementedError("Order-dependent osu timing points at same offset")
+    bpms=next(iter(alternatives))
+    if any(not 0<v<=9999999 for _,v in bpms):
+        raise NotImplementedError("Effective zero or extreme osu BPM")
+    return bpms
+
+
+def osu_bpm_timing(sections):
+    bpms=osu_effective_bpms(sections)
+    timing=Timing([(0.,bpms[0][1] if bpms else 120.)])
+    for ms,bpm in bpms:
         r=osu_ms_row(ms,timing)
         if r==0:continue
         bps=div(bpm,60.)
         last_row=next(reversed(timing.bps))
         if r<last_row:raise NotImplementedError("Nonmonotonic osu BPM rows")
-        if r==last_row and timing.bps[r]!=bps:raise NotImplementedError("Conflicting osu BPM rows")
-        if abs(sub(bps,timing.bps[last_row]))>1e-6:timing.bps[r]=bps
+        # TimingData::AddSegment indefinite segment replacement at the
+        # final row, including removal when equal to preceding segment.
+        if r==last_row:
+            if abs(sub(bps,timing.bps[r]))<=1e-6:continue
+            previous=list(timing.bps)[-2]
+            if abs(sub(bps,timing.bps[previous]))<=1e-6:del timing.bps[r]
+            else:timing.bps[r]=bps
+        elif abs(sub(bps,timing.bps[last_row]))>1e-6:timing.bps[r]=bps
     return timing
 
 def osu_ms_row(ms,timing):
@@ -416,24 +446,27 @@ def osu(text,path,*,timing_override=None,use_lifts=False,emulate_cache=False):
     # refuse ambiguous filename folds and mixed loader formats.
     snapshots={}
     if timing_override is None:
-        timing=osu_bpm_timing(sections)
         siblings=[p for p in path.parent.iterdir() if p.is_file() and p.suffix.lower()==".osu"]
-        candidates={path:timing}
+        candidates={path:sections}
         for sibling in siblings:
             if sibling==path:continue
             if sibling.stat().st_size>MAX_BYTES:raise ValueError("Sibling simfile too large")
             raw=sibling.read_bytes();snapshots[sibling]=raw
             other=osu_sections(raw.decode("utf-8-sig"))
-            if other:candidates[sibling]=osu_bpm_timing(other)
-        if any(other.bps!=timing.bps for other in candidates.values()):
-            equivalent=emulate_cache and all(cache_roundtrip(other,decimals=3).bps==cache_roundtrip(timing,decimals=3).bps for other in candidates.values())
-            if not equivalent:
-                names=[p.name.lower() for p in siblings]
-                if (not emulate_cache or not all(p.name.isascii() and not p.is_symlink() for p in siblings)
-                    or len(names)!=len(set(names)) or any(p.is_file() and p.suffix.lower() in (".sm",".ssc") for p in path.parent.iterdir())):
+            if other:candidates[sibling]=other
+        names=[p.name.lower() for p in siblings]
+        ordered=(emulate_cache and all(p.name.isascii() and not p.is_symlink() for p in siblings)
+                 and len(names)==len(set(names)) and not any(p.is_file() and p.suffix.lower() in (".sm",".ssc") for p in path.parent.iterdir()))
+        if ordered:
+            # Non-owner files do not construct song timing in LoadFromDir.
+            first=min(candidates,key=lambda p:p.name.lower())
+            timing=osu_bpm_timing(candidates[first])
+        else:
+            timing=osu_bpm_timing(sections)
+            for other in candidates.values():
+                candidate=osu_bpm_timing(other)
+                if candidate.bps!=timing.bps and (not emulate_cache or cache_roundtrip(candidate,decimals=3).bps!=cache_roundtrip(timing,decimals=3).bps):
                     raise NotImplementedError("Ambiguous shared osu timing; compare cache timing separately")
-                first=min(candidates,key=lambda p:p.name.lower())
-                timing=candidates[first]
     else:
         timing=timing_override
     # Cached-load OSU note parsing maps milliseconds using the reloaded
@@ -442,10 +475,11 @@ def osu(text,path,*,timing_override=None,use_lifts=False,emulate_cache=False):
     taps=[];holds=[]
     for line in sorted(set(sections.get("HitObjects",[]))):
         v=line.split(",");x=stoi(v[0]);ms=stoi(v[2]);kind=stoi(v[3])
+        # Native loader ignores objects other than exact type 128 or bit 1.
+        if kind!=128 and not kind&1:continue
         if not 0<=x<512:raise ValueError("Invalid osu lane")
         if kind==128:holds.append((ms,stoi(v[5]),x//128))
-        elif kind&1:taps.append((ms,x//128))
-        else:raise NotImplementedError("Unsupported osu object")
+        else:taps.append((ms,x//128))
     if not taps and not holds:raise ValueError("No osu notes")
     first=min([t for t,_ in taps]+[s for s,_,_ in holds])
     timing.offset=div(f32(-first),1000.)
