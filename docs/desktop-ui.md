@@ -828,3 +828,31 @@ Personal model is derived read-only from the last published profile on demand. S
 Charts' Library validation and Personal Performance Model are visible only with Debug mode; Library Analysis remains visible. Recommended offers Skill Training and Improve PB; no Practice or community data. One selected exact grid rate (0.70–2.00x). Native difficulty uses the existing native MSD inventory (1x published fallback); Dan uses current successful cached verdicts and exact source hashes. Training filters by dominant native skill or single-family/primary tile/Hybrid primary chart difficulty. Comfortable, progressive and challenge bounds relative to personal anchor: native [-1.5,-.5], [.1,1.2], [1.25,2] MSD; Dan [-1.5,-1], [.1,.5], [.75,1] Raw. Both endpoints inclusive, gaps intentional. Sort by distance to band midpoint; no invented accuracy if model cell is sparse or outside observed range. Hybrid primary training is heuristic only, no accuracy estimate; Hybrid PB excluded until side-specific parity. PB requires linked current source hash, an empirical same-band median at candidate difficulty, and valid history. Same rate: median beats best observed comparable Wife/side accuracy by >=0.5 percentage points. Higher rate: no linked score at target on the chart key, lower rate 0.05–0.15x below with prior comparable accuracy >=96% Native Wife3 J4, >=98% Regular/primary Rice tile ScoreV1, or >=97% LN ScoreV2; target median >=95% for all. These initial heuristic thresholds are not calibrated predictions. Rank by estimated margin, evidence support and age, then stable ID. Max 200 unique ChartKeys, 20/page, no ratings/engine writes. Filters and on-demand refresh; library analysis does not automatically expand. No SSR/Dan gain forecasts yet. Future 6N.14 holdout and 6N.15 performance validation remain needed.
 
 Recommended rate intervals: inclusive 0.70–2.00x endpoints at 0.05x increments; default 0.95–1.05x in the UI; legacy single-rate API requests still work. Same-rate PB requires a matching existing score at each candidate rate. Higher rate uses the selected target interval AND a relative increase interval bounded to +0.05–0.15x (default full range), with metric-specific previous accuracy (Native 96%, ScoreV1 98%, ScoreV2 97%) and >=95% target criteria. Rank across the whole interval before global ChartKey deduplication, cap and pagination. Ties prefer closeness to 1x, then lower rate. The native MSD grid is parsed once per chart and Dan cache is read once per request; missing rates are not computed automatically. Available-rate count describes inventory/cache coverage, not complete chart coverage at those rates.
+
+### Dan Simulation — release evidence and plot interaction
+
+The display worker previously printed release_time minus tail_time even
+for an initialized/unverified timestamp of zero. Examples: -64023 ms
+and -128797.27 ms on missed holds. The exact pinned upstream source could
+not be retrieved remotely during this investigation; no universal zero
+sentinel assumption is made. The display-only Python adapter checks the
+reported timestamp against a physical key-up on the same lane in the
+same song clock (rate/global-offset conversion identical to the trace
+worker), rejecting timestamps preceding the possible head window or
+without a matching input within 1e-6 ms. This corroborates the timestamp
+of the simulator association, not independent proof of note ownership.
+A genuine zero can be displayed if supported. Unverified release offsets
+are hidden with an explicit reason; debug shows the raw timestamp.
+Scored head/tail offsets, published counts, replay scoring and ratings
+are unchanged. No calculation namespace change.
+
+Dan plot now supports Clear selection, click-to-clear, and Escape while
+the plot has focus; Reset still resets filters as well. Cancel/lost
+pointer capture removes transient drag state. Canvas backing resolution
+tracks actual CSS dimensions and device pixel ratio, with a bounded
+8 Mi-pixel/4096-axis buffer, pixel-aligned markers and unchanged SVG
+geometry. Resize/DPI changes trigger redraw. No native plot changes.
+Synthetic tests cover the reported zero-timestamp cases, genuine zero,
+early/late releases, wrong lane, missing release, clock conversion,
+selection semantics and physical pixel geometry. User replay and
+visual WebView validation remain pending.

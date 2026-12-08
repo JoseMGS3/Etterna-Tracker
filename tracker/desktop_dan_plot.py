@@ -3,6 +3,7 @@
 Strict ordinary source path only. Never infer note positions from aggregate
 counts, never replace published ratings, and refuse unmatched reconstructions.
 """
+from bisect import bisect_left
 import json
 import math
 from pathlib import Path
@@ -44,6 +45,45 @@ def validate_trace(trace,request,expected):
     if actual!=counts or len(seen)!=total:raise ValueError("Dan trace coverage differs")
     return trace
 
+# Only used by the display trace. A simulator timestamp is not necessarily
+# an observed input (for example an initialized zero on a missed head).
+# Do not infer a release from the nearest key-up or from the scored offset.
+RELEASE_EPSILON_MS=1e-6
+
+def release_evidence(request,trace):
+    """Annotate the reference's association with physical key-up evidence.
+
+    Use the same song clock conversion as desktop-dan-plot.mjs. Keep raw
+    release_time, judgments and scored offsets unchanged. Accept a genuine
+    timestamp of zero if it is supported by a matching key-up and note
+    timing. An unmatched/implausibly early timestamp is not an offset.
+    """
+    releases=[[] for _ in range(4)]
+    for event in request["events"]:
+        if not event["is_press"]:
+            releases[event["column"]].append(
+                (event["song_seconds"]+request["global_offset"]*request["rate"])*1000)
+    for times in releases:times.sort()
+    # The reference windows are already in song-clock milliseconds.
+    window=(trace.get("windows") or {}).get("miss")
+    if type(window) not in (int,float) or not math.isfinite(window) or window<0:window=0.
+    out=[]
+    for e in trace["events"]:
+        lane,start,tail=request["notes"][e["index"]]
+        raw=e.get("release_time")
+        status="not_applicable" if tail is None else "unavailable"
+        offset=None
+        if tail is not None and raw is not None:
+            if raw<start-window-RELEASE_EPSILON_MS:status="before_head"
+            else:
+                times=releases[lane]
+                i=bisect_left(times,raw-RELEASE_EPSILON_MS)
+                if i<len(times) and abs(times[i]-raw)<=RELEASE_EPSILON_MS:
+                    status="matched";offset=raw-tail
+                else:status="unmatched"
+        out.append(dict(e,release_evidence=status,recorded_release_offset=offset))
+    return out
+
 def detail(root,play,side,upstream):
     if side not in ("rc","ln"):raise ValueError("Invalid Dan side")
     expected=(play.get("side_judgments") or {}).get(side)
@@ -81,7 +121,7 @@ def detail(root,play,side,upstream):
     if file_hash(path)!=sha or file_hash(Path(chart["path"]))!=chart["file_sha256"]:raise ValueError("Replay or chart changed during trace")
     # Plot by chart song-clock milliseconds, preserving negative origins.
     events=[]
-    for e in trace["events"]:
+    for e in release_evidence(request,trace):
         n=geometry.notes[e["index"]]
         events.append({**e,"lane":n[0],"start_ms":n[1],"end_ms":n[2]})
     events.sort(key=lambda e:(e["note_time"],e["lane"],e["index"]))
