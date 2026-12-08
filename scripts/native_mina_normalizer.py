@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import struct
 
-POLICY="native-simfile-527-v9"
+POLICY="native-simfile-527-v10-rc1"
 MAX_ROWS=250000
 MAX_ROW=48*100000
 MAX_BYTES=32*1024*1024
@@ -506,6 +506,34 @@ def osu(text,path,*,timing_override=None,use_lifts=False,emulate_cache=False):
     if any(s.read_bytes()!=raw for s,raw in snapshots.items()):
         raise ValueError("Sibling source changed")
     return out,timing
+
+def source_ordinals(path):
+    """Enumerate 4K variants using the same ordinals as sm_ssc.
+    Matching geometry is evidence, not a derivation of the ChartKey.
+    """
+    path=Path(path)
+    if path.stat().st_size>MAX_BYTES:raise ValueError("Simfile too large")
+    text=path.read_bytes().decode("utf-8-sig")
+    fmt=path.suffix.lower()
+    if fmt==".osu":
+        sections=osu_sections(text)
+        if stoi(osu_fields(sections,"General").get("Mode","0"))==3 and stoi(osu_fields(sections,"Difficulty").get("CircleSize","0"))==4:
+            return [None]
+        return []
+    items=tags(re.sub(r"(?m)^\s*//[^\n]*","",text))
+    if fmt==".sm":
+        blocks=[v for k,v in items if k=="NOTES"]
+        result=[i for i,v in enumerate(blocks) if v.split(":",1)[0].strip().lower()=="dance-single"]
+    elif fmt==".ssc":
+        blocks=[]
+        for k,v in items:
+            if k=="NOTEDATA":blocks.append([])
+            elif blocks:blocks[-1].append((k,v))
+        result=[i for i,b in enumerate(blocks) if any(k=="STEPSTYPE" and v.lower()=="dance-single" for k,v in b)]
+    else:raise NotImplementedError("Unknown source format")
+    if len(result)>128:raise NotImplementedError("Too many source variants for diagnostic")
+    return result
+
 
 def source_features(path):
     """Source-level inventory only; not proof that a special event survives

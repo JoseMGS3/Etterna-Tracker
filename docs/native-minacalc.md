@@ -187,3 +187,69 @@ If Save/Preferences.ini has LiftsOnOsuHolds=1, add --osu-lifts to both.
 Inspect both reports, especially X6115611993f682e7df5341c723585ae0e8829d68.
 No change to SM float32 fast-path pending evidence; no fitted correction.
 Legacy negative SM timing remains pending. No Dan or production migration.
+
+## 6O.3 — v10-rc1 limited standalone candidate
+
+This section supersedes earlier v1/v2 limitations where explicitly stated.
+Pinned reference: Etterna 0.75.1 (2d706147cc4bcf95a8ceb24dc4f4129be207f803),
+MinaCalc 527. No production integration, policy migration or cache writes.
+
+User validation history (same 500-chart expanded native export):
+- v6: 459/500 charts, 3213/3500 scenarios, all 25704 comparable SSR values
+  exact; 25 unsupported osu charts, 16 unresolved source identities.
+- v9: 464/500 charts, 3248/3500 scenarios, all 25984 comparable SSR values
+  exact, no regression; 20 order-dependent osu timing charts and 16
+  unresolved identities. Holds present in 120 identified source files,
+  101 exact. Lifts disabled; no real negative SM timing or overlapping/
+  touching osu holds found in the scanned sample. Historical scores are
+  separate from live SSR and are not a substitute for live reference.
+- v9 Phase 1, Phase 2 and Phase 6O CI all passed. RC validation pending.
+
+Current supported subset: standard 4K SM and SSC, including finite legacy
+SM negative BPM/stops converted to warps, explicit SSC chart timing,
+and osu variable/inherited timing, hold merging and optional lifts
+where deterministic. Emulated cached-load timing uses 3 decimals for
+song timing and 6 for chart-local timing. Unsupported/ambiguous input
+fails closed. Synthetic Python fixtures test finite warps, hold merges,
+lift handling, source variants, tie rejection and acceptance logic; these
+are not live-game evidence for every special case.
+
+OSU loader sorts by integer offset with std::sort; equal-offset order
+is not specified. The official CI workflow uses windows-2022 and
+ilammy/msvc-dev-cmd, without an exact STL implementation pin in that
+workflow. Do not substitute Python stable sorting or a guessed MSVC
+version. Ties are accepted only when bounded permutations yield invariant
+effective timing. Non-invariant or unbounded cases stay unsupported.
+An optional native-cache diagnostic is separate and does not promote
+the standalone case or certify cache freshness.
+
+ChartKey alone is insufficient: the 16 mismatched source paths were not
+byte-identical in v9. RC reports independent geometry for the manifest
+variant and every enumerated native 4K variant (bounded at 128). Even a
+unique exact native geometry match does not establish the requested
+source's identity. No promotion, path rewriting or modification of
+production library resolution. Native cache diagnostics require the exact
+resolved path and key; no automatic fallback.
+
+Run against the existing expanded export and v9 baseline:
+
+    python scripts/native_mina_normalizer_audit.py --folder pruebasgpt/mina-native-expanded --emulate-cache-timing --baseline-report pruebasgpt/mina-expanded-v9.json --diagnose-exclusions --output pruebasgpt/mina-expanded-v10-rc1.json
+
+The optional exclusion diagnostics read existing simfiles and native
+cache.db without writing. All previous exact scenarios must survive.
+candidate_acceptance.passed is a LIMITED acceptance of the supported
+subset of the identical export, requiring identical inventory and timing
+mode, exact comparable results, no regressions and no new exclusions
+or errors. The strict top-level passed flag and process exit status
+still require full inventory parity; native_parity_proven stays false.
+A successful candidate gate cannot authorize a production migration or
+generalize to unseen charts or other lift settings.
+
+For real special-case coverage, prepare-targeted scans the existing
+manifest for selected source features and creates a fresh native export;
+the export records the actual LiftsOnOsuHolds preference. Run with the
+matching --osu-lifts flag. The prior export does not record the preference
+and cannot prove the alternate setting. If no suitable real charts are
+present, record that coverage gap; do not claim live parity from unit tests.
+MSD, overall rating, SSR Gain migration and release integration remain
+separate subsequent phases.

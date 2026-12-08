@@ -1,6 +1,6 @@
 """Read-only diagnostic access to Etterna 0.75.1 cache timing.
 
-The game stores timing strings at six decimal places and reloads them.
+The game stores song timing at three and chart-local timing at six decimal places and reloads them.
 The cache is not proof of current simfile contents, and this path is
 deliberately distinct from standalone normalization. No writes.
 """

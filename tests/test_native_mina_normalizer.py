@@ -334,3 +334,43 @@ class NativeNormalizerTests(unittest.TestCase):
         self.assertEqual(parse_export(raw,"t",metadata=metadata),{})
         self.assertEqual(metadata,{"osu_lifts":True})
         with self.assertRaises(ValueError):parse_export(raw.replace("\t1\n","\t2\n"),"t")
+
+    def test_variant_diagnostics_independent_sources(self):
+        from scripts.native_mina_normalizer import source_ordinals
+        from scripts.native_mina_normalizer_audit import diagnose_variants
+        from scripts.native_mina_export import digest
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"a.sm";native=root/"b.sm"
+            head="#BPMS:0=120;"
+            block="#NOTES:dance-single::Hard:5:0,0,0,0,0:\n1000\n0100\n0010\n0001\n;"
+            different=block.replace("1000","0001")
+            source.write_text(head+block)
+            native.write_text(head+different+block)
+            class Resolver:
+                def source(self,p):return root/p
+            sha=digest(source.read_bytes())
+            case={"source":"a.sm","chart_key":"X1","source_sha256":sha,"variant_key":"V1:"+sha+":0"}
+            ref={"filename":"b.sm","key":"X1","raw":[(0,1,0.),(48,2,.5),(96,4,1.),(144,8,1.5)]}
+            self.assertEqual(source_ordinals(native),[0,1])
+            result=diagnose_variants(case,ref,Resolver(),emulate_cache=True)
+            self.assertEqual(result["exact_native_ordinals"],[1])
+            self.assertTrue(result["unique_native_geometry_match"])
+            self.assertTrue(result["manifest_variant"]["serialized_rows_exact"])
+            self.assertFalse(result["identity_promoted"])
+            native.write_text(head+block+block)
+            self.assertFalse(diagnose_variants(case,ref,Resolver())["unique_native_geometry_match"])
+
+    def test_candidate_acceptance_is_not_full_inventory_parity(self):
+        from scripts.native_mina_normalizer_audit import candidate_acceptance
+        ok={"id":"a","status":"compared","chart_key":"X1","rate":1.,"goal":.93,"format":"sm",
+            "geometry":{"absolute_times_exact":True},"serialized_rows_exact":True,
+            "live_vs_offline":{"max_abs_error":0}}
+        unsupported={"id":"b","status":"unsupported","chart_key":"X2","rate":1.,"goal":.93,"format":"osu"}
+        base={"token":"t","engine_sha256":"h","osu_lifts":False,"timing_source":"emulated_cache",
+              "all_comparable_exact":True,"passed":False,"rows":[ok,unsupported]}
+        self.assertTrue(candidate_acceptance(base,base)["passed"])
+        self.assertFalse(base["passed"])
+        self.assertFalse(candidate_acceptance(dict(base,rows=[ok]),base)["passed"])
+        self.assertFalse(candidate_acceptance(dict(base,rows=[ok,dict(unsupported,status="error")]),base)["passed"])
+        self.assertFalse(candidate_acceptance(dict(base,all_comparable_exact=False),base)["passed"])
+        self.assertFalse(candidate_acceptance(dict(base,timing_source="native_cache"),base)["passed"])

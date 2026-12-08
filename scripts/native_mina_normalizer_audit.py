@@ -8,17 +8,18 @@ import math
 from pathlib import Path
 import re
 import subprocess
+import sqlite3
 import sys
 import time
 
 if __package__:
     from .native_mina_audit import ROOT,DEFAULT_ENGINE,SCHEMA,request,verify_info,compare
     from .native_mina_export import load_manifest,parse_export,serialize_native,digest,write_new
-    from .native_mina_normalizer import normalize,POLICY,source_features
+    from .native_mina_normalizer import normalize,POLICY,source_features,source_ordinals
 else:
     from native_mina_audit import ROOT,DEFAULT_ENGINE,SCHEMA,request,verify_info,compare
     from native_mina_export import load_manifest,parse_export,serialize_native,digest,write_new
-    from native_mina_normalizer import normalize,POLICY,source_features
+    from native_mina_normalizer import normalize,POLICY,source_features,source_ordinals
 
 def geometry(a,b):
     # a=reference, b=offline; do not pair unequal row IDs by nearest time.
@@ -86,6 +87,60 @@ def diagnose_identity(c,e,resolver,*,emulate_cache=False,use_lifts=False):
     return result
 
 
+def variant_geometry(path,index,e,*,emulate_cache,use_lifts,timing_override=None):
+    normalized=normalize(path,index,emulate_cache=emulate_cache,use_lifts=use_lifts,timing_override=timing_override)
+    return {"geometry":geometry(e["raw"],normalized["raw_rows"]),
+            "serialized_rows_exact":serialize_native(e["raw"])==normalized["rows"]}
+
+
+def diagnose_variants(c,e,resolver,*,emulate_cache=False,use_lifts=False):
+    """Compare manifest variant and candidate native variants independently.
+    Never relabel a different source as the requested chart.
+    """
+    source=resolver.source(c["source"]);native=resolver.source(e["filename"])
+    if source is None or native is None or e["key"]!=c["chart_key"]:raise ValueError("Unresolved variant identity")
+    if digest(source.read_bytes())!=c["source_sha256"]:raise ValueError("Manifest source changed")
+    native_hash=digest(native.read_bytes())
+    def attempt(path,index):
+        result={"ordinal":index}
+        try:result.update(variant_geometry(path,index,e,emulate_cache=emulate_cache,use_lifts=use_lifts))
+        except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as exc:
+            result["reason"]=str(exc)
+        return result
+    selected=attempt(source,ordinal(c))
+    candidates=[attempt(native,i) for i in source_ordinals(native)]
+    matches=[x["ordinal"] for x in candidates if x.get("serialized_rows_exact") and x["geometry"]["absolute_times_exact"]]
+    if digest(native.read_bytes())!=native_hash or digest(source.read_bytes())!=c["source_sha256"]:raise ValueError("Source changed during variant comparison")
+    return {"chart_key":c["chart_key"],"native_source_sha256":native_hash,
+            "manifest_variant":selected,"native_variants":candidates,
+            "exact_native_ordinals":matches,"unique_native_geometry_match":len(matches)==1,
+            "identity_promoted":False}
+
+
+def candidate_acceptance(report,baseline):
+    """Limited sample acceptance, distinct from full-inventory parity.
+    Every excluded case must already be present with the same exclusion
+    status in the baseline. Numerical discrepancies never count as exclusions.
+    """
+    previous={r["id"]:r for r in baseline["rows"]}
+    current={r["id"]:r for r in report["rows"]}
+    inventory=(len(previous)==len(baseline["rows"]) and len(current)==len(report["rows"]) and
+               previous.keys()==current.keys() and all(
+               all(r.get(k)==previous[i].get(k) for k in ("chart_key","format","rate","goal"))
+               for i,r in current.items()))
+    same_mode=report.get("timing_source")==baseline.get("timing_source")=="emulated_cache"
+    exclusions=[r for r in current.values() if r["status"]!="compared"]
+    unexpected=[r["id"] for r in exclusions if r["status"] not in ("unsupported","reference_unresolved")
+                or previous.get(r["id"],{}).get("status")!=r["status"]]
+    regression=baseline_check(report,baseline)
+    exact=bool(report.get("all_comparable_exact"))
+    return {"scope":"supported_cases_in_same_export_only","same_inventory":inventory,
+            "same_timing_mode":same_mode,"regression_passed":regression["passed"],
+            "all_comparable_exact":exact,"excluded_cases":len(exclusions),
+            "unexpected_exclusions":unexpected,
+            "passed":inventory and same_mode and regression["passed"] and exact and not unexpected}
+
+
 def baseline_check(report,baseline):
     for key in ("token","engine_sha256","osu_lifts"):
         if report[key]!=baseline[key]:raise ValueError("Baseline identity differs: "+key)
@@ -103,7 +158,7 @@ def baseline_check(report,baseline):
             "regressions":failures,"passed":not failures}
 
 
-def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,emulate_cache=False,baseline=None):
+def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,emulate_cache=False,baseline=None,diagnose_exclusions=False):
     if use_cache_timing and emulate_cache:raise ValueError("Timing modes are mutually exclusive")
     sys.path.insert(0,str(ROOT))
     from tracker.desktop_charts import LibraryResolver
@@ -119,7 +174,7 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
     if "targeted" in manifest and "osu_lifts" not in metadata:raise ValueError("Targeted export missing live preference")
     if "osu_lifts" in metadata and metadata["osu_lifts"]!=use_lifts:raise ValueError("LiftsOnOsuHolds differs from native export; select matching --osu-lifts")
     if set(exported)!={c["id"] for c in manifest["cases"]}:raise ValueError("Export inventory differs")
-    results=[];identity_diagnostics={};feature_inventory={};started=time.perf_counter()
+    results=[];identity_diagnostics={};feature_inventory={};variant_diagnostics={};cache_diagnostics={};started=time.perf_counter()
     for c in manifest["cases"]:
         fmt=Path(c["source"]).suffix.lower().lstrip(".")
         base={"id":c["id"],"chart_key":c["chart_key"],"format":fmt,"rate":c["rate"],"goal":c["goal"]}
@@ -135,6 +190,10 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
                     identity_diagnostics[c["chart_key"]]=diagnose_identity(c,e,resolver,emulate_cache=emulate_cache,use_lifts=use_lifts)
                 except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as diagnostic_error:
                     identity_diagnostics[c["chart_key"]]={"chart_key":c["chart_key"],"diagnostic_error":str(diagnostic_error)}
+            if diagnose_exclusions and str(exc)=="Native filename mismatch" and c["chart_key"] not in variant_diagnostics:
+                try:variant_diagnostics[c["chart_key"]]=diagnose_variants(c,e,resolver,emulate_cache=emulate_cache,use_lifts=use_lifts)
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as err:
+                    variant_diagnostics[c["chart_key"]]={"chart_key":c["chart_key"],"reason":str(err),"identity_promoted":False}
             results.append(dict(base,status="reference_unresolved",reason=str(exc)));continue
         try:
             if c["chart_key"] not in feature_inventory:
@@ -155,6 +214,16 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
             results.append(dict(base,status="compared",geometry=g,serialized_rows_exact=exact,
                 live_vs_offline=ssr,stored_vs_offline=stored))
         except NotImplementedError as exc:
+            if diagnose_exclusions and not use_cache_timing and fmt=="osu" and c["chart_key"] not in cache_diagnostics:
+                diagnostic={"chart_key":c["chart_key"],"standalone_reason":str(exc),"timing_source":"native_cache","standalone_promoted":False}
+                try:
+                    override=cache_timing(root,source,c["chart_key"],resolver)
+                    diagnostic.update(variant_geometry(source,index,e,emulate_cache=False,use_lifts=use_lifts,timing_override=override))
+                    if digest(source.read_bytes())!=c["source_sha256"]:raise ValueError("Source changed during cache diagnostic")
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError,sqlite3.Error) as err:
+                    diagnostic.pop("geometry",None);diagnostic.pop("serialized_rows_exact",None)
+                    diagnostic["reason"]=str(err)
+                cache_diagnostics[c["chart_key"]]=diagnostic
             results.append(dict(base,status="unsupported",reason=str(exc)))
         except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,subprocess.SubprocessError) as exc:
             results.append(dict(base,status="error",reason=str(exc)))
@@ -186,6 +255,9 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
         report["unique_charts_comparable"]=len({r["chart_key"] for r in valid})
         report["unique_charts_exact"]=sum(all(r["status"]=="compared" and r["geometry"]["absolute_times_exact"] and r["serialized_rows_exact"] and r["live_vs_offline"]["max_abs_error"]==0 for r in results if r["chart_key"]==key) for key in {r["chart_key"] for r in results})
     report["identity_diagnostics"]=list(identity_diagnostics.values())
+    if diagnose_exclusions:
+        report["variant_diagnostics"]=list(variant_diagnostics.values())
+        report["cache_exclusion_diagnostics"]=list(cache_diagnostics.values())
     report["native_preferences"]=metadata
     if "targeted" in manifest:report["targeted"]=manifest["targeted"]
     features={f for fs in feature_inventory.values() if fs is not None for f in fs}
@@ -201,6 +273,7 @@ def run(folder,engine,output,tolerance,*,use_cache_timing=False,use_lifts=False,
     if baseline is not None:
         report["baseline"]=baseline_check(report,baseline)
         report["passed"]=report["passed"] and report["baseline"]["passed"]
+        report["candidate_acceptance"]=candidate_acceptance(report,baseline)
     output.parent.mkdir(parents=True,exist_ok=True)
     write_new(output,json.dumps(report,indent=2,allow_nan=False).encode())
     print(json.dumps({k:v for k,v in report.items() if k!="rows"},indent=2))
@@ -213,11 +286,12 @@ def main():
     p.add_argument("--engine",type=Path,default=DEFAULT_ENGINE)
     p.add_argument("--tolerance",type=float,default=.01)
     p.add_argument("--baseline-report",type=Path,help="Require no regression on exact cases of same native export")
+    p.add_argument("--diagnose-exclusions",action="store_true",help="Separate read-only variant and native-cache diagnostics; never promotes exclusions")
     timing=p.add_mutually_exclusive_group()
     timing.add_argument("--cache-timing",action="store_true",help="Separate diagnostic: use read-only native cached timing instead of raw timing")
     timing.add_argument("--emulate-cache-timing",action="store_true",help="Experimental cache serialization roundtrip from simfile; no database access")
     p.add_argument("--osu-lifts",action="store_true",help="Match Etterna LiftsOnOsuHolds=1; default matches official false")
     a=p.parse_args()
     if not math.isfinite(a.tolerance) or not 0<a.tolerance<=1:p.error("Invalid tolerance")
-    return run(a.folder,a.engine.resolve(strict=True),a.output,a.tolerance,use_cache_timing=a.cache_timing,use_lifts=a.osu_lifts,emulate_cache=a.emulate_cache_timing,baseline=json.loads(a.baseline_report.read_text(encoding="utf-8")) if a.baseline_report else None)
+    return run(a.folder,a.engine.resolve(strict=True),a.output,a.tolerance,use_cache_timing=a.cache_timing,use_lifts=a.osu_lifts,emulate_cache=a.emulate_cache_timing,baseline=json.loads(a.baseline_report.read_text(encoding="utf-8")) if a.baseline_report else None,diagnose_exclusions=a.diagnose_exclusions)
 if __name__=="__main__":raise SystemExit(main())
