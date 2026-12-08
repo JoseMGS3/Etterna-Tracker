@@ -856,3 +856,15 @@ Synthetic tests cover the reported zero-timestamp cases, genuine zero,
 early/late releases, wrong lane, missing release, clock conversion,
 selection semantics and physical pixel geometry. User replay and
 visual WebView validation remain pending.
+
+### Native Etterna judgment plot — HiDPI
+
+The native J4 offset plot now uses the same adaptive physical-pixel
+canvas sizing as the Dan plot, via a shared frontend raster observer.
+Resize and monitor DPI updates are coalesced to animation frames;
+pending callbacks and listeners are removed on unmount. Native marker
+logical coordinates, 2.5-unit size, opacity, colors, beat axis,
+selection, judgment counts and Wife3/MF statistics remain unchanged.
+Both plots retain the bounded backing buffer; no backend or scoring
+cache changes. Frontend tests check native marker pixel alignment at
+multiple densities. Actual WebView appearance remains a manual check.

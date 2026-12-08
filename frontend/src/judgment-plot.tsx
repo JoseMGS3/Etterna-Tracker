@@ -6,6 +6,7 @@ import type {LaneScope,ManipSample} from "./score-hand";
 import {HandFilter} from "./hand-filter";
 const mfRow=(s:ManipSample)=>s[0];
 import {perfStart,perfEnd} from "./ui-perf";
+import {observeRaster,rasterRect} from "./plot-raster";
 const rowKey=(e:JudgmentEvent)=>e[0];
 const labels=["Marvelous","Perfect","Great","Good","Boo","Miss","Hold drop","Mine"];
 const colors=["#a3e0e9","#f3d064","#9bdd67","#659ce3","#b3a0d3","#e65f76","#f59f64","#bd83e5"];
@@ -33,11 +34,15 @@ export function NativeJudgmentPlot({data}:{data:JudgmentDetail}){
  },[visible,selected[0],selected[1],data.native?.wife_version]);
  const mf=useMemo(()=>manipMean(section(data.manip?.samples??[],selected[0],selected[1],mfRow),lane),[data.manip,selected[0],selected[1],lane]);
  useEffect(()=>{
-  const c=canvas.current;if(!c)return;const ctx=c.getContext("2d");if(!ctx)return;
-  const started=perfStart();ctx.clearRect(0,0,W,H);
-  for(const e of visible){ctx.fillStyle=colors[e[3]];const x=xof(e[0],max);const y=e[3]===5?T+plotH:e[3]===6?T+plotH-5:e[3]===7?T+5:yof(e[1]??0);
-   ctx.globalAlpha=.8;ctx.fillRect(x-1.25,y-1.25,2.5,2.5);
-  }ctx.globalAlpha=1;perfEnd("Native plot draw",started,{events:visible.length});
+  const c=canvas.current;if(!c)return;
+  return observeRaster(c,(ctx,width,height)=>{
+   const started=perfStart();ctx.globalAlpha=.8;
+   for(const e of visible){ctx.fillStyle=colors[e[3]];const x=xof(e[0],max);const y=e[3]===5?T+plotH:e[3]===6?T+plotH-5:e[3]===7?T+5:yof(e[1]??0);
+    const m=rasterRect(x-1.25,y-1.25,2.5,W,H,width,height);
+    ctx.fillRect(m.x,m.y,m.width,m.height);
+   }
+   ctx.globalAlpha=1;perfEnd("Native plot draw",started,{events:visible.length,width,height});
+  });
  },[visible,max]);
  if(!events.length)return <p className="muted foot">{data.reason??"No native replay recorded."}</p>;
  function rowAt(e:React.PointerEvent<SVGSVGElement>){const rect=e.currentTarget.getBoundingClientRect();return Math.round(Math.max(0,Math.min(max,((e.clientX-rect.left)/rect.width*W-L)/plotW*max)))}

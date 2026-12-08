@@ -17,15 +17,6 @@ export function marker(ms:number,offset:number,miss:boolean,lo:number,hi:number)
 }
 export const timeAt=(svgX:number,lo:number,hi:number)=>lo+clamp((svgX-L)/plotW,0,1)*(hi-lo);
 
-/** Match the rendered CSS size and display density, with a bounded backing
- * buffer. The SVG still uses the same logical W/H coordinate space. */
-export function rasterSize(cssWidth:number,cssHeight:number,dpr:number){
- const w=Math.max(1,Number.isFinite(cssWidth)?cssWidth:W);
- const h=Math.max(1,Number.isFinite(cssHeight)?cssHeight:H);
- const density=Number.isFinite(dpr)&&dpr>0?dpr:1;
- const scale=Math.min(density,4096/w,4096/h,Math.sqrt(8_388_608/(w*h)));
- return {width:Math.max(1,Math.floor(w*scale)),height:Math.max(1,Math.floor(h*scale))};
-}
 /** Align square edges to physical pixels, avoiding blurred fractional edges. */
 export function rasterMarker(m:{x:number;y:number;size:number},width:number,height:number){
  const sx=width/W,sy=height/H;

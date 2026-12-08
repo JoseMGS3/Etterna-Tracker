@@ -7,10 +7,11 @@ import {laneMatches} from "./score-hand";
 import type {LaneScope} from "./score-hand";
 import {HandFilter} from "./hand-filter";
 import {perfStart,perfEnd,afterFrame} from "./ui-perf";
+import {observeRaster} from "./plot-raster";
 const timeKey=(e:DanEvent)=>e.note_time;
 const names=["MAX","300","200","100","50","Miss"],colors=["#a3e0e9","#f3d064","#9bdd67","#659ce3","#b3a0d3","#e65f76"];
 const f=(x:number|null|undefined,d=2)=>x==null?"—":x.toFixed(d);
-import {W,H,L,R,T,B,plotH,timeBounds,xAt,yAt,marker,timeAt,rasterSize,rasterMarker,hasSelection,finishSelection} from "./dan-plot-geometry";
+import {W,H,L,R,T,B,plotH,timeBounds,xAt,yAt,marker,timeAt,rasterMarker,hasSelection,finishSelection} from "./dan-plot-geometry";
 export function DanJudgmentPlot({play,initialSide}:{play:Play;initialSide:Side}){
  const debug=useDebugEnabled();
  const sides=(["rc","ln"] as const).filter(s=>play.side_judgments?.[s]?.length);
@@ -39,25 +40,16 @@ function Trace({data}:{data:DanJudgmentDetail}){
  const x=(ms:number)=>xAt(ms,lo,hi);
  const y=yAt;
  useEffect(()=>{
-  const c=canvas.current;if(!c)return;const ctx=c.getContext("2d");if(!ctx)return;
-  const draw=()=>{
-   const rect=c.getBoundingClientRect();if(!rect.width||!rect.height)return;
-   const started=perfStart(),size=rasterSize(rect.width,rect.height,window.devicePixelRatio);
-   if(c.width!==size.width)c.width=size.width;if(c.height!==size.height)c.height=size.height;
-   ctx.clearRect(0,0,c.width,c.height);
+  const c=canvas.current;if(!c)return;
+  return observeRaster(c,(ctx,width,height)=>{
+   const started=perfStart();
    for(const e of shown){
     ctx.fillStyle=colors[e.judgment-1];
-    const m=rasterMarker(marker(e.note_time,e.offset,e.judgment===6,lo,hi),c.width,c.height);
+    const m=rasterMarker(marker(e.note_time,e.offset,e.judgment===6,lo,hi),width,height);
     ctx.fillRect(m.x,m.y,m.width,m.height);
    }
-   perfEnd("Dan plot draw",started,{events:shown.length,width:c.width,height:c.height});
-  };
-  draw();
-  const observer=new ResizeObserver(draw);observer.observe(c);
-  let media:MediaQueryList|undefined;
-  const densityChanged=()=>{media?.removeEventListener("change",densityChanged);media=window.matchMedia("(resolution: "+window.devicePixelRatio+"dppx)");media.addEventListener("change",densityChanged);draw()};
-  densityChanged();window.addEventListener("resize",draw);
-  return()=>{observer.disconnect();window.removeEventListener("resize",draw);media?.removeEventListener("change",densityChanged)};
+   perfEnd("Dan plot draw",started,{events:shown.length,width,height});
+  });
  },[shown,lo,hi]);
  const at=(e:React.PointerEvent<SVGSVGElement>)=>{const r=e.currentTarget.getBoundingClientRect();return timeAt((e.clientX-r.left)/r.width*W,lo,hi)};
  const describe=(e:DanEvent)=>e.timeout?"Held past release timeout → Miss":e.held_at_timeout?"Held at release timeout":e.body_break!=null?"Hold body break":e.kind.replaceAll("-"," ");
