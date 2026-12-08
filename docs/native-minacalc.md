@@ -321,8 +321,10 @@ search variables, double erfc/pow, 11 steps, 1.05 multiplier, clamp
 libm differences may affect final float bits; require abs error <=1e-5
 on all eight axes, report exact separately. Historical stale TopScore
 flags are not exposed by Lua; mismatch blocks gain instead of inventing
-a correction. Profile GUID remains local to the export/matrix report;
-score-level snapshot remains only in local TSV, not the matrix report.
+a correction. Profile GUID and score-level snapshot remain only in the
+local native TSV; the matrix report only includes rating summary and
+snapshot availability. Matrix, rating and gain reports bind the exact
+native TSV SHA256, not merely the manifest token.
 
 6O.6: experimental CLI native_mina_gain.py, not invoked by desktop.
 Requires accepted matrix and a recomputed matching live-rating report,

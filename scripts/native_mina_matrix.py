@@ -101,10 +101,12 @@ def run(folder,engine,output):
     sys.path.insert(0,str(ROOT))
     from tracker.desktop_charts import LibraryResolver
     resolver=LibraryResolver(root);metadata={}
-    native=parse_export((root/manifest["destination"]).read_text(encoding="utf-8"),manifest["token"],metadata=metadata)
+    export_bytes=(root/manifest["destination"]).read_bytes()
+    native=parse_export(export_bytes.decode("utf-8"),manifest["token"],metadata=metadata)
     if metadata.get("osu_lifts") is not False:raise ValueError("Matrix requires lifts disabled, same as accepted baseline")
     # Keep the full private score inventory in the local native TSV only.
     metadata.pop("score_rows",None)
+    metadata["profile_guid_available"]=bool(metadata.pop("profile_guid",None))
     cases=manifest["cases"]
     if len({c["id"] for c in cases})!=len(cases) or set(native)!={c["id"] for c in cases}:raise ValueError("Export inventory differs")
     groups=defaultdict(list)
@@ -160,7 +162,7 @@ def run(folder,engine,output):
             and len(msd)==len(groups)*len(GRID+MID)
             and all(r["status"]=="compared" and r["msd_representation"]!="unresolved" for r in results))
     report={"kind":"native_mina_6o4_matrix","token":manifest["token"],"engine_sha256":engine_hash,
-            "manifest_sha256":digest((folder/"manifest.json").read_bytes()),"policy":POLICY,
+            "manifest_sha256":digest((folder/"manifest.json").read_bytes()),"export_sha256":digest(export_bytes),"policy":POLICY,
             "metadata":metadata,"matrix":manifest["matrix"],"charts":len(groups),
             "ssr_attempted":len(cases),"ssr_exact":sum(s["max_abs_error"]==0 for s in ssr),
             "msd_attempted":len(groups)*len(GRID+MID),"msd_full_exact":sum(s["full_precision"]["max_abs_error"]==0 for s in msd),

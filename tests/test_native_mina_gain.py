@@ -26,10 +26,11 @@ class GainTests(unittest.TestCase):
 
     def test_matrix_gate(self):
         m={"token":"t","cases":[{"chart_key":"X1"}]}
-        r={"kind":"native_mina_6o4_matrix","token":"t","manifest_sha256":"m","engine_sha256":"e",
+        r={"kind":"native_mina_6o4_matrix","token":"t","manifest_sha256":"m","engine_sha256":"e","export_sha256":"x",
            "policy":POLICY,"passed":True,"ssr_exact":1,"ssr_attempted":1,
            "rows":[{"chart_key":"X1","status":"compared","serialized_rows_exact":True,
                     "geometry":{"absolute_times_exact":True},"msd_representation":"cache"}]}
-        self.assertIn("X1",check_matrix(r,m,"m","e"))
-        with self.assertRaises(ValueError):check_matrix(r,m,"m","changed")
-        with self.assertRaises(ValueError):check_matrix(dict(r,passed=False),m,"m","e")
+        self.assertIn("X1",check_matrix(r,m,"m","e","x"))
+        with self.assertRaises(ValueError):check_matrix(r,m,"m","changed","x")
+        with self.assertRaises(ValueError):check_matrix(dict(r,passed=False),m,"m","e","x")
+        with self.assertRaises(ValueError):check_matrix(r,m,"m","e","different-export")

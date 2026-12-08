@@ -50,9 +50,10 @@ def counterfactual(scores,selected,chart_key,rate,goal,values):
             "previous_goal":same[0]["goal"] if same else None,
             "before":before,"after":after,"delta":delta,"ssr":values}
 
-def check_matrix(report,manifest,manifest_hash,engine_hash):
+def check_matrix(report,manifest,manifest_hash,engine_hash,export_hash):
     if (report.get("kind")!="native_mina_6o4_matrix" or report.get("token")!=manifest["token"]
         or report.get("manifest_sha256")!=manifest_hash or report.get("engine_sha256")!=engine_hash
+        or report.get("export_sha256")!=export_hash
         or report.get("policy")!=POLICY or report.get("passed") is not True
         or report.get("ssr_exact")!=report.get("ssr_attempted") or report.get("ssr_attempted")!=len(manifest["cases"])):
         raise ValueError("6O.4 matrix not accepted or mismatched")
@@ -74,7 +75,7 @@ def run(folder,matrix_report,rating_report,engine,output,chart_keys,rates,goals,
         engine_hash=digest(engine.read_bytes())
         report.update(token=manifest["token"],engine_sha256=engine_hash,export_sha256=export_hash)
         matrix=json.loads(matrix_report.read_text(encoding="utf-8"))
-        charts=check_matrix(matrix,manifest,digest((folder/"manifest.json").read_bytes()),engine_hash)
+        charts=check_matrix(matrix,manifest,digest((folder/"manifest.json").read_bytes()),engine_hash,export_hash)
         old=json.loads(rating_report.read_text(encoding="utf-8"));live=audit_rating(folder)
         if old!=live or live.get("passed") is not True or live.get("export_sha256")!=export_hash:
             raise ValueError("6O.5 rating baseline not accepted or mismatched")
