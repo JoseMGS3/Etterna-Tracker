@@ -796,3 +796,28 @@ saved game MSD. Failure reasons are labeled as last attempts, not fresh
 proof. Diagnostics retry on resume. The frontend avoids requerying the
 whole native library after every progress tick while a scan runs; final
 and paused/cancelled states refresh the view.
+
+### 6O.8.3 — initial installed-library benchmark checkpoint
+
+User-uploaded status(1).json SHA-256 (computed from uploaded bytes):
+`0e83cf7429dbe20a8f16bae08afa8a889f6b15ae87536fd29003278e90ce7e54`.
+The report is complete, engine native527, sample_limit 12, Overall
+0–1000, 0.70–2.00x step 0.05. All 12 charts calculated, zero reused,
+zero failed; 12 exact_cache_match, zero differs_from_cache, zero
+missing_reference. This corresponds to 168 grid vectors (1344 axis
+values) and 324 matching chart/rate combinations including interpolation.
+12 engine cache misses, zero hits. Elapsed 6.85 s, compute 1.2 s,
+139.612 grid vectors/s. CPU 3.125 s, average 3.806%, configured cap 25%,
+peak committed memory 67.23 MiB, 25 total processes, no resource warning.
+The report does not include chart-level grid values, source identities
+or executable hash, so the reported comparison is not an independent
+per-vector audit. Exact cache matching is not proof of original timing
+provenance. No production parity or compatibility claim beyond the sample.
+
+CI: native and desktop UI passed on both d6f5e97 and 8883546;
+native workflow 48163727265 and import workflow 48163727409 passed on
+b721d1c, SSR workflow still running when checked. Next: resume the same
+12-chart sample without changing settings, engine, files or cache;
+expect cached 12, calculated 0, failed 0, exact_cache_match 12. Then run
+full inventory with the same range, validate coverage, failure states,
+comparison rates, resource use, and pause/resume. No code changes here.
