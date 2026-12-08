@@ -892,3 +892,18 @@ to the global importer. The user's specific diagnostic has not yet
 been inspected; this does not guarantee that their next audit passes.
 The SortBySSRNormPercent gate is unchanged pending independent
 verification of PB behavior with that preference disabled.
+
+### 6O.8.4 — published inventory scope
+
+The desktop make_rows() deliberately skips ignored_non_4k scores,
+whereas read_profile() returns all saved scores. The previous strict
+set equality was therefore too broad. For omissions only, require the
+configured last_report to match the published timestamp, profile
+SHA-256 and calculated/final ratings, and its full score identities
+and rates to match the saved profile. Require every omitted score
+(and only omitted scores) to have ignored_non_4k status with scope
+evidence, and no omitted score to belong to current installed 4K
+ChartKeys. Extra desktop scores, undocumented omissions and stale
+reports fail with counts. No change to rating inputs or publication.
+Report the accepted exclusion count as published_non4k_exclusions.
+The specific user's missing score identities remain unobserved.

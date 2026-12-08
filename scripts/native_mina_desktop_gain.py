@@ -113,6 +113,40 @@ def read_baseline_scores(path):
                             raise ValueError("XML character recovery affected rating field: "+node.tag)
     return scores,recovery
 
+def validate_published_inventory(db,scores,installed,profile,config):
+    """The desktop view intentionally omits proven non-4K scores.
+    Only allow omissions documented in the matching publication report,
+    never scores that could participate in the current native 4K pool.
+    """
+    saved={s.score_key:s for s in scores}
+    published={r[0] for r in db.execute("SELECT score_key FROM plays")}
+    missing=set(saved)-published;extra=published-set(saved)
+    in_scope={k for k in missing if saved[k].chart_key in installed}
+    detail=f"saved={len(saved)}, published={len(published)}, missing={len(missing)}, extra={len(extra)}, missing_installed_4k={len(in_scope)}"
+    if extra or in_scope:
+        raise ValueError("Saved and published score inventories differ: "+detail)
+    if not missing:return 0
+    report_path=config.get("last_report")
+    if not report_path or not Path(report_path).is_file():
+        raise ValueError("Saved and published score inventories differ; matching publication report required: "+detail)
+    report=json.loads(Path(report_path).read_text(encoding="utf-8"))
+    view=report.get("profile_view") or {};inc=report.get("incremental") or {}
+    if (not profile.get("published_at") or view.get("published_at")!=profile["published_at"]
+        or view.get("profile_sha256")!=profile.get("profile_sha256")
+        or inc.get("profile_sha256")!=profile.get("profile_sha256")
+        or any(view.get(k)!=profile.get(k) for k in ("calculated_ratings","final_ratings"))):
+        raise ValueError("Saved and published score inventories differ; publication report identity mismatch: "+detail)
+    records=report.get("scores") or {}
+    if set(records)!=set(saved):
+        raise ValueError("Saved and published score inventories differ; backend report inventory mismatch: "+detail)
+    for k,row in records.items():
+        if row.get("chart_key")!=saved[k].chart_key or row.get("rate")!=saved[k].rate:
+            raise ValueError("Saved and published score inventories differ; backend score identity mismatch: "+detail)
+    ignored={k for k,row in records.items() if row.get("status")=="ignored_non_4k" and row.get("scope_evidence")}
+    if missing!=ignored:
+        raise ValueError("Saved and published score inventories differ; unproven omissions="+str(len(missing-ignored))+", unexpected published exclusions="+str(len(ignored-missing))+"; "+detail)
+    return len(missing)
+
 def prepare_baseline(db,root,config):
     profile=metadata(db,"profile")
     path=Path(profile.get("native_profile") or "").resolve(strict=True)
@@ -122,9 +156,8 @@ def prepare_baseline(db,root,config):
     if file_hash(path)!=sha:raise ValueError("Saved profile changed; Reload before SSR Gain")
     token=installed_token(root);normalized_preference(root)
     scores,recovery=read_baseline_scores(path)
-    published={r[0] for r in db.execute("SELECT score_key FROM plays")}
-    if published!={s.score_key for s in scores}:raise ValueError("Saved and published score inventories differ")
     installed=set(cache_metadata(root))
+    excluded_non4k=validate_published_inventory(db,scores,installed,profile,config)
     rows,ties=reconstruct(scores,installed)
     variants=selection_variants(rows)
     prepared=PreparedGain(rows,variants)
@@ -139,6 +172,7 @@ def prepare_baseline(db,root,config):
     return rows,prepared,{"saved":saved,"reconstructed":prepared.before,"errors":errors,
                           "max_abs_error":max(map(abs,errors.values())),"tolerance":BASELINE_TOLERANCE,
                           "scores":len(rows),"saved_scores":len(scores),"excluded_not_installed":len(scores)-len(rows),
+                          "published_non4k_exclusions":excluded_non4k,
                           "selection_variants":len(variants),"equivalent_pb_ties":ties,
                           "profile_sha256":sha,"source":"saved_profile_unique_or_equivalent_pb",
                           "live_pb_identity_proven":False,"profile_recovery_warnings":recovery},path,token

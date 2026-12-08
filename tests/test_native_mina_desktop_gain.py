@@ -126,3 +126,37 @@ class DesktopGainTests(unittest.TestCase):
                         template.replace(b'Rate="1.0"',b'Rate="broken"')):
                 path.write_bytes(raw)
                 with self.assertRaises(ValueError):read_baseline_scores(path)
+
+    def test_publication_scope_exclusions_require_matching_evidence(self):
+        import json
+        import sqlite3
+        import tempfile
+        from contextlib import closing
+        from pathlib import Path
+        from scripts.native_mina_desktop_gain import validate_published_inventory
+        samples=[score("a",.96),score("b",.95,chart_key="X7K")]
+        profile={"profile_sha256":"test-sha","published_at":"test-time",
+                 "calculated_ratings":{},"final_ratings":{}}
+        records={"a":{"chart_key":"X1","rate":1.,"status":"simulated"},
+                 "b":{"chart_key":"X7K","rate":1.,"status":"ignored_non_4k","scope_evidence":{"keycount":7}}}
+        report={"incremental":{"profile_sha256":"test-sha"},"profile_view":dict(profile),"scores":records}
+        with tempfile.TemporaryDirectory() as tmp,closing(sqlite3.connect(":memory:")) as db:
+            path=Path(tmp)/"report.json"
+            config={"last_report":str(path)}
+            db.execute("CREATE TABLE plays(score_key TEXT)")
+            db.execute("INSERT INTO plays VALUES('a')")
+            def save():path.write_text(json.dumps(report),encoding="utf-8")
+            save()
+            self.assertEqual(validate_published_inventory(db,samples,{"X1"},profile,config),1)
+            with self.assertRaisesRegex(ValueError,"missing_installed_4k=1"):
+                validate_published_inventory(db,samples,{"X1","X7K"},profile,config)
+            records["b"].pop("scope_evidence");save()
+            with self.assertRaisesRegex(ValueError,"unproven omissions=1"):
+                validate_published_inventory(db,samples,{"X1"},profile,config)
+            records["b"]["scope_evidence"]={"keycount":7}
+            report["profile_view"]["published_at"]="old";save()
+            with self.assertRaisesRegex(ValueError,"identity mismatch"):
+                validate_published_inventory(db,samples,{"X1"},profile,config)
+            db.execute("INSERT INTO plays VALUES('extra')")
+            with self.assertRaisesRegex(ValueError,"extra=1"):
+                validate_published_inventory(db,samples,{"X1"},profile,config)
