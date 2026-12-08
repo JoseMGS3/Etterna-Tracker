@@ -65,6 +65,10 @@ def prepare(previous_folder,baseline_path,folder):
     manifest={"schema":"mina527-export-v1","token":token,"root":str(root),"destination":destination,
               "cases":cases,"matrix":{"parent_token":previous["token"],"baseline_sha256":digest(baseline_path.read_bytes()),
               "expected_engine_sha256":baseline["engine_sha256"],"rates":GRID,"midrates":MID,"goals":GOALS,"formats":QUOTAS}}
+    write_matrix_actor(manifest,folder)
+
+def write_matrix_actor(manifest,folder):
+    cases=manifest["cases"];token=manifest["token"];destination=manifest["destination"]
     rows=",\n".join("{id="+lua_string(c["id"])+",key="+lua_string(c["chart_key"])+
                      ",rate="+repr(c["rate"])+",goal="+repr(c["goal"])+",msd="+("true" if c["msd"] else "false")+",rating=true}" for c in cases)
     template=(ROOT/"scripts/native_mina_export.lua").read_text(encoding="utf-8")
@@ -73,6 +77,18 @@ def prepare(previous_folder,baseline_path,folder):
     write_new(folder/"manifest.json",json.dumps(manifest,ensure_ascii=True,allow_nan=False).encode())
     write_new(folder/"actor.lua",actor.encode())
     print("Prepared",len(cases),"matrix scenarios")
+
+
+def retry(previous_folder,folder):
+    """Preserve the matrix inventory, issue a fresh token and use current Lua.
+    Never copy stale actor code, overlay backups or overwrite old exports.
+    """
+    manifest=load_manifest(previous_folder)
+    if manifest.get("schema")!="mina527-export-v1" or "matrix" not in manifest or not manifest.get("cases"):
+        raise ValueError("Expected an existing matrix manifest")
+    old_token=manifest["token"];token=uuid.uuid4().hex
+    manifest=dict(manifest,token=token,destination="Save/native-mina-"+token+".tsv",retry_of=old_token)
+    write_matrix_actor(manifest,folder)
 
 def msd_cache_value(x):
     # NotesWriterSSC::MSDsAtRateToString: std::to_string(float).substr(0,5).
@@ -177,9 +193,11 @@ def run(folder,engine,output):
 def main():
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest="cmd",required=True)
     a=sub.add_parser("prepare");a.add_argument("--previous-folder",type=Path,required=True);a.add_argument("--baseline-report",type=Path,required=True);a.add_argument("--folder",type=Path,required=True)
+    a=sub.add_parser("retry");a.add_argument("--previous-folder",type=Path,required=True);a.add_argument("--folder",type=Path,required=True)
     a=sub.add_parser("audit");a.add_argument("--folder",type=Path,required=True);a.add_argument("--engine",type=Path,default=DEFAULT_ENGINE);a.add_argument("--output",type=Path,required=True)
     a=p.parse_args()
     if a.cmd=="prepare":prepare(a.previous_folder,a.baseline_report,a.folder);return 0
+    if a.cmd=="retry":retry(a.previous_folder,a.folder);return 0
     return run(a.folder,a.engine.resolve(strict=True),a.output)
 
 if __name__=="__main__":raise SystemExit(main())

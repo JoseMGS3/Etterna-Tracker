@@ -359,3 +359,23 @@ CI covers protocol, synthetic rating rules, interpolation/truncation
 and counterfactual logic; actual game execution still required.
 Production migration remains blocked until live validation and an
 explicit opt-in integration with regression and performance checks.
+
+### 6O.5 live-export correction
+
+The first live snapshot returned "No loaded 4K scores". The Lua filter
+used the C++ spelling StepsType_dance_single, while the pinned reference's
+GameConstantsAndTypes.cpp StepsTypeToString capitalizes both words and
+EnumHelper.h LuaXType adds the prefix. Use StepsType_Dance_Single.
+The error now reports total PBs, loaded PBs and matching dance-single
+PBs; progress is announced at start and every 200 matrix requests.
+This fixes the proven enum mismatch, not yet live rating parity.
+
+After restoring the previous overlay with the folder actually used to
+install it, regenerate the same matrix with a fresh token and current
+actor (do not copy the old actor.lua):
+
+    python scripts/native_mina_matrix.py retry --previous-folder pruebasgpt/mina-6o4-matrix --folder pruebasgpt/mina-6o4-fixed
+
+Install/restore with mina-6o4-fixed and audit that folder. Prior JSON
+reports refer to the old export; use new report filenames for all three
+phases. The engine and frozen matrix source inventory are unchanged.

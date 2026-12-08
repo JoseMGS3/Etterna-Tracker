@@ -1,4 +1,7 @@
 import unittest
+import json
+from pathlib import Path
+import tempfile
 from scripts.native_mina_matrix import GRID,MID,GOALS,matrix_cases,msd_cache_value,msd_interpolate,f32
 from scripts.native_mina_export import parse_export
 from scripts.native_mina_normalizer import POLICY
@@ -31,3 +34,25 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(meta["profile_guid"],"g")
         self.assertEqual(x["a"]["live_msd"],x["a"]["live_ssr"])
         with self.assertRaises(ValueError):parse_export(raw.replace("S\t"+v,"M\t"+v+"\nS\t"+v),"t")
+
+    def test_retry_regenerates_actor_and_token(self):
+        from scripts.native_mina_matrix import retry
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);old=root/"old";new=root/"new";old.mkdir()
+            manifest={"schema":"mina527-export-v1","token":"old","destination":"Save/native-mina-old.tsv","root":str(root),
+                "matrix":{"expected_engine_sha256":"h"},"cases":[{"id":"a","chart_key":"X1","rate":1.,"goal":.93,"msd":True}]}
+            (old/"manifest.json").write_text(json.dumps(manifest))
+            (old/"actor.lua").write_text("STALE")
+            retry(old,new)
+            fresh=json.loads((new/"manifest.json").read_text())
+            self.assertEqual(fresh["cases"],manifest["cases"])
+            self.assertEqual(fresh["matrix"],manifest["matrix"])
+            self.assertEqual(fresh["retry_of"],"old")
+            self.assertNotEqual(fresh["token"],"old")
+            self.assertEqual(fresh["destination"],"Save/native-mina-"+fresh["token"]+".tsv")
+            actor=(new/"actor.lua").read_text()
+            self.assertIn('StepsType_Dance_Single',actor)
+            self.assertNotIn('== "StepsType_dance_single"',actor)
+            self.assertNotIn("STALE",actor)
+            self.assertFalse((new/"install.json").exists())
+            with self.assertRaises(FileExistsError):retry(old,new)

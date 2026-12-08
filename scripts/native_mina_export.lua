@@ -17,13 +17,19 @@ local function rating_snapshot()
     assert(PREFSMAN:GetPreference("SortBySSRNormPercent") == true, "Enable SortBySSRNormPercent for rating audit")
     SCOREMAN:SortSSRs("Skillset_Overall")
     local pb, charts, count = {}, {}, 0
+    local total_pb, loaded_pb, single_pb = 0, 0, 0
     for i = 1, 200001 do
         local hs = SCOREMAN:GetTopSSRHighScore(i, "Skillset_Overall")
         if not hs then break end
         assert(i <= 200000, "PB inventory limit")
+        total_pb = total_pb + 1
         local key = hs:GetChartKey()
         local st = SONGMAN:GetStepsByChartKey(key)
-        if st and st:GetStepsType() == "StepsType_dance_single" then
+        if st then loaded_pb = loaded_pb + 1 end
+        -- EnumHelper::LuaXType prefixes StepsTypeToString, whose words
+        -- are capitalized: StepsType_Dance_Single, not the C++ enum name.
+        if st and st:GetStepsType() == "StepsType_Dance_Single" then
+            single_pb = single_pb + 1
             local id = hs:GetScoreKey()
             assert(not pb[id], "Duplicate PB")
             pb[id] = true
@@ -50,7 +56,7 @@ local function rating_snapshot()
         end
     end
     for id in pairs(pb) do assert(seen[id],"Missing PB (possibly colliding display rate)") end
-    assert(count > 0, "No loaded 4K scores")
+    assert(count > 0, string.format("No loaded 4K scores (PB total=%d, loaded=%d, dance-single=%d)", total_pb, loaded_pb, single_pb))
     return "B\tok\t"..tostring(count).."\n"..table.concat(records,"\n")
 end
 local previous = nil
@@ -116,6 +122,7 @@ return Def.ActorFrame {
             local success, snapshot = pcall(rating_snapshot)
             lines[#lines+1] = success and snapshot or ("B\tunavailable\t"..hex(snapshot))
         end
+        SCREENMAN:SystemMessage("MinaCalc diagnostic started: "..tostring(#cases).." scenarios")
         self:sleep(0.5):queuecommand("ExportNext")
     end,
     ExportNextCommand=function(self)
@@ -130,6 +137,7 @@ return Def.ActorFrame {
         local ok, result = pcall(export,c)
         if ok then lines[#lines+1] = result
         else lines[#lines+1] = "E\t"..c.id.."\t"..hex(result) end
+        if i % 200 == 0 then SCREENMAN:SystemMessage("MinaCalc diagnostic: "..tostring(i).."/"..tostring(#cases)) end
         i = i + 1
         self:sleep(0.01):queuecommand("ExportNext")
     end
