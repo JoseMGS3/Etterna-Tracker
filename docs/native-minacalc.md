@@ -876,3 +876,19 @@ library grids. If it blocks, inspect the report before relaxing any
 selection or eligibility rule. No Reload is required just to install
 these presentation/experimental script changes; Reload only if the
 saved profile is newer than publication.
+
+### 6O.8.4 — profile parser diagnostic classification
+
+The original saved-baseline gate rejected every importer diagnostic.
+Allow only the existing in-memory XML character-recovery warning when
+the recovered XML has no replacement characters in structural rating
+names, score keys/rates, eligibility, normalized accuracy, skill SSR
+vectors or saved rating fields. All other parser diagnostics remain
+blocking, with up to three actual reasons in the report. The accepted
+recovery warnings are retained in successful baseline proof. Existing
+full ScoreKey inventory, file SHA, selection ambiguity, and eight-axis
+rating checks remain mandatory. No profile file writes and no change
+to the global importer. The user's specific diagnostic has not yet
+been inspected; this does not guarantee that their next audit passes.
+The SortBySSRNormPercent gate is unchanged pending independent
+verification of PB behavior with that preference disabled.

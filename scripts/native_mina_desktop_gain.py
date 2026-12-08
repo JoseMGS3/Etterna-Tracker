@@ -18,7 +18,7 @@ from tracker.desktop_charts import local_simfile
 from tracker.desktop_insights import build_personal_model
 from tracker.desktop_contributions import gain_candidate,SSR_GAIN_LIMIT
 from tracker.incremental_store import file_hash,stat_token
-from tracker.profile import read_profile
+from tracker.profile import read_profile,_load_xml
 from tracker.desktop_runtime import exclusive,update_lock
 from . import native_mina_library as library
 from .native_mina_audit import SKILLS,numbers
@@ -62,7 +62,7 @@ def reconstruct(scores,installed):
         seen.add(s.score_key)
         if s.chart_key not in installed:continue
         if (type(s.calc_version) is not int or type(s.valid) is not bool or type(s.no_chord_cohesion) is not bool
-            or not isinstance(s.grade,str) or not s.grade or type(s.ssr_norm_percent) not in (int,float)
+            or not isinstance(s.grade,str) or not s.grade or "\ufffd" in s.grade or type(s.ssr_norm_percent) not in (int,float)
             or not math.isfinite(s.ssr_norm_percent) or s.ssr_norm_percent>1 or not math.isfinite(s.rate) or s.rate<=0):
             raise ValueError("Incomplete saved score eligibility/accuracy: "+s.score_key)
         try:values=numbers({k:f32(s.stored_ssrs[k]) for k in SKILLS})
@@ -84,6 +84,35 @@ def reconstruct(scores,installed):
     if not any(s["calc_version"]==527 and s["valid"] and s["no_cc"] and not s["failed"] for s in rows):raise ValueError("No eligible CalcVersion 527 scores")
     return rows,ties
 
+def read_baseline_scores(path):
+    scores,issues=read_profile(path)
+    recovery=[i for i in issues if i.startswith("XML character recovery:")]
+    blocked=[i for i in issues if not i.startswith("XML character recovery:")]
+    if blocked:
+        raise ValueError("Saved score inventory has blocking parser diagnostics: "+
+                         " | ".join(i[:300] for i in blocked[:3])+
+                         f" ({len(blocked)} blocking diagnostic(s))")
+    if recovery:
+        # The importer only substitutes illegal literal characters in memory.
+        # Verify that no replacement character entered rating-relevant XML
+        # names, identifiers, rates, eligibility or numerical fields.
+        root=_load_xml(Path(path),[])
+        critical={"SSRNormPercent","SSRCalcVersion","EtternaValid","NoChordCohesion",
+                  "Grade","SkillsetSSRs","PlayerSkillsets","PlayerRating"}
+        for section in (root.find("PlayerScores"),root.find("GeneralData")):
+            if section is None:raise ValueError("Missing rating XML section after character recovery")
+            for node in section.iter():
+                if "\ufffd" in node.tag or any("\ufffd" in k for k in node.attrib):
+                    raise ValueError("XML character recovery affected a structural rating field")
+                for k in ("Key","Rate"):
+                    if "\ufffd" in node.get(k,""):
+                        raise ValueError("XML character recovery affected a score identity or rate")
+                if node.tag in critical:
+                    for field in node.iter():
+                        if "\ufffd" in (field.text or "") or any("\ufffd" in v for v in field.attrib.values()):
+                            raise ValueError("XML character recovery affected rating field: "+node.tag)
+    return scores,recovery
+
 def prepare_baseline(db,root,config):
     profile=metadata(db,"profile")
     path=Path(profile.get("native_profile") or "").resolve(strict=True)
@@ -92,8 +121,7 @@ def prepare_baseline(db,root,config):
     sha=profile.get("profile_sha256")
     if file_hash(path)!=sha:raise ValueError("Saved profile changed; Reload before SSR Gain")
     token=installed_token(root);normalized_preference(root)
-    scores,issues=read_profile(path)
-    if issues:raise ValueError("Saved score inventory has parser diagnostics; cannot certify complete baseline")
+    scores,recovery=read_baseline_scores(path)
     published={r[0] for r in db.execute("SELECT score_key FROM plays")}
     if published!={s.score_key for s in scores}:raise ValueError("Saved and published score inventories differ")
     installed=set(cache_metadata(root))
@@ -113,7 +141,7 @@ def prepare_baseline(db,root,config):
                           "scores":len(rows),"saved_scores":len(scores),"excluded_not_installed":len(scores)-len(rows),
                           "selection_variants":len(variants),"equivalent_pb_ties":ties,
                           "profile_sha256":sha,"source":"saved_profile_unique_or_equivalent_pb",
-                          "live_pb_identity_proven":False},path,token
+                          "live_pb_identity_proven":False,"profile_recovery_warnings":recovery},path,token
 
 def current_grids(dbpath,root,config,sha):
     rows=library.legacy.inventory(root);ns=library.namespace(root,sha)

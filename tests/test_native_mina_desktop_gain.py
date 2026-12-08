@@ -100,3 +100,29 @@ class DesktopGainTests(unittest.TestCase):
         with patch.object(gain,"local_simfile",return_value=Path("a.sm")),patch.object(gain.library,"valid_result",return_value=True):
             with self.assertRaisesRegex(ValueError,"geometry differs"):
                 gain.project(service,Path("."),("a.sm",),v,{"chart_key":"X1","analysis_rate":1},.97,None)
+
+    def test_recovered_xml_metadata_is_not_a_blanket_blocker(self):
+        import tempfile
+        from pathlib import Path
+        from scripts.native_mina_desktop_gain import read_baseline_scores
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"Etterna.xml"
+            template=(b'<Stats><GeneralData><DisplayName>name</DisplayName></GeneralData>'
+                      b'<PlayerScores><Chart Key="X1" Song="song"><ScoresAt Rate="1.0">'
+                      b'<Score Key="a"><SSRNormPercent>0.96</SSRNormPercent>'
+                      b'<SSRCalcVersion>527</SSRCalcVersion><EtternaValid>1</EtternaValid>'
+                      b'<NoChordCohesion>1</NoChordCohesion><Grade>Tier01</Grade>'
+                      b'</Score></ScoresAt></Chart></PlayerScores></Stats>')
+            for raw in (template.replace(b'Song="song"',b'Song="so\x01ng"'),
+                        template.replace(b'>name<',b'>na\xffme<')):
+                path.write_bytes(raw)
+                rows,warnings=read_baseline_scores(path)
+                self.assertEqual([r.score_key for r in rows],["a"])
+                self.assertEqual(len(warnings),1)
+                self.assertEqual(path.read_bytes(),raw)
+            for raw in (template.replace(b'0.96',b'0.\x0196'),
+                        template.replace(b'Tier01',b'Tier\x0101'),
+                        template.replace(b'Key="a"',b'Key="a\x01"'),
+                        template.replace(b'Rate="1.0"',b'Rate="broken"')):
+                path.write_bytes(raw)
+                with self.assertRaises(ValueError):read_baseline_scores(path)
