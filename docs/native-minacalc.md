@@ -289,3 +289,71 @@ bounded scope; no production adoption is authorized. Freeze this reference
 before 6O.4 MSD/SSR verification. Keep the excluded cases visible; do not
 silently use cache timing or substitute another source. Further live
 special-case validation and independent coverage work remain follow-ups.
+
+## 6O.4–6O.6 — Live validation and gain candidate (not enabled in desktop)
+
+6O.4 matrix: 24 previously accepted charts (12 SM, 3 SSC, 9 OSU);
+14 standard rates 0.7–2.0, goals .8/.8999/.9/.93/.95/.965/1.0,
+plus SSR at .93 and MSD at rates 1.05 and 1.55. 2400 SSR and 384 MSD
+vectors (22272 skillset values). Uses fresh native GetSSRs and GetMSD
+with the same native executable hash and exact row/variant checks.
+Steps::GetMSD interpolates the standard-rate grid; it is not direct
+MinaCalc at arbitrary rates. NotesWriterSSC::MSDsAtRateToString
+truncates std::to_string(float) to five characters. Compare both
+full and cache representations; require one coherent representation
+per chart, exact SSR and exact source geometry. Do not fit a correction.
+Cached MSD calculated before timing cache reload may differ even with
+the same source. Such differences remain unresolved rather than passed.
+
+6O.5: export the loaded 4K score inventory from ScoreManager's actual
+PB pointers (SortSSRs/GetTopSSRHighScore), GetScoresByKey and per-rate
+GetScores, plus Profile:GetPlayerRating/GetPlayerSkillsetRating.
+Requires SortBySSRNormPercent enabled because HighScore:GetWifeScore
+otherwise returns unnormalized Wife. No preference writes. Export
+rejects missing PBs, colliding identities, incomplete score lists,
+and caps inventory at 200000. Python implements native RateToKey
+(10000 units), observed PB identity, eligible non-CC PB first,
+CC top-slot fallback, two Overall-SSR top slots per ChartKey,
+and final non-CC PB filter. Equal-accuracy non-CC PB ambiguity and
+ties at the top-two cutoff fail closed. Aggregate uses float32
+search variables, double erfc/pow, 11 steps, 1.05 multiplier, clamp
+0..100; Overall averages seven axes. MSVC std::reduce order and
+libm differences may affect final float bits; require abs error <=1e-5
+on all eight axes, report exact separately. Historical stale TopScore
+flags are not exposed by Lua; mismatch blocks gain instead of inventing
+a correction. Profile GUID remains local to the export/matrix report;
+score-level snapshot remains only in local TSV, not the matrix report.
+
+6O.6: experimental CLI native_mina_gain.py, not invoked by desktop.
+Requires accepted matrix and a recomputed matching live-rating report,
+same export, manifest and engine hash. Re-normalize each candidate and
+verify exact source identity/geometry against live rows; no fallback,
+no extrapolation above native goal cap. Evaluate strictly improved
+normalized Wife against current rate PB, reapply native selection and
+aggregate seven axes. Return all eight before/after/delta values, note
+no-PB-improvement, rejected cases and cap. A positive projected gain is
+hypothetical, not a score or guarantee of real future rating. No changes
+to Dan, Ethan, legacy SSR Gain, Library Analysis, desktop DB, or caches.
+
+Commands from repo root with Etterna closed; replace python with local
+interpreter. Ensure LiftsOnOsuHolds=0 and SortBySSRNormPercent=1 for
+the native snapshot; restore preference afterwards if changed manually.
+
+    python scripts/native_mina_matrix.py prepare --previous-folder pruebasgpt/mina-native-expanded --baseline-report pruebasgpt/mina-expanded-v10-rc1.json --folder pruebasgpt/mina-6o4-matrix
+    python scripts/native_mina_export.py install --folder pruebasgpt/mina-6o4-matrix --theme Rebirth
+
+Open Etterna to title menu; allow export to finish, close Etterna.
+
+    python scripts/native_mina_export.py restore --folder pruebasgpt/mina-6o4-matrix
+    python scripts/native_mina_matrix.py audit --folder pruebasgpt/mina-6o4-matrix --output pruebasgpt/mina-6o4-matrix.json
+    python scripts/native_mina_rating.py --folder pruebasgpt/mina-6o4-matrix --output pruebasgpt/mina-6o5-rating.json
+    python scripts/native_mina_gain.py --folder pruebasgpt/mina-6o4-matrix --matrix-report pruebasgpt/mina-6o4-matrix.json --rating-report pruebasgpt/mina-6o5-rating.json --output pruebasgpt/mina-6o6-gain.json
+
+Default gain audit: first six matrix charts, rates 1.2/1.5 and
+goals .95/.98, 24 projections at most. Optional --chart-key, --rates,
+--goals, --limit. Reports never overwritten. Any nonzero exit can
+indicate a refused gate or diagnostic discrepancy; inspect JSON.
+CI covers protocol, synthetic rating rules, interpolation/truncation
+and counterfactual logic; actual game execution still required.
+Production migration remains blocked until live validation and an
+explicit opt-in integration with regression and performance checks.
