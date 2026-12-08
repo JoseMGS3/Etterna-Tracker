@@ -196,3 +196,45 @@ class DesktopGainTests(unittest.TestCase):
                 self.assertIsNone(gain.equivalent_grid_group(Path("."),members,{"a":v,"b":dict(v,**{field:value})}))
             check.return_value=False
             self.assertIsNone(gain.equivalent_grid_group(Path("."),members,{"a":v,"b":v}))
+
+    def test_shared_inventory_collision_and_snapshot(self):
+        from unittest.mock import Mock
+        from scripts.native_mina_desktop_gain import inventory_from_metadata
+        resolver=Mock()
+        resolver.identity.side_effect=lambda row:(row["id"],row["path"])
+        def row(cid,key,msd):
+            return {"id":cid,"path":cid+".sm","key":key,"msd":msd}
+        native={"X1":[row("a","X1","1"),row("a","X1","2")],
+                "X2":[row("b","X2","3"),row("b","X2","3")]}
+        self.assertEqual(inventory_from_metadata(None,native,resolver),
+                         {"b":("b.sm","3","X2",None,None)})
+
+    def test_projection_groups_preserve_budget_and_unique_variant(self):
+        from scripts.native_mina_desktop_gain import projection_groups,diversified_shortlist
+        def entry(cid,key,rate,rank):
+            return ({"chart":{"chart_id":cid,"chart_key":key,"analysis_rate":rate},
+                     "_rank":(rank,),"difficulty":20.},None)
+        candidates=[entry("a","X1",.9,0),entry("b","X2",1,1),
+                    entry("a","X1",1,2),entry("a","X1",1.1,3),
+                    entry("a","X1",1.2,4),entry("c","X3",1,5)]
+        groups=projection_groups(candidates,5)
+        self.assertEqual([len(g) for g in groups],[3,1,1])
+        self.assertEqual([g[0][0]["chart"]["chart_id"] for g in groups],["a","b","c"])
+        diverse=diversified_shortlist(candidates,{("a",90,20):[candidates[0]],("b",100,20):[candidates[1]]},4)
+        self.assertEqual(len({(c[0]["chart"]["chart_id"],c[0]["chart"]["analysis_rate"]) for c in diverse}),len(diverse))
+
+    def test_projection_batch_checks_geometry_and_preserves_order(self):
+        from unittest.mock import Mock,patch
+        from pathlib import Path
+        from types import SimpleNamespace
+        from scripts import native_mina_desktop_gain as gain
+        service=Mock()
+        service.calculate_chart.return_value={"rows_sha256":"expected","timing_dependencies_sha256":"proof",
+            "results":[{"rows":[{"values":{"Overall":21.},"effective_goal":.93}]},
+                       {"rows":[{"values":{"Overall":22.},"effective_goal":.96}]}]}
+        v={"variant_key":"V1:test:0","rows_sha256":"expected","source_digest":"proof"}
+        requests=[({"chart_key":"X1","analysis_rate":.9},.93),({"chart_key":"X1","analysis_rate":1.},.96)]
+        with patch.object(gain,"local_simfile",return_value=Path("a.sm")),patch.object(gain.library,"valid_result",return_value=True),patch.object(gain,"counterfactual",side_effect=["first","second"]):
+            self.assertEqual(gain.project_many(service,Path("."),("a.sm",),v,requests,SimpleNamespace(variants=[[]])),[("first",.93),("second",.96)])
+            self.assertEqual(service.calculate_chart.call_count,1)
+            self.assertEqual(service.calculate_chart.call_args.args[3],[{"command":"ssr","rate":.9,"goals":[.93]},{"command":"ssr","rate":1.,"goals":[.96]}])

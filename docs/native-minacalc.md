@@ -1114,3 +1114,19 @@ for mismatches; resolve failed osu variant as in existing library path.
 No library or engine cache writes; same namespace. No live SSR or
 geometry parity claim. UTF-8 and other loader changes pending targeted
 evidence and safe namespace migration. No full library recalculation.
+
+## 6O.8.4f/g/h — Bounded gain optimization checkpoint
+
+Share one read-only native metadata snapshot between the saved baseline and
+library scan, retaining inventory-token checks and strict final source checks.
+Group up to three SSR commands for an identical chart variant; use the same
+individual request keys, source proofs, engine and rating counterfactual.
+Default budget remains 24. CLI-only --candidate-budget (24..192) and
+--diverse-shortlist explore alternative skill/rate/integer-MSD strata, with
+half the budget retaining original priority and the existing 45-second
+budget. Compare original and wider modes before changing desktop defaults.
+No persistent session index, baseline cache, library namespace change,
+production migration, or automatic admission of timing discrepancies.
+Native-cache audit: 3388/3388 comparable scenarios exact; 112 unresolved.
+Raw simfile: 2723/3213 exact geometry, maximum SSR error 0.589998.
+MSD agreement alone is insufficient to select runtime timing.

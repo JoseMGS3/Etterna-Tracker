@@ -14,7 +14,7 @@ import sqlite3
 import time
 
 from tracker.desktop_api import cache_metadata,readonly,native_summary
-from tracker.desktop_charts import local_simfile
+from tracker.desktop_charts import LibraryResolver,local_simfile
 from tracker.desktop_insights import build_personal_model
 from tracker.desktop_contributions import gain_candidate,SSR_GAIN_LIMIT
 from tracker.incremental_store import file_hash,stat_token
@@ -160,16 +160,17 @@ def validate_published_inventory(db,scores,installed,profile,config):
         raise ValueError("Saved and published score inventories differ; unproven omissions="+str(len(missing-ignored))+", unexpected published exclusions="+str(len(ignored-missing))+"; "+detail)
     return len(missing)
 
-def prepare_baseline(db,root,config):
+def prepare_baseline(db,root,config,*,native=None,inventory_token=None):
     profile=metadata(db,"profile")
     path=Path(profile.get("native_profile") or "").resolve(strict=True)
     if path!=Path(config["profile"]).resolve(strict=True) or not path.is_relative_to((root/"Save/LocalProfiles").resolve()):
         raise ValueError("Published profile differs from selected installation")
     sha=profile.get("profile_sha256")
     if file_hash(path)!=sha:raise ValueError("Saved profile changed; Reload before SSR Gain")
-    token=installed_token(root)
+    token=installed_token(root) if inventory_token is None else inventory_token
+    if installed_token(root)!=token:raise ValueError("Native inventory changed before baseline")
     scores,recovery=read_baseline_scores(path)
-    installed=set(cache_metadata(root))
+    installed=set(cache_metadata(root) if native is None else native)
     excluded_non4k=validate_published_inventory(db,scores,installed,profile,config)
     rows,ties=reconstruct(scores,installed)
     defaults=[r for r in rows if r["ssr_source"]=="xml_loader_default_zero"]
@@ -217,8 +218,23 @@ def equivalent_grid_group(root,members,results):
         accepted[cid]=(item,v)
     return accepted if len(accepted)>1 else None
 
-def current_grids(dbpath,root,config,sha):
-    rows=library.legacy.inventory(root);ns=library.namespace(root,sha)
+def inventory_from_metadata(root,native,resolver):
+    # Same identity/collision rules as legacy.inventory; share its read snapshot.
+    out={}
+    for group in native.values():
+        for row in group:
+            ident=resolver.identity(row)
+            if ident:
+                cid,rel=ident
+                item=(rel,row.get("msd"),row["key"],row.get("name"),row.get("description"))
+                out[cid]=None if cid in out and out[cid]!=item else item
+    return {k:v for k,v in out.items() if v is not None}
+
+
+def current_grids(dbpath,root,config,sha,*,native=None):
+    resolver=LibraryResolver(root)
+    rows=inventory_from_metadata(root,cache_metadata(root) if native is None else native,resolver)
+    ns=library.namespace(root,sha)
     path=library.db_path(dbpath,root,config)
     if not path.is_file():raise ValueError("Run experimental MinaCalc 527 Library Analysis first")
     with closing(library.open_db(path)) as conn:results=library.load(conn,ns)
@@ -234,7 +250,7 @@ def current_grids(dbpath,root,config,sha):
             continue
         cid,item=members[0];v=results.get(cid)
         if not v or v.get("comparison")!="exact_cache_match":continue
-        path=local_simfile(root,item[0])
+        path=resolver.source(item[0])
         if path and library.valid_result(root,path,item,v):out[cid]=(item,v)
     if not out:raise ValueError("No current unambiguous 527 grids with exact stored MSD match; run Library Analysis")
     return out,len(rows),equivalent,dict(diag)
@@ -258,19 +274,75 @@ def personal_rows(db,grids,scores):
                         msd=values["Overall"],msds=values,dominant=dominant))
     return out
 
-def project(service,root,item,v,chart,target,prepared):
+def project_many(service,root,item,v,requests,prepared):
+    """Batch the same exact source variant, retaining individual SSR commands."""
+    if not 1<=len(requests)<=3:raise ValueError("Invalid projection group")
     source=local_simfile(root,item[0])
     if source is None or not library.valid_result(root,source,item,v,strict=True):raise ValueError("Stale native library source")
-    result=service.calculate_chart(root,item[0],v["variant_key"],
-        [{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]}],timing=library.TIMING)
+    specs=[{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]} for chart,target in requests]
+    result=service.calculate_chart(root,item[0],v["variant_key"],specs,timing=library.TIMING)
     if (result["rows_sha256"]!=v["rows_sha256"] or result["timing_dependencies_sha256"]!=v["source_digest"]
         or not library.valid_result(root,source,item,v,strict=True)):
         raise ValueError("SSR geometry differs from the analyzed MSD source")
-    answer=result["results"][0]["rows"][0]
-    projection=counterfactual([],prepared.variants[0],chart["chart_key"],chart["analysis_rate"],target,answer["values"],prepared=prepared)
-    return projection,answer["effective_goal"]
+    if len(result["results"])!=len(requests):raise ValueError("Incomplete SSR projection batch")
+    answers=[]
+    for (chart,target),response in zip(requests,result["results"]):
+        answer=response["rows"][0]
+        projection=counterfactual([],prepared.variants[0],chart["chart_key"],chart["analysis_rate"],target,answer["values"],prepared=prepared)
+        answers.append((projection,answer["effective_goal"]))
+    return answers
 
-def recommend(dbpath,db,a):
+
+def project(service,root,item,v,chart,target,prepared):
+    return project_many(service,root,item,v,[(chart,target)],prepared)[0]
+
+
+def shortlist_bucket(candidate):
+    chart=candidate["chart"]
+    return (chart.get("dominant") or "",round(chart["analysis_rate"]*100),
+            math.floor(candidate["difficulty"]))
+
+
+def trim_candidates(candidates,limit):
+    candidates.sort(key=lambda x:x[0]["_rank"])
+    del candidates[limit:]
+
+
+def diversified_shortlist(top,buckets,budget):
+    """Keep half the shortlist by original rank, then round-robin strata."""
+    ordered=[];seen=set()
+    def add(entry):
+        c=entry[0]["chart"];key=(c["chart_id"],c["analysis_rate"])
+        if key not in seen:seen.add(key);ordered.append(entry)
+    for entry in top[:budget//2]:add(entry)
+    queues=[iter(v) for _,v in sorted(buckets.items(),key=lambda kv:kv[1][0][0]["_rank"])]
+    while queues and len(ordered)<4*budget:
+        remaining=[]
+        for q in queues:
+            entry=next(q,None)
+            if entry is not None:add(entry);remaining.append(q)
+            if len(ordered)>=4*budget:break
+        queues=remaining
+    for entry in top:
+        if len(ordered)>=4*budget:break
+        add(entry)
+    return ordered
+
+
+def projection_groups(candidates,budget):
+    """Preselect with the original per-key limit, group exact chart variants."""
+    per_key=Counter();groups={};count=0
+    for entry in candidates[:4*budget]:
+        candidate=entry[0];chart=candidate["chart"];key=chart["chart_key"]
+        if per_key[key]>=3:continue
+        per_key[key]+=1;count+=1
+        groups.setdefault(chart["chart_id"],[]).append(entry)
+        if count>=budget:break
+    return list(groups.values())
+
+
+def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False):
+    if type(candidate_budget) is not int or not SSR_GAIN_LIMIT<=candidate_budget<=192:raise ValueError("Invalid experimental candidate budget")
     start=time.monotonic();axis=a["pool"];rates=list(range(a["min_rate"],a["max_rate"]+1,5))
     timings={};stage_start=start
     def mark(stage):
@@ -279,17 +351,20 @@ def recommend(dbpath,db,a):
     result={"policy":POLICY,"items":[],"total":0,"limit":a["limit"],"offset":a["offset"],
         "anchor":None,"anchor_maps":0,"pool_maps":0,"reason":None,"as_of":None,"cap":SSR_GAIN_LIMIT,"capped":False,
         "requested_rates":rates,"available_rates":[],"gain_axis":axis,"gain_policy":POLICY,
-        "gain_baseline":None,"gain_saved":None,"gain_budget":SSR_GAIN_LIMIT,"gain_evaluated":0,"gain_skipped":0,
+        "gain_baseline":None,"gain_saved":None,"gain_budget":candidate_budget,"gain_evaluated":0,"gain_skipped":0,
         "gain_candidates":0,"gain_truncated":False,"gain_warning":"Saved-profile candidate; no live PB identity or live SSR parity claim.",
-        "gain_engine":"native527","gain_diagnostics":{}}
+        "gain_engine":"native527","gain_diagnostics":{},"gain_shortlist_policy":"diverse_v1" if diverse else "original_rank", "gain_projection_batches":0}
     try:
         with exclusive(update_lock(dbpath)):
             config,root,engine,sha=library.config_root(dbpath)
             mark("configuration_and_lock")
-            scores,prepared,proof,path,token=prepare_baseline(db,root,config)
+            token=installed_token(root);native=cache_metadata(root)
+            if installed_token(root)!=token:raise ValueError("Native inventory changed during snapshot")
+            mark("inventory_snapshot")
+            scores,prepared,proof,path,token=prepare_baseline(db,root,config,native=native,inventory_token=token)
             mark("baseline")
             result.update(gain_baseline=prepared.before[axis],gain_saved=proof["saved"][axis],gain_baseline_proof=proof)
-            grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha)
+            grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha,native=native)
             mark("grid_scan")
             result.update(available_rates=rates,gain_grid_charts=len(grids),gain_inventory_charts=inventory_count,
                           gain_grid_diagnostics=grid_diagnostics,gain_unique_grid_keys=len({item[2] for item,v in grids.values()}))
@@ -297,7 +372,7 @@ def recommend(dbpath,db,a):
             mark("personal_model")
             result.update(anchor=pool["anchor"],anchor_maps=pool["anchor_maps"],pool_maps=pool["maps"],as_of=model["as_of"])
             if not pool["maps"]:raise ValueError("No linked valid CalcVersion 527 historical samples with current exact source grids; analyze more charts")
-            known={s["chart_key"] for s in scores};candidates=[];diagnostics=Counter();seen_equivalent=set()
+            known={s["chart_key"] for s in scores};candidates=[];diagnostics=Counter();seen_equivalent=set();buckets=defaultdict(list)
             pb={(s["chart_key"],rate_key(s["rate"])):s["goal"] for s in scores if s["pb"]}
             for raw,source,search,plays in db.execute("SELECT c.payload,c.source,c.search,(SELECT count(*) FROM play_charts p WHERE p.chart_id=c.chart_id) FROM library c ORDER BY c.chart_id"):
                 if time.monotonic()-start>BUDGET_SECONDS:result["gain_truncated"]=True;break
@@ -321,34 +396,55 @@ def recommend(dbpath,db,a):
                     if f32(candidate["target_accuracy"])<=pb.get((c["chart_key"],rate_key(r/100)),-math.inf):
                         diagnostics["not_pb_improvement"]+=1;continue
                     result["gain_candidates"]+=1;candidates.append((candidate,g))
-                    if len(candidates)>=8*SSR_GAIN_LIMIT:
-                        candidates.sort(key=lambda x:x[0]["_rank"]);del candidates[4*SSR_GAIN_LIMIT:]
-            candidates.sort(key=lambda x:x[0]["_rank"]);selected=[];per_key=Counter()
+                    if diverse:
+                        bucket=buckets[shortlist_bucket(candidate)];bucket.append((candidate,g))
+                        if len(bucket)>8:trim_candidates(bucket,4)
+                    if len(candidates)>=8*candidate_budget:
+                        trim_candidates(candidates,4*candidate_budget)
+            trim_candidates(candidates,4*candidate_budget)
+            if diverse:
+                for bucket in buckets.values():trim_candidates(bucket,4)
+                candidates=diversified_shortlist(candidates,buckets,candidate_budget)
+            selected=[]
             mark("shortlist")
             projection_seconds=0.;projection_calls=0
             if candidates and time.monotonic()-start<BUDGET_SECONDS:
                 with NativeMinaService(dbpath,config,engine=engine,timeout=12,evict=True) as service:
-                    for candidate,(item,v) in candidates[:4*SSR_GAIN_LIMIT]:
+                    for group in projection_groups(candidates,candidate_budget):
                         remaining=BUDGET_SECONDS-(time.monotonic()-start)
-                        if result["gain_evaluated"]>=SSR_GAIN_LIMIT or remaining<=0:result["gain_truncated"]=True;break
-                        chart=candidate["chart"];key=chart["chart_key"]
-                        if per_key[key]>=3:result["gain_truncated"]=True;continue
-                        per_key[key]+=1;result["gain_evaluated"]+=1;service.timeout=min(12,remaining)
+                        if remaining<=0:result["gain_truncated"]=True;break
+                        item,v=group[0][1]
+                        requests=[(c["chart"],c["target_accuracy"]) for c,_ in group]
+                        service.timeout=min(12,remaining)
+                        result["gain_evaluated"]+=len(group)
+                        projection_start=time.monotonic()
                         try:
-                            projection_start=time.monotonic()
-                            try:p,effective=project(service,root,item,v,chart,candidate["target_accuracy"],prepared)
-                            finally:
-                                projection_seconds+=time.monotonic()-projection_start;projection_calls+=1
-                            if p["status"]!="projected" or not p["selected"] or p["delta"][axis]<=0:
-                                diagnostics[p["status"] if p["status"]!="projected" else "not_selected_or_no_positive_gain"]+=1;continue
-                            candidate.update(rating_gain=p["delta"][axis],rating_before=p["before"][axis],rating_after=p["after"][axis],
-                                potential=p["ssr"][axis],gain_axes=p["delta"],rating_before_axes=p["before"],rating_after_axes=p["after"],
-                                potential_ssrs=p["ssr"],effective_goal=effective,previous_goal=p["previous_goal"])
-                            candidate.pop("_rank",None);selected.append(candidate)
+                            try:
+                                result["gain_projection_batches"]+=1
+                                answers=project_many(service,root,item,v,requests,prepared)
+                            except ValueError as exc:
+                                # A large source can exceed the multi-command byte bound.
+                                # Preserve the single-command behavior in that case only.
+                                if len(group)==1 or "batch exceeds byte budget" not in str(exc):raise
+                                answers=[]
+                                for chart,target in requests:
+                                    remaining=BUDGET_SECONDS-(time.monotonic()-start)
+                                    if remaining<=0:raise ValueError("Projection budget exhausted")
+                                    service.timeout=min(12,remaining)
+                                    result["gain_projection_batches"]+=1
+                                    answers.append(project(service,root,item,v,chart,target,prepared))
+                            for (candidate,_),(p,effective) in zip(group,answers):
+                                if p["status"]!="projected" or not p["selected"] or p["delta"][axis]<=0:
+                                    diagnostics[p["status"] if p["status"]!="projected" else "not_selected_or_no_positive_gain"]+=1;continue
+                                candidate.update(rating_gain=p["delta"][axis],rating_before=p["before"][axis],rating_after=p["after"][axis],
+                                    potential=p["ssr"][axis],gain_axes=p["delta"],rating_before_axes=p["before"],rating_after_axes=p["after"],
+                                    potential_ssrs=p["ssr"],effective_goal=effective,previous_goal=p["previous_goal"])
+                                candidate.pop("_rank",None);selected.append(candidate)
                         except (OSError,ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
-                            result["gain_skipped"]+=1;diagnostics[str(exc)[:160]]+=1
-                            # Cache/engine failures must not silently fall back.
+                            result["gain_skipped"]+=len(group);diagnostics[str(exc)[:160]]+=len(group)
                             if "engine" in str(exc).lower() or "cache" in str(exc).lower():raise
+                        finally:
+                            projection_seconds+=time.monotonic()-projection_start;projection_calls+=len(group)
             mark("projection_batch")
             result["gain_projection_calls"]=projection_calls
             result["gain_projection_seconds"]=round(projection_seconds,6)
@@ -385,6 +481,8 @@ def main():
     p.add_argument("--min-rate",type=int,default=95);p.add_argument("--max-rate",type=int,default=105)
     p.add_argument("--skill",choices=SKILLS,default="Overall")
     p.add_argument("--baseline-only",action="store_true")
+    p.add_argument("--candidate-budget",type=int,default=SSR_GAIN_LIMIT)
+    p.add_argument("--diverse-shortlist",action="store_true")
     a=p.parse_args();report={"kind":"native527_desktop_gain_audit","production_rating_changed":False}
     from tracker.desktop_charts import recommend_options
     try:
@@ -397,7 +495,7 @@ def main():
                     report.update(passed=True,baseline=proof,engine_sha256=sha)
             else:
                 result=recommend(a.db,db,recommend_options({"tab":"ssr_gain","mode":"native","pool":a.skill,
-                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}))
+                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}),candidate_budget=a.candidate_budget,diverse=a.diverse_shortlist)
                 report.update(passed=not result.get("gain_blocked",False) and bool(result["items"]),result=result)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError,sqlite3.Error) as exc:
         report.update(passed=False,reason=str(exc))
