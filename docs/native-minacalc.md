@@ -379,3 +379,33 @@ actor (do not copy the old actor.lua):
 Install/restore with mina-6o4-fixed and audit that folder. Prior JSON
 reports refer to the old export; use new report filenames for all three
 phases. The engine and frozen matrix source inventory are unchanged.
+
+### 6O.5 profile activation correction and rating-only retry
+
+The corrected enum snapshot still returned PB total=0 at ScreenTitleMenu.
+Rebirth's profileSelect.lua calls PROFILEMAN:SetProfileIDToUse only when
+the user selects a profile and enters song selection. The ScoreManager
+Lua queries default to the active profile ID. Capture ratings/PBs from
+ScreenSelectMusic decorations instead; defer the actor until the screen
+has initialized. Do not programmatically select or alter profiles.
+
+The matrix export is independent of profile rating. Reuse the completed
+mina-6o4-fixed TSV and report rather than running the 2400 native cases
+again. Prepare a separate rating-only export with zero chart cases:
+
+    python scripts/native_mina_rating.py --prepare-rating --folder pruebasgpt/mina-6o4-fixed --rating-folder pruebasgpt/mina-6o5-profile --desktop-db pruebasgpt/cache/desktop-ui.db
+    python scripts/native_mina_export.py install --folder pruebasgpt/mina-6o5-profile --theme Rebirth
+
+Select the same published profile in Etterna and enter song selection.
+Do not play a chart. Wait for the export notification; close Etterna.
+
+    python scripts/native_mina_export.py restore --folder pruebasgpt/mina-6o5-profile
+    python scripts/native_mina_rating.py --folder pruebasgpt/mina-6o4-fixed --rating-folder pruebasgpt/mina-6o5-profile --output pruebasgpt/mina-6o5-profile.json
+    python scripts/native_mina_gain.py --folder pruebasgpt/mina-6o4-fixed --rating-folder pruebasgpt/mina-6o5-profile --matrix-report pruebasgpt/mina-6o4-fixed.json --rating-report pruebasgpt/mina-6o5-profile.json --output pruebasgpt/mina-6o6-profile.json
+
+The separate export binds the original matrix token and exact TSV hash,
+checks the published profile GUID and matching lift preference, and
+records its own token/manifest/TSV hashes in rating and gain reports.
+No prior report or export is overwritten. A missing or inconsistent
+live snapshot remains a blocker; no approximation from saved profile
+ratings is substituted. No production integration.

@@ -15,13 +15,13 @@ if __package__:
     from .native_mina_matrix import validate_response
     from .native_mina_normalizer import normalize,POLICY
     from .native_mina_normalizer_audit import verify_reference_identity,ordinal,geometry
-    from .native_mina_rating import load_snapshot,audit as audit_rating,select_all,select_chart,ratings,rate_key
+    from .native_mina_rating import load_snapshot,rating_metadata,audit as audit_rating,select_all,select_chart,ratings,rate_key
 else:
     from native_mina_export import ROOT,DEFAULT_ENGINE,SKILLS,digest,write_new,f32,request,verify_info,numbers,serialize_native
     from native_mina_matrix import validate_response
     from native_mina_normalizer import normalize,POLICY
     from native_mina_normalizer_audit import verify_reference_identity,ordinal,geometry
-    from native_mina_rating import load_snapshot,audit as audit_rating,select_all,select_chart,ratings,rate_key
+    from native_mina_rating import load_snapshot,rating_metadata,audit as audit_rating,select_all,select_chart,ratings,rate_key
 
 GAIN_POLICY="native-527-live-baseline-candidate-v1"
 
@@ -66,7 +66,7 @@ def check_matrix(report,manifest,manifest_hash,engine_hash,export_hash):
             raise ValueError("Matrix chart not accepted")
     return charts
 
-def run(folder,matrix_report,rating_report,engine,output,chart_keys,rates,goals,limit):
+def run(folder,matrix_report,rating_report,engine,output,chart_keys,rates,goals,limit,rating_folder=None):
     if output.exists():raise FileExistsError(output)
     report={"kind":"native_mina_6o6_gain_candidate","policy":GAIN_POLICY,"experimental":True,
             "production_enabled":False,"passed":False,"rows":[]}
@@ -76,9 +76,12 @@ def run(folder,matrix_report,rating_report,engine,output,chart_keys,rates,goals,
         report.update(token=manifest["token"],engine_sha256=engine_hash,export_sha256=export_hash)
         matrix=json.loads(matrix_report.read_text(encoding="utf-8"))
         charts=check_matrix(matrix,manifest,digest((folder/"manifest.json").read_bytes()),engine_hash,export_hash)
-        old=json.loads(rating_report.read_text(encoding="utf-8"));live=audit_rating(folder)
+        old=json.loads(rating_report.read_text(encoding="utf-8"));live=audit_rating(folder,rating_folder)
         if old!=live or live.get("passed") is not True or live.get("export_sha256")!=export_hash:
             raise ValueError("6O.5 rating baseline not accepted or mismatched")
+        meta,binding=rating_metadata(rating_folder,manifest,meta,export_hash)
+        if any(live.get(k)!=v for k,v in binding.items()):raise ValueError("Rating export changed during gain audit")
+        report.update(binding)
         scores=meta["score_rows"];selected=select_all(scores)
         report["baseline"]=ratings(selected)
         report["baseline_error_vs_game"]=live["max_abs_error"]
@@ -136,6 +139,7 @@ def main():
     p.add_argument("--folder",type=Path,required=True);p.add_argument("--matrix-report",type=Path,required=True)
     p.add_argument("--rating-report",type=Path,required=True);p.add_argument("--engine",type=Path,default=DEFAULT_ENGINE)
     p.add_argument("--output",type=Path,required=True);p.add_argument("--chart-key",nargs="+")
+    p.add_argument("--rating-folder",type=Path)
     p.add_argument("--rates",nargs="+",type=float,default=[1.2,1.5]);p.add_argument("--goals",nargs="+",type=float,default=[.95,.98])
     p.add_argument("--limit",type=int,default=6)
     a=p.parse_args()
@@ -143,6 +147,6 @@ def main():
         or any(not math.isfinite(r) or not .7<=r<=2 for r in a.rates)
         or any(not math.isfinite(g) or not .8<g<=1 for g in a.goals)):
         p.error("Invalid gain scenario")
-    return run(a.folder,a.matrix_report,a.rating_report,a.engine.resolve(strict=True),a.output,a.chart_key,a.rates,a.goals,a.limit)
+    return run(a.folder,a.matrix_report,a.rating_report,a.engine.resolve(strict=True),a.output,a.chart_key,a.rates,a.goals,a.limit,a.rating_folder)
 
 if __name__=="__main__":raise SystemExit(main())

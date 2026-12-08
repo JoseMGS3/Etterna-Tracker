@@ -104,12 +104,17 @@ local i = 1
 local running = false
 return Def.ActorFrame {
     OnCommand=function(self)
+        -- Song selection has the active profile. Defer the rating-only
+        -- capture until its screen actors have initialized.
+        self:sleep(#cases == 0 and 1.0 or 0.0):queuecommand("BeginExport")
+    end,
+    BeginExportCommand=function(self)
         if running or FILEMAN:DoesFileExist(destination) then return end
         running = true
         local lifts = PREFSMAN:GetPreference("LiftsOnOsuHolds")
         assert(type(lifts) == "boolean", "LiftsOnOsuHolds preference unavailable")
         lines[#lines+1] = "P\tLiftsOnOsuHolds\t"..(lifts and "1" or "0")
-        if cases[1] and cases[1].rating then
+        if #cases == 0 or (cases[1] and cases[1].rating) then
             local ok, record = pcall(function()
                 local profile = assert(PROFILEMAN:GetProfile(PLAYER_1), "profile unavailable")
                 local a = {"A", hex(profile:GetGUID()), num(profile:GetPlayerRating())}
@@ -118,9 +123,13 @@ return Def.ActorFrame {
                 end
                 return table.concat(a, "\t")
             end)
-            if ok then lines[#lines+1] = record end
-            local success, snapshot = pcall(rating_snapshot)
-            lines[#lines+1] = success and snapshot or ("B\tunavailable\t"..hex(snapshot))
+            if ok then
+                lines[#lines+1] = record
+                local success, snapshot = pcall(rating_snapshot)
+                lines[#lines+1] = success and snapshot or ("B\tunavailable\t"..hex(snapshot))
+            else
+                lines[#lines+1] = "B\tunavailable\t"..hex(record)
+            end
         end
         SCREENMAN:SystemMessage("MinaCalc diagnostic started: "..tostring(#cases).." scenarios")
         self:sleep(0.5):queuecommand("ExportNext")

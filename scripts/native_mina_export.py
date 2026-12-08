@@ -163,18 +163,21 @@ def prepare_targeted(previous_folder,folder,features,limit):
     print("Prepared",len(cases),"targeted charts:",counts)
 
 
-def overlay_path(root,theme):
+def overlay_path(root,theme,*,rating_only=False):
     if not theme or Path(theme).name!=theme or theme in (".",".."):raise ValueError("Specify the exact active theme folder name")
     base=root/"Themes"/theme/"BGAnimations"
-    choices=[base/"ScreenTitleMenu overlay.lua",base/"ScreenTitleMenu overlay"/"default.lua"]
+    # Rebirth loads the active profile when leaving the title menu.
+    name="ScreenSelectMusic decorations" if rating_only else "ScreenTitleMenu overlay"
+    choices=[base/(name+".lua"),base/name/"default.lua"]
     found=[p.resolve(strict=True) for p in choices if p.is_file()]
     if len(found)!=1 or not found[0].is_relative_to(root/"Themes"):
-        raise ValueError("Could not identify one local title menu overlay for this theme")
+        raise ValueError("Could not identify one local "+name+" for this theme")
     return found[0]
 
 def install(folder,theme):
     m=load_manifest(folder);root=Path(m["root"]).resolve(strict=True)
-    path=overlay_path(root,theme)
+    rating_only=m.get("rating_only") is True
+    path=overlay_path(root,theme,rating_only=rating_only)
     original=path.read_bytes()
     actor=(folder/"actor.lua").read_bytes()
     # Wrap original Lua return value, preserving its varargs and original
@@ -189,7 +192,7 @@ def install(folder,theme):
     write_new(tmp,modified)
     os.replace(tmp,path)
     print("Installed diagnostic in",path)
-    print("Open Etterna to the title menu; export:",root/m["destination"])
+    print("Open Etterna and select your profile, then stay in song selection; export:" if rating_only else "Open Etterna to the title menu; export:",root/m["destination"])
 
 def restore(folder):
     state=json.loads((folder/"install.json").read_text(encoding="utf-8"))

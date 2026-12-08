@@ -8,12 +8,14 @@ from collections import defaultdict
 import json
 import math
 from pathlib import Path
+import sys
+import uuid
 
 if __package__:
-    from .native_mina_export import SKILLS,load_manifest,parse_export,digest,write_new,f32
+    from .native_mina_export import ROOT,SKILLS,load_manifest,parse_export,digest,write_new,f32,lua_string
     from .native_mina_normalizer import add,sub,mul,div
 else:
-    from native_mina_export import SKILLS,load_manifest,parse_export,digest,write_new,f32
+    from native_mina_export import ROOT,SKILLS,load_manifest,parse_export,digest,write_new,f32,lua_string
     from native_mina_normalizer import add,sub,mul,div
 
 AXES=SKILLS[1:]
@@ -95,13 +97,59 @@ def load_snapshot(folder):
     if set(native)!={c["id"] for c in manifest["cases"]}:raise ValueError("Export inventory differs")
     return manifest,native,metadata,digest(data)
 
-def audit(folder):
+def prepare_rating(folder,matrix_folder,desktop_db):
+    """Capture only ratings and PBs, on ScreenSelectMusic, not 2400 SSRs."""
+    manifest,_,meta,export_hash=load_snapshot(matrix_folder)
+    if meta.get("osu_lifts") is not False:raise ValueError("Unexpected matrix lift setting")
+    sys.path.insert(0,str(ROOT))
+    from tracker.desktop_api import readonly
+    with readonly(desktop_db,check=True) as db:
+        row=db.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
+        if row is None:raise ValueError("Published profile missing")
+        profile=json.loads(row[0])
+    root=Path(manifest["root"]).resolve(strict=True)
+    if Path(profile["native_root"]).resolve(strict=True)!=root:raise ValueError("Profile root differs from matrix")
+    guid=profile.get("avatar_guid")
+    if not isinstance(guid,str) or not guid:raise ValueError("Published profile GUID missing")
+    if meta.get("profile_guid") and meta["profile_guid"]!=guid:raise ValueError("Original matrix profile differs")
+    token=uuid.uuid4().hex;destination="Save/native-mina-"+token+".tsv"
+    snapshot={"schema":"mina527-export-v1","rating_only":True,"token":token,"root":str(root),
+              "destination":destination,"cases":[],"matrix_token":manifest["token"],
+              "matrix_export_sha256":export_hash,"expected_profile_guid":guid}
+    template=(ROOT/"scripts/native_mina_export.lua").read_text(encoding="utf-8")
+    actor=template.replace("__CASES__","{}").replace("__DESTINATION__",lua_string(destination)).replace("__TOKEN__",lua_string(token))
+    folder.mkdir(parents=True,exist_ok=False)
+    write_new(folder/"manifest.json",json.dumps(snapshot,ensure_ascii=True,allow_nan=False).encode())
+    write_new(folder/"actor.lua",actor.encode())
+    print("Prepared rating-only export. Select the same published profile in song selection.")
+
+def rating_metadata(folder,manifest,metadata,export_hash):
+    if folder is None:return metadata,{}
+    snapshot=load_manifest(folder)
+    if (snapshot.get("schema")!="mina527-export-v1" or snapshot.get("rating_only") is not True or snapshot.get("cases")!=[]
+        or snapshot.get("matrix_token")!=manifest["token"] or snapshot.get("matrix_export_sha256")!=export_hash
+        or Path(snapshot["root"]).resolve(strict=True)!=Path(manifest["root"]).resolve(strict=True)):
+        raise ValueError("Rating snapshot does not belong to this matrix")
+    path=Path(snapshot["root"])/snapshot["destination"]
+    data=path.read_bytes();rating={}
+    if parse_export(data.decode("utf-8"),snapshot["token"],metadata=rating):raise ValueError("Rating-only export contains chart cases")
+    binding={"rating_token":snapshot["token"],"rating_export_sha256":digest(data),
+             "rating_manifest_sha256":digest((folder/"manifest.json").read_bytes())}
+    if rating.get("score_snapshot",{}).get("status")=="ok":
+        if not rating.get("profile_guid") or rating["profile_guid"]!=snapshot["expected_profile_guid"]:
+            raise ValueError("Selected profile differs from published Tracker profile")
+    if rating.get("osu_lifts") is not metadata.get("osu_lifts"):raise ValueError("Lift setting differs from matrix")
+    return rating,binding
+
+def audit(folder,rating_folder=None):
     manifest,native,metadata,export_hash=load_snapshot(folder)
     report={"kind":"native_mina_6o5_rating","token":manifest["token"],"export_sha256":export_hash,
             "snapshot":metadata.get("score_snapshot",{"status":"unavailable","reason":"Missing live inventory"}),
             "tolerance":TOLERANCE,"passed":False,"native_parity_proven":False}
-    scores=metadata.get("score_rows",[])
     try:
+        metadata,binding=rating_metadata(rating_folder,manifest,metadata,export_hash)
+        report.update(binding,snapshot=metadata.get("score_snapshot",{"status":"unavailable","reason":"Missing live inventory"}))
+        scores=metadata.get("score_rows",[])
         if report["snapshot"]["status"]!="ok" or not scores or not metadata.get("profile_guid") or not metadata.get("live_ratings"):
             raise ValueError(report["snapshot"].get("reason","Missing live profile rating or score inventory"))
         if metadata.get("osu_lifts") is not False:raise ValueError("Unexpected lift setting")
@@ -112,16 +160,22 @@ def audit(folder):
                       expected=expected,actual=actual,delta=delta,max_abs_error=max(map(abs,delta.values())),
                       exact=all(v==0 for v in delta.values()))
         report["passed"]=report["max_abs_error"]<=TOLERANCE
-    except (ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
+    except (OSError,ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
         report["reason"]=str(exc)
     return report
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--folder",type=Path,required=True);p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--folder",type=Path,required=True);p.add_argument("--output",type=Path)
+    p.add_argument("--rating-folder",type=Path)
+    p.add_argument("--prepare-rating",action="store_true");p.add_argument("--desktop-db",type=Path)
     a=p.parse_args()
+    if a.prepare_rating:
+        if a.rating_folder is None or a.desktop_db is None or a.output is not None:p.error("Prepare requires --rating-folder and --desktop-db, without --output")
+        prepare_rating(a.rating_folder,a.folder,a.desktop_db);return 0
+    if a.output is None:p.error("--output required")
     if a.output.exists():raise FileExistsError(a.output)
-    report=audit(a.folder)
+    report=audit(a.folder,a.rating_folder)
     a.output.parent.mkdir(parents=True,exist_ok=True)
     write_new(a.output,json.dumps(report,indent=2,allow_nan=False).encode())
     print(json.dumps(report,indent=2))
