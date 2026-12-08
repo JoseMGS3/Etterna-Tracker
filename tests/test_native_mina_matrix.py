@@ -56,3 +56,24 @@ class MatrixTests(unittest.TestCase):
             self.assertNotIn("STALE",actor)
             self.assertFalse((new/"install.json").exists())
             with self.assertRaises(FileExistsError):retry(old,new)
+
+    def test_observed_dual_representation(self):
+        from scripts.native_mina_matrix import reproduction_acceptance
+        from scripts.native_mina_export import SKILLS
+        v={k:1. for k in SKILLS};w=dict(v,Overall=2.)
+        exact={"expected":v,"actual":v,"max_abs_error":0.}
+        diff={"expected":v,"actual":w,"max_abs_error":1.}
+        msds=[{"rate":rate,"full_precision":diff,"cache_precision":diff} for rate in GRID+MID]
+        raw=[dict(x,cache_precision=exact) for x in msds]
+        row={"chart_key":"X1","status":"compared","serialized_rows_exact":True,
+             "geometry":{"absolute_times_exact":True},"ssr":[exact],"msd":msds,
+             "raw_timing_msd_diagnostic":{"timing_source":"simfile","geometry":{"row_masks_equal":True},"msd":raw}}
+        result=reproduction_acceptance([row],1)
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["representations"],{"raw_cache":1})
+        self.assertFalse(result["cache_origin_proven"])
+        raw[0]["cache_precision"]=diff
+        self.assertFalse(reproduction_acceptance([row],1)["passed"])
+        raw[0]["cache_precision"]=exact
+        row["geometry"]["absolute_times_exact"]=False
+        self.assertFalse(reproduction_acceptance([row],1)["passed"])

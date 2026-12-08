@@ -6,6 +6,7 @@ MinaCalcHelpers.h aggregate_skill at Etterna 0.75.1. No desktop writes.
 import argparse
 from collections import defaultdict
 import json
+from itertools import combinations
 import math
 from pathlib import Path
 import sys
@@ -47,7 +48,9 @@ def aggregate_skill(values):
 def eligible(s):
     return s is not None and s["calc_version"]==527 and s["valid"] and not s["failed"]
 
-def select_chart(scores,*,diagnostics=None,strict_identity=False):
+MAX_SELECTION_VARIANTS=64
+
+def select_chart(scores,*,diagnostics=None,strict_identity=False,alternatives=None):
     """Accept only ties invariant in their final rating contributions.
     The representative is not a claim of native TopScore identity.
     """
@@ -57,7 +60,7 @@ def select_chart(scores,*,diagnostics=None,strict_identity=False):
                 "equivalent":equivalent,"candidates":[{"rate":s["rate"],"goal":s["goal"],
                 "pb":s["pb"],"no_cc":s["no_cc"],"eligible":eligible(s),
                 "values":s["values"]} for s in items]})
-        if not equivalent or strict_identity:
+        if strict_identity or (not equivalent and not (alternatives is not None and kind=="top-two Overall SSR cutoff")):
             raise NotImplementedError("Ambiguous "+kind)
     by_rate=defaultdict(list)
     for s in scores:by_rate[rate_key(s["rate"])].append(s)
@@ -91,17 +94,28 @@ def select_chart(scores,*,diagnostics=None,strict_identity=False):
         contribution_ids={pb["score_key"] for pb,nc in slots if pb["no_cc"] and eligible(pb)}
         signatures={tuple(s["values"][k] for k in AXES) if s["score_key"] in contribution_ids else None for s in tied}
         note("top-two Overall SSR cutoff",tied,len(signatures)==1)
+        if len(signatures)!=1 and alternatives is not None:
+            fixed=[s for s in ordered if s["values"]["Overall"]>cutoff]
+            take=2-len(fixed)
+            if math.comb(len(tied),take)>MAX_SELECTION_VARIANTS:
+                raise NotImplementedError("Too many top-two cutoff alternatives")
+            for choice in combinations(tied,take):
+                ids={s["score_key"] for s in fixed+list(choice)}
+                alternatives.append([pb for pb,nc in slots if pb["score_key"] in ids and pb["no_cc"] and eligible(pb)])
     selected={s["score_key"] for s in ordered[:2]}
     return [pb for pb,nc in slots if pb["score_key"] in selected and pb["no_cc"] and eligible(pb)]
 
-def select_all(scores,*,diagnostics=None):
+def select_all(scores,*,diagnostics=None,alternative_groups=None):
     by_chart=defaultdict(list);seen=set()
     for s in scores:
         if s["score_key"] in seen:raise ValueError("Duplicate score")
         seen.add(s["score_key"]);by_chart[s["chart_key"]].append(s)
     selected={};blocked=[]
     for k,v in by_chart.items():
-        try:selected[k]=select_chart(v,diagnostics=diagnostics)
+        try:
+            choices=[] if alternative_groups is not None else None
+            selected[k]=select_chart(v,diagnostics=diagnostics,alternatives=choices)
+            if choices:alternative_groups[k]=choices
         except (ValueError,NotImplementedError) as exc:
             if diagnostics is None:raise
             blocked.append({"chart_key":k,"reason":str(exc)})
@@ -117,6 +131,27 @@ def ratings(selected):
     for k in AXES:total=add(total,v[k])
     v["Overall"]=div(total,len(AXES))
     return v
+
+def selection_variants(scores,*,diagnostics=None):
+    """Enumerate possible rating pools without using the expected rating.
+    Equal-contribution ties are already invariant; other ambiguity fails
+    closed unless every cutoff combination can be evaluated.
+    """
+    groups={}
+    base=select_all(scores,diagnostics=diagnostics,alternative_groups=groups)
+    variants=[base]
+    for key,choices in sorted(groups.items()):
+        if len(variants)*len(choices)>MAX_SELECTION_VARIANTS:
+            raise NotImplementedError("Too many combined rating selections")
+        variants=[dict(v,**{key:c}) for v in variants for c in choices]
+    return variants
+
+def invariant_ratings(variants):
+    if not variants:raise ValueError("Empty selection alternatives")
+    first=ratings(variants[0])
+    for v in variants[1:]:
+        if ratings(v)!=first:raise NotImplementedError("Rating depends on ambiguous score selection")
+    return first
 
 def load_snapshot(folder):
     manifest=load_manifest(folder)
@@ -202,7 +237,12 @@ def audit(folder,rating_folder=None):
         expected=metadata["live_ratings"]
         report.update(scores=len(scores),charts=len({s["chart_key"] for s in scores}),
                       expected=expected,selection_diagnostics=[])
-        selected=select_all(scores,diagnostics=report["selection_diagnostics"]);actual=ratings(selected)
+        variants=selection_variants(scores,diagnostics=report["selection_diagnostics"])
+        possible=[ratings(v) for v in variants]
+        report.update(selection_variants=len(variants),selection_rating_invariant=all(x==possible[0] for x in possible),
+                      selection_rating_candidates=possible)
+        if not report["selection_rating_invariant"]:raise NotImplementedError("Rating depends on ambiguous score selection")
+        selected=variants[0];actual=possible[0]
         delta={k:actual[k]-expected[k] for k in SKILLS}
         report.update(scores=len(scores),charts=len(selected),selected_scores=sum(map(len,selected.values())),
                       expected=expected,actual=actual,delta=delta,max_abs_error=max(map(abs,delta.values())),

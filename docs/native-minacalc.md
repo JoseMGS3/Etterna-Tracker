@@ -451,3 +451,34 @@ gates are unchanged. Reuse the existing rating-only export.
 
     python scripts/native_mina_rating.py --folder pruebasgpt/mina-6o4-fixed --rating-folder pruebasgpt/mina-6o5-profile --output pruebasgpt/mina-6o5-ties.json
     python scripts/native_mina_matrix.py audit --folder pruebasgpt/mina-6o4-fixed --diagnose-msd --output pruebasgpt/mina-6o4-diagnostics.json
+
+### 6O.4–6O.6 observed reproduction and selection-invariance gate
+
+Both previously unresolved charts reproduce all 16 MSD vectors exactly
+using original simfile timing plus native MSD cache precision. The
+24-chart matrix has 2400 exact live SSR vectors and 384 reproducible
+MSD vectors across 22 cache and 2 raw-cache charts. This establishes
+observational reproduction, not the actual provenance of each stored
+MSD or an automatic rule for unseen songs. Strict passed remains
+unchanged. The separate reproduction_acceptance checks every complete
+chart against one coherent representation, exact native SSR and
+geometry, and matching raw row masks/expected vectors.
+
+The 3597-score, 1525-chart profile has one non-equivalent cutoff tie:
+X1f4f3b7a40b28689b7a267187d061e40f65e183a, rates 1.0 and 1.1,
+Overall 24.690000534057617. Enumerate every possible cutoff subset,
+bounded at 64 total pools. Accept an aggregate only when every pool
+gives exactly the same eight ratings before consulting the native
+expected rating. Other unresolved PB ambiguity remains blocked. No
+claim of exact score identity. Gain checks every possible baseline
+pool again for each counterfactual, and still rejects ambiguous target
+identity. Gain can use the distinct verified observational matrix
+gate, with scope recorded, not a manually changed passed field.
+Production remains disabled.
+
+    python scripts/native_mina_rating.py --folder pruebasgpt/mina-6o4-fixed --rating-folder pruebasgpt/mina-6o5-profile --output pruebasgpt/mina-6o5-invariance.json
+    python scripts/native_mina_matrix.py audit --folder pruebasgpt/mina-6o4-fixed --diagnose-msd --output pruebasgpt/mina-6o4-reproduction.json
+    python scripts/native_mina_gain.py --folder pruebasgpt/mina-6o4-fixed --rating-folder pruebasgpt/mina-6o5-profile --matrix-report pruebasgpt/mina-6o4-reproduction.json --rating-report pruebasgpt/mina-6o5-invariance.json --output pruebasgpt/mina-6o6-invariance.json
+
+The matrix command retains the strict exit status even when the
+separate reproduction gate passes. No additional Etterna export.

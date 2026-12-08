@@ -34,3 +34,12 @@ class GainTests(unittest.TestCase):
         with self.assertRaises(ValueError):check_matrix(r,m,"m","changed","x")
         with self.assertRaises(ValueError):check_matrix(dict(r,passed=False),m,"m","e","x")
         with self.assertRaises(ValueError):check_matrix(r,m,"m","e","different-export")
+
+    def test_counterfactual_checks_all_baseline_variants(self):
+        from scripts.native_mina_rating import selection_variants
+        a=row("a",1.,.94,30.);b=row("b",1.1,.94,20.);c=row("c",1.2,.94,20.)
+        c["values"]["Stream"]=19.
+        variants=selection_variants([a,b,c])
+        result=counterfactual([a,b,c],variants[0],"X1",1.3,.98,{k:40. for k in SKILLS},variants=variants)
+        self.assertTrue(result["selected"])
+        self.assertEqual(result["status"],"projected")

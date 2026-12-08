@@ -118,3 +118,15 @@ class RatingTests(unittest.TestCase):
         self.assertEqual(diagnostics[-1]["kind"],"blocked_chart")
         self.assertEqual(len(select_all([a,b,c])["X1"]),2)
         self.assertEqual(ratings(select_all([a,b,c])),ratings(select_all([c,a,b])))
+
+    def test_global_rating_invariance_without_expected(self):
+        from scripts.native_mina_rating import selection_variants,invariant_ratings
+        a=score("a",1.,.95,30.)
+        b=score("b",1.1,.95,20.)
+        c=score("c",1.2,.95,20.)
+        c["values"]["Stream"]=19.
+        variants=selection_variants([a,b,c])
+        self.assertEqual(len(variants),2)
+        self.assertEqual(invariant_ratings(variants),ratings(variants[0]))
+        c["values"]["Stream"]=80.
+        with self.assertRaises(NotImplementedError):invariant_ratings(selection_variants([a,b,c]))

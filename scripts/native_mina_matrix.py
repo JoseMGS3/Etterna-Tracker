@@ -107,6 +107,40 @@ def validate_response(answer,mode,length):
         raise ValueError("Unexpected "+mode+" response: "+str(answer.get("error","")))
     return answer["rows"]
 
+def reproduction_acceptance(results,expected_ssr):
+    """A distinct observational gate, never a prediction of cache origin.
+    Each chart must match all its MSD rates in one coherent representation.
+    Live SSR and geometry must still be exact using the original cache mode.
+    """
+    expected_rates=set(GRID+MID)
+    def exact_msds(items,field):
+        return (len(items)==len(expected_rates) and {s["rate"] for s in items}==expected_rates
+                and all(s[field]["expected"]==s[field]["actual"] and s[field]["max_abs_error"]==0 for s in items))
+    representations=Counter();unresolved=[]
+    ssr_count=0;ssr_exact=True
+    for row in results:
+        ssr_count+=len(row["ssr"])
+        ssr_exact=ssr_exact and all(s["expected"]==s["actual"] and s["max_abs_error"]==0 for s in row["ssr"])
+        rep="unresolved"
+        if row.get("status")=="compared" and row.get("serialized_rows_exact") is True and row.get("geometry",{}).get("absolute_times_exact") is True:
+            if exact_msds(row["msd"],"full_precision"):rep="full"
+            elif exact_msds(row["msd"],"cache_precision"):rep="cache"
+            else:
+                diag=row.get("raw_timing_msd_diagnostic",{})
+                if (diag.get("timing_source")=="simfile" and "reason" not in diag
+                    and diag.get("geometry",{}).get("row_masks_equal") is True
+                    and len(row["msd"])==len(expected_rates) and {s["rate"] for s in row["msd"]}==expected_rates
+                    and {s["rate"]:s["cache_precision"]["expected"] for s in diag.get("msd",[])}==
+                        {s["rate"]:s["cache_precision"]["expected"] for s in row["msd"]}):
+                    if exact_msds(diag["msd"],"full_precision"):rep="raw_full"
+                    elif exact_msds(diag["msd"],"cache_precision"):rep="raw_cache"
+        representations[rep]+=1
+        if rep=="unresolved":unresolved.append(row["chart_key"])
+    return {"scope":"observed_dual_representation","cache_origin_proven":False,
+            "representations":dict(representations),"unresolved_charts":unresolved,
+            "ssr_count":ssr_count,"msd_exact":(len(results)-len(unresolved))*len(expected_rates),
+            "passed":bool(results) and ssr_count==expected_ssr and ssr_exact and not unresolved}
+
 def run(folder,engine,output,*,diagnose_msd=False):
     if output.exists():raise FileExistsError(output)
     manifest=load_manifest(folder)
@@ -207,6 +241,7 @@ def run(folder,engine,output,*,diagnose_msd=False):
             "msd_cache_exact":sum(s["cache_precision"]["max_abs_error"]==0 for s in msd),
             "representations":dict(Counter(r["msd_representation"] for r in results)),
             "passed":passed,"native_parity_proven":False,"rows":results}
+    if diagnose_msd:report["reproduction_acceptance"]=reproduction_acceptance(results,len(cases))
     output.parent.mkdir(parents=True,exist_ok=True)
     write_new(output,json.dumps(report,indent=2,allow_nan=False).encode())
     print(json.dumps({k:v for k,v in report.items() if k not in ("rows","metadata")},indent=2))

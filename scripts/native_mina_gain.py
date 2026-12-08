@@ -12,20 +12,20 @@ import sys
 
 if __package__:
     from .native_mina_export import ROOT,DEFAULT_ENGINE,SKILLS,digest,write_new,f32,request,verify_info,numbers,serialize_native
-    from .native_mina_matrix import validate_response
+    from .native_mina_matrix import validate_response,reproduction_acceptance
     from .native_mina_normalizer import normalize,POLICY
     from .native_mina_normalizer_audit import verify_reference_identity,ordinal,geometry
-    from .native_mina_rating import load_snapshot,rating_metadata,audit as audit_rating,select_all,select_chart,ratings,rate_key
+    from .native_mina_rating import load_snapshot,rating_metadata,audit as audit_rating,select_all,select_chart,ratings,rate_key,selection_variants,invariant_ratings
 else:
     from native_mina_export import ROOT,DEFAULT_ENGINE,SKILLS,digest,write_new,f32,request,verify_info,numbers,serialize_native
-    from native_mina_matrix import validate_response
+    from native_mina_matrix import validate_response,reproduction_acceptance
     from native_mina_normalizer import normalize,POLICY
     from native_mina_normalizer_audit import verify_reference_identity,ordinal,geometry
-    from native_mina_rating import load_snapshot,rating_metadata,audit as audit_rating,select_all,select_chart,ratings,rate_key
+    from native_mina_rating import load_snapshot,rating_metadata,audit as audit_rating,select_all,select_chart,ratings,rate_key,selection_variants,invariant_ratings
 
 GAIN_POLICY="native-527-live-baseline-candidate-v1"
 
-def counterfactual(scores,selected,chart_key,rate,goal,values):
+def counterfactual(scores,selected,chart_key,rate,goal,values,*,variants=None):
     """Replace a rate PB only after a strictly higher normalized Wife.
     Keep every other score and reapply native top-two rules, not family caps.
     """
@@ -45,7 +45,9 @@ def counterfactual(scores,selected,chart_key,rate,goal,values):
     group.append(hypothetical)
     # A tied target may have invariant rating but uncertain selection identity.
     replacement=select_chart(group,strict_identity=True);trial=dict(selected);trial[chart_key]=replacement
-    before=ratings(selected);after=ratings(trial)
+    if variants is None:variants=[selected]
+    before=invariant_ratings(variants)
+    after=invariant_ratings([dict(v,**{chart_key:replacement}) for v in variants])
     delta={k:after[k]-before[k] for k in SKILLS}
     return {"status":"projected","selected":any(s is hypothetical for s in replacement),
             "previous_goal":same[0]["goal"] if same else None,
@@ -55,15 +57,19 @@ def check_matrix(report,manifest,manifest_hash,engine_hash,export_hash):
     if (report.get("kind")!="native_mina_6o4_matrix" or report.get("token")!=manifest["token"]
         or report.get("manifest_sha256")!=manifest_hash or report.get("engine_sha256")!=engine_hash
         or report.get("export_sha256")!=export_hash
-        or report.get("policy")!=POLICY or report.get("passed") is not True
+        or report.get("policy")!=POLICY
         or report.get("ssr_exact")!=report.get("ssr_attempted") or report.get("ssr_attempted")!=len(manifest["cases"])):
         raise ValueError("6O.4 matrix not accepted or mismatched")
+    dual=report.get("reproduction_acceptance")
+    accepted_dual=(isinstance(dual,dict) and dual.get("passed") is True
+                   and dual==reproduction_acceptance(report["rows"],len(manifest["cases"])))
+    if report.get("passed") is not True and not accepted_dual:raise ValueError("6O.4 matrix not accepted or mismatched")
     charts={r["chart_key"]:r for r in report["rows"]}
     if len(charts)!=len(report["rows"]) or set(charts)!={c["chart_key"] for c in manifest["cases"]}:
         raise ValueError("Matrix chart inventory differs")
     for r in charts.values():
         if (r.get("status")!="compared" or r.get("serialized_rows_exact") is not True
-            or not r.get("geometry",{}).get("absolute_times_exact") or r.get("msd_representation") not in ("full","cache")):
+            or not r.get("geometry",{}).get("absolute_times_exact") or (r.get("msd_representation") not in ("full","cache") and not accepted_dual)):
             raise ValueError("Matrix chart not accepted")
     return charts
 
@@ -83,8 +89,10 @@ def run(folder,matrix_report,rating_report,engine,output,chart_keys,rates,goals,
         meta,binding=rating_metadata(rating_folder,manifest,meta,export_hash)
         if any(live.get(k)!=v for k,v in binding.items()):raise ValueError("Rating export changed during gain audit")
         report.update(binding)
-        scores=meta["score_rows"];selected=select_all(scores)
-        report["baseline"]=ratings(selected)
+        scores=meta["score_rows"];variants=selection_variants(scores);selected=variants[0]
+        report["baseline"]=invariant_ratings(variants)
+        report["baseline_selection_variants"]=len(variants)
+        report["matrix_acceptance_scope"]="strict" if matrix.get("passed") is True else "observed_dual_representation"
         report["baseline_error_vs_game"]=live["max_abs_error"]
         sys.path.insert(0,str(ROOT))
         from tracker.desktop_charts import LibraryResolver
@@ -121,7 +129,7 @@ def run(folder,matrix_report,rating_report,engine,output,chart_keys,rates,goals,
                     try:
                         if row["goal"]!=f32(goal) or row["effective_goal"]!=min(f32(goal),f32(.965)):raise ValueError("Engine goal echo differs")
                         if digest(source.read_bytes())!=c["source_sha256"]:raise ValueError("Source changed")
-                        result=counterfactual(scores,selected,key,rate,goal,row["values"])
+                        result=counterfactual(scores,selected,key,rate,goal,row["values"],variants=variants)
                         report["rows"].append(dict(base,effective_goal=row["effective_goal"],**result))
                     except (ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
                         report["rows"].append(dict(base,status="error",reason=str(exc)))
