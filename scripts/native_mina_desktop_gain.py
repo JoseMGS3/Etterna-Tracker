@@ -1,0 +1,265 @@
+"""6O.8.4: native527 desktop gain candidate, no rating publication.
+
+Saved-profile reconstruction is not a live SCOREMAN snapshot. Require
+all eight saved axes to match and reject ambiguous PB evidence. Source
+MSD agreement is a prerequisite, not independent SSR geometry proof.
+"""
+import argparse
+from collections import Counter,defaultdict
+from contextlib import closing
+import json
+import math
+from pathlib import Path
+import sqlite3
+import time
+
+from tracker.desktop_api import cache_metadata,readonly,native_summary
+from tracker.desktop_charts import local_simfile
+from tracker.desktop_insights import build_personal_model
+from tracker.desktop_contributions import gain_candidate,SSR_GAIN_LIMIT
+from tracker.incremental_store import file_hash,stat_token
+from tracker.profile import read_profile
+from tracker.desktop_runtime import exclusive,update_lock
+from . import native_mina_library as library
+from .native_mina_audit import SKILLS,numbers
+from .native_mina_export import f32,digest,write_new
+from .native_mina_rating import rate_key,selection_variants
+from .native_mina_perf import PreparedGain
+from .native_mina_gain import counterfactual
+from .native_mina_service import NativeMinaService
+from .native_mina_matrix import GRID,msd_interpolate
+
+POLICY="native527_saved_profile_candidate_v1"
+BASELINE_TOLERANCE=.0001
+BUDGET_SECONDS=45
+MAX_SCORES=200000
+
+def metadata(db,key):
+    r=db.execute("SELECT value FROM meta WHERE key=?",(key,)).fetchone()
+    if r is None:raise ValueError("Missing published "+key)
+    return json.loads(r[0])
+
+def installed_token(root):
+    paths=[root/"Cache/cache.db",root/"Cache/cache.db-wal",root/"Save/Preferences.ini"]
+    return tuple(stat_token(p) if p.exists() else None for p in paths)
+
+def normalized_preference(root):
+    p=root/"Save/Preferences.ini"
+    rows=p.read_text(encoding="utf-8-sig").splitlines()
+    values=[s.split("=",1)[1].strip().casefold() for s in rows if "=" in s and s.split("=",1)[0].strip().casefold()=="sortbyssrnormpercent"]
+    if len(values)!=1 or values[0] not in ("1","true"):
+        raise ValueError("Require explicit SortBySSRNormPercent enabled in Etterna; save and reload profile if needed")
+
+def reconstruct(scores,installed):
+    """Keep all PB competitors, including invalid/old-version/CC scores.
+    A tied overall PB is only interchangeable if every selection-relevant
+    field agrees. Never choose by the expected rating.
+    """
+    rows=[];slots=defaultdict(list);seen=set()
+    if len(scores)>MAX_SCORES:raise ValueError("Native score inventory exceeds bound")
+    for s in scores:
+        if s.score_key in seen:raise ValueError("Duplicate saved ScoreKey")
+        seen.add(s.score_key)
+        if s.chart_key not in installed:continue
+        if (type(s.calc_version) is not int or type(s.valid) is not bool or type(s.no_chord_cohesion) is not bool
+            or not isinstance(s.grade,str) or not s.grade or type(s.ssr_norm_percent) not in (int,float)
+            or not math.isfinite(s.ssr_norm_percent) or s.ssr_norm_percent>1 or not math.isfinite(s.rate) or s.rate<=0):
+            raise ValueError("Incomplete saved score eligibility/accuracy: "+s.score_key)
+        try:values=numbers({k:f32(s.stored_ssrs[k]) for k in SKILLS})
+        except (KeyError,TypeError,ValueError,OverflowError) as exc:raise ValueError("Incomplete saved SSR vector: "+s.score_key) from exc
+        if any(v>100 for v in values.values()):raise ValueError("Saved SSR vector exceeds native rating bounds")
+        row={"score_key":s.score_key,"chart_key":s.chart_key,"rate":f32(s.rate),"goal":f32(s.ssr_norm_percent),
+             "calc_version":s.calc_version,"valid":s.valid,"no_cc":s.no_chord_cohesion,
+             "failed":s.grade.casefold().endswith("failed"),"pb":False,"values":values}
+        rows.append(row);slots[(row["chart_key"],rate_key(row["rate"]))].append(row)
+    ties=0
+    for group in slots.values():
+        high=max(s["goal"] for s in group);top=[s for s in group if s["goal"]==high]
+        if len(top)>1:
+            sig={(s["calc_version"],s["valid"],s["no_cc"],s["failed"],tuple(s["values"][k] for k in SKILLS)) for s in top}
+            if len(sig)!=1:raise NotImplementedError("Ambiguous saved overall PB: "+top[0]["chart_key"])
+            ties+=1
+        min(top,key=lambda s:s["score_key"])["pb"]=True
+    if not rows:raise ValueError("No installed saved scores")
+    return rows,ties
+
+def prepare_baseline(db,root,config):
+    profile=metadata(db,"profile")
+    path=Path(profile.get("native_profile") or "").resolve(strict=True)
+    if path!=Path(config["profile"]).resolve(strict=True) or not path.is_relative_to((root/"Save/LocalProfiles").resolve()):
+        raise ValueError("Published profile differs from selected installation")
+    sha=profile.get("profile_sha256")
+    if file_hash(path)!=sha:raise ValueError("Saved profile changed; Reload before SSR Gain")
+    token=installed_token(root);normalized_preference(root)
+    scores,issues=read_profile(path)
+    if issues:raise ValueError("Saved score inventory has parser diagnostics; cannot certify complete baseline")
+    published={r[0] for r in db.execute("SELECT score_key FROM plays")}
+    if published!={s.score_key for s in scores}:raise ValueError("Saved and published score inventories differ")
+    installed=set(cache_metadata(root))
+    rows,ties=reconstruct(scores,installed)
+    variants=selection_variants(rows)
+    prepared=PreparedGain(rows,variants)
+    saved=native_summary(path)["ratings"]
+    if saved!=profile.get("ratings"):raise ValueError("Published saved rating differs from profile")
+    if set(saved)!=set(SKILLS) or any(type(saved[k]) not in (int,float) or not math.isfinite(saved[k]) for k in SKILLS):
+        raise ValueError("Missing saved rating axes")
+    errors={k:prepared.before[k]-saved[k] for k in SKILLS}
+    if any(abs(x)>BASELINE_TOLERANCE for x in errors.values()):
+        raise ValueError("Native527 saved baseline mismatch (max abs %.8f); live PB evidence or profile migration required"%max(map(abs,errors.values())))
+    if file_hash(path)!=sha or installed_token(root)!=token:raise ValueError("Profile or native inventory changed during baseline")
+    return rows,prepared,{"saved":saved,"reconstructed":prepared.before,"errors":errors,
+                          "max_abs_error":max(map(abs,errors.values())),"tolerance":BASELINE_TOLERANCE,
+                          "scores":len(rows),"saved_scores":len(scores),"excluded_not_installed":len(scores)-len(rows),
+                          "selection_variants":len(variants),"equivalent_pb_ties":ties,
+                          "profile_sha256":sha,"source":"saved_profile_unique_or_equivalent_pb",
+                          "live_pb_identity_proven":False},path,token
+
+def current_grids(dbpath,root,config,sha):
+    rows=library.legacy.inventory(root);ns=library.namespace(root,sha)
+    path=library.db_path(dbpath,root,config)
+    if not path.is_file():raise ValueError("Run experimental MinaCalc 527 Library Analysis first")
+    with closing(library.open_db(path)) as conn:results=library.load(conn,ns)
+    keys=Counter(item[2] for item in rows.values());out={}
+    for cid,v in results.items():
+        item=rows.get(cid)
+        if not item or keys[item[2]]!=1 or v.get("comparison")!="exact_cache_match":continue
+        path=local_simfile(root,item[0])
+        if path and library.valid_result(root,path,item,v):out[cid]=(item,v)
+    if not out:raise ValueError("No current unambiguous 527 grids with exact stored MSD match; run Library Analysis")
+    return out,len(rows)
+
+def grid_at(v,rate):
+    if not .7<=rate<=2:return None
+    return msd_interpolate(rate,dict(zip(GRID,v["grid"])))
+
+def personal_rows(db,grids,scores):
+    by_score={s["score_key"]:s for s in scores}
+    out=[]
+    for raw,cid in db.execute("SELECT p.payload,pc.chart_id FROM plays p JOIN play_charts pc ON p.score_key=pc.score_key"):
+        p=json.loads(raw);s=by_score.get(p.get("score_key"));g=grids.get(cid)
+        if (not g or not s or s["calc_version"]!=527 or not s["valid"] or not s["no_cc"] or s["failed"]
+            or p.get("variant_key")!=g[1]["variant_key"] or p.get("library_id")!=cid):continue
+        values=grid_at(g[1],s["rate"])
+        if values is None:continue
+        axes={k:values[k] for k in SKILLS[1:]}
+        dominant=max(axes,key=axes.get) if max(axes.values())>0 else None
+        out.append(dict(p,wife=s["goal"],ssr=s["values"]["Overall"],ssrs=s["values"],
+                        msd=values["Overall"],msds=values,dominant=dominant))
+    return out
+
+def project(service,root,item,v,chart,target,prepared):
+    source=local_simfile(root,item[0])
+    if source is None or not library.valid_result(root,source,item,v,strict=True):raise ValueError("Stale native library source")
+    result=service.calculate_chart(root,item[0],v["variant_key"],
+        [{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]}],timing=library.TIMING)
+    if (result["rows_sha256"]!=v["rows_sha256"] or result["timing_dependencies_sha256"]!=v["source_digest"]
+        or not library.valid_result(root,source,item,v,strict=True)):
+        raise ValueError("SSR geometry differs from the analyzed MSD source")
+    answer=result["results"][0]["rows"][0]
+    projection=counterfactual([],prepared.variants[0],chart["chart_key"],chart["analysis_rate"],target,answer["values"],prepared=prepared)
+    return projection,answer["effective_goal"]
+
+def recommend(dbpath,db,a):
+    start=time.monotonic();axis=a["pool"];rates=list(range(a["min_rate"],a["max_rate"]+1,5))
+    result={"policy":POLICY,"items":[],"total":0,"limit":a["limit"],"offset":a["offset"],
+        "anchor":None,"anchor_maps":0,"pool_maps":0,"reason":None,"as_of":None,"cap":SSR_GAIN_LIMIT,"capped":False,
+        "requested_rates":rates,"available_rates":[],"gain_axis":axis,"gain_policy":POLICY,
+        "gain_baseline":None,"gain_saved":None,"gain_budget":SSR_GAIN_LIMIT,"gain_evaluated":0,"gain_skipped":0,
+        "gain_candidates":0,"gain_truncated":False,"gain_warning":"Saved-profile candidate; no live PB identity or live SSR parity claim.",
+        "gain_engine":"native527","gain_diagnostics":{}}
+    try:
+        with exclusive(update_lock(dbpath)):
+            config,root,engine,sha=library.config_root(dbpath)
+            scores,prepared,proof,path,token=prepare_baseline(db,root,config)
+            result.update(gain_baseline=prepared.before[axis],gain_saved=proof["saved"][axis],gain_baseline_proof=proof)
+            grids,inventory_count=current_grids(dbpath,root,config,sha)
+            result.update(available_rates=rates,gain_grid_charts=len(grids),gain_inventory_charts=inventory_count)
+            model=build_personal_model(personal_rows(db,grids,scores));pool=model["native"][axis]
+            result.update(anchor=pool["anchor"],anchor_maps=pool["anchor_maps"],pool_maps=pool["maps"],as_of=model["as_of"])
+            if not pool["maps"]:raise ValueError("No linked valid CalcVersion 527 historical samples with current exact source grids; analyze more charts")
+            known={s["chart_key"] for s in scores};candidates=[];diagnostics=Counter()
+            pb={(s["chart_key"],rate_key(s["rate"])):s["goal"] for s in scores if s["pb"]}
+            for raw,source,search,plays in db.execute("SELECT c.payload,c.source,c.search,(SELECT count(*) FROM play_charts p WHERE p.chart_id=c.chart_id) FROM library c"):
+                if time.monotonic()-start>BUDGET_SECONDS:result["gain_truncated"]=True;break
+                chart=json.loads(raw);g=grids.get(chart["chart_id"])
+                if not g or g[0][0]!=source:continue
+                linked=chart["chart_key"] in known
+                if any(q not in search for q in a["query"].casefold().split()) or a["played"]=="played" and not linked or a["played"]=="unplayed" and linked:continue
+                for r in rates:
+                    values=grid_at(g[1],r/100)
+                    axes={k:values[k] for k in SKILLS[1:]};dominant=max(axes,key=axes.get) if max(axes.values())>0 else None
+                    c=dict(chart,msd=values["Overall"],msds=values,dominant=dominant,analysis_rate=r/100,
+                        analysis=None,plays=plays,known_chart_key=linked,msd_engine="native527",msd_comparison="exact_cache_match",
+                        msd_timing=library.TIMING,msd_max_abs_error=0.)
+                    candidate=gain_candidate(c,a,pool)
+                    if not candidate:continue
+                    if f32(candidate["target_accuracy"])<=pb.get((c["chart_key"],rate_key(r/100)),-math.inf):
+                        diagnostics["not_pb_improvement"]+=1;continue
+                    result["gain_candidates"]+=1;candidates.append((candidate,g))
+                    if len(candidates)>=8*SSR_GAIN_LIMIT:
+                        candidates.sort(key=lambda x:x[0]["_rank"]);del candidates[4*SSR_GAIN_LIMIT:]
+            candidates.sort(key=lambda x:x[0]["_rank"]);selected=[];per_key=Counter()
+            if candidates and time.monotonic()-start<BUDGET_SECONDS:
+                with NativeMinaService(dbpath,config,engine=engine,timeout=12,evict=True) as service:
+                    for candidate,(item,v) in candidates[:4*SSR_GAIN_LIMIT]:
+                        remaining=BUDGET_SECONDS-(time.monotonic()-start)
+                        if result["gain_evaluated"]>=SSR_GAIN_LIMIT or remaining<=0:result["gain_truncated"]=True;break
+                        chart=candidate["chart"];key=chart["chart_key"]
+                        if per_key[key]>=3:result["gain_truncated"]=True;continue
+                        per_key[key]+=1;result["gain_evaluated"]+=1;service.timeout=min(12,remaining)
+                        try:
+                            p,effective=project(service,root,item,v,chart,candidate["target_accuracy"],prepared)
+                            if p["status"]!="projected" or not p["selected"] or p["delta"][axis]<=0:
+                                diagnostics[p["status"] if p["status"]!="projected" else "not_selected_or_no_positive_gain"]+=1;continue
+                            candidate.update(rating_gain=p["delta"][axis],rating_before=p["before"][axis],rating_after=p["after"][axis],
+                                potential=p["ssr"][axis],gain_axes=p["delta"],rating_before_axes=p["before"],rating_after_axes=p["after"],
+                                potential_ssrs=p["ssr"],effective_goal=effective,previous_goal=p["previous_goal"])
+                            candidate.pop("_rank",None);selected.append(candidate)
+                        except (OSError,ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
+                            result["gain_skipped"]+=1;diagnostics[str(exc)[:160]]+=1
+                            # Cache/engine failures must not silently fall back.
+                            if "engine" in str(exc).lower() or "cache" in str(exc).lower():raise
+            if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token:
+                raise ValueError("Profile or native inventory changed during projection")
+            selected.sort(key=lambda x:(-x["rating_gain"],-x["estimate"]["maps"],x["chart"]["chart_id"],x["chart"]["analysis_rate"]))
+            unique=[];seen=set()
+            for item in selected:
+                key=item["chart"]["chart_key"]
+                if key not in seen:seen.add(key);unique.append(item)
+            result["gain_truncated"]|=result["gain_evaluated"]<result["gain_candidates"]
+            result.update(total=len(unique),items=unique[a["offset"]:a["offset"]+a["limit"]],
+                capped=result["gain_truncated"],gain_diagnostics=dict(diagnostics))
+            if not unique:result["reason"]="No positive native527 gain in the supported shortlist; analyze more charts or change filters."
+    except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError,sqlite3.Error) as exc:
+        result.update(items=[],total=0,reason=str(exc),gain_blocked=True)
+    result["gain_elapsed_seconds"]=time.monotonic()-start
+    return result
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--db",type=Path,required=True);p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--min-rate",type=int,default=95);p.add_argument("--max-rate",type=int,default=105)
+    p.add_argument("--skill",choices=SKILLS,default="Overall")
+    p.add_argument("--baseline-only",action="store_true")
+    a=p.parse_args();report={"kind":"native527_desktop_gain_audit","production_rating_changed":False}
+    from tracker.desktop_charts import recommend_options
+    try:
+        with readonly(a.db,check=True) as db:
+            db.execute("BEGIN")
+            if a.baseline_only:
+                with exclusive(update_lock(a.db)):
+                    c,root,engine,sha=library.config_root(a.db)
+                    _,_,proof,_,_=prepare_baseline(db,root,c)
+                    report.update(passed=True,baseline=proof,engine_sha256=sha)
+            else:
+                result=recommend(a.db,db,recommend_options({"tab":"ssr_gain","mode":"native","pool":a.skill,
+                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}))
+                report.update(passed=not result.get("gain_blocked",False) and bool(result["items"]),result=result)
+    except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError,sqlite3.Error) as exc:
+        report.update(passed=False,reason=str(exc))
+    write_new(a.output,json.dumps(report,indent=2,allow_nan=False).encode())
+    print(json.dumps({k:v for k,v in report.items() if k!="result"},indent=2))
+    if "result" in report:print("Recommendations:",report["result"]["total"],"Reason:",report["result"]["reason"])
+    return 0 if report["passed"] else 1
+
+if __name__=="__main__":raise SystemExit(main())

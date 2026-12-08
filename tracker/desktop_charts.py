@@ -521,6 +521,11 @@ def recommend(dbpath,db,args):
     from .desktop_library_analysis import config_root
     from .state import file_digest
     a=recommend_options(args);config,root=config_root(dbpath)
+    if a["tab"]=="ssr_gain" and config.get("mina_engine")=="native527":
+        from .bundled_runtime import bundle_root
+        if bundle_root():raise ValueError("MinaCalc 527 packaging pending; no legacy fallback")
+        from scripts.native_mina_desktop_gain import recommend as native_gain
+        return native_gain(dbpath,db,a)
     rates=tuple(range(a["min_rate"],a["max_rate"]+1,5))
     rows=[];history=defaultdict(list);key_history=defaultdict(list)
     for payload,cid in db.execute("SELECT p.payload,pc.chart_id FROM plays p JOIN play_charts pc ON p.score_key=pc.score_key"):

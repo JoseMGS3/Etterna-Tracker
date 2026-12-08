@@ -821,3 +821,40 @@ b721d1c, SSR workflow still running when checked. Next: resume the same
 expect cached 12, calculated 0, failed 0, exact_cache_match 12. Then run
 full inventory with the same range, validate coverage, failure states,
 comparison rates, resource use, and pause/resume. No code changes here.
+
+## 6O.8.4 — desktop SSR Gain candidate
+
+Selecting native527 in Settings now routes SSR Gain exclusively to the
+527 service. Legacy is still the explicitly selected default until
+promotion; no fallback when native527 is selected. Training, Improve
+PB, historical progression, published rating, Dan and Ethan unchanged.
+Primary-engine target: promote MinaCalc 527 across native MSD/SSR
+features after validation, packaging and rollback gates.
+
+The new candidate route reads the exact current published profile
+(hash and all ScoreKeys checked), current installed 4K cache membership,
+explicit SortBySSRNormPercent=true, and all saved PB competitors.
+It rejects incomplete fields and non-equivalent overall PB ties;
+equivalent ties may use a canonical representative. Native 6O.5
+selection variants and 6O.7 PreparedGain reconstruct all eight axes;
+require invariant ratings and max absolute difference <=0.0001 from
+saved GeneralData. This is a saved-profile reconstruction, not
+independently verified live SCOREMAN PB or TopScore identity.
+No calibration to the saved rating. Baseline failure blocks projections.
+
+Only current native library grids with exact stored MSD match and a
+unique installed ChartKey are admitted. Historical accuracy model
+uses valid NC 527 scores with matching source variants and native MSD
+grids; no legacy MSD/SSR strength substitution. Strict source and
+sibling hashes plus exact serialized-row identity are rechecked
+before accepting target SSR. Fixed emulated-cache timing policy;
+MSD agreement is not proof of native SSR geometry. Native Float32
+PB improvement, top-two selection, all-axis gain and SSR values;
+goal cap reported independently from hypothetical achieved goal.
+Bounded 24-candidate/45-second shortlist, max 3 per ChartKey;
+engine request up to 12 seconds, cache FIFO only for disposable outputs.
+OS update lock, no persisted ratings, no score writes.
+Full-library validation of 6O.8.3 still pending. The 12-chart benchmark
+does not establish sufficient historical model coverage. Audit CLI
+supports baseline-only and full recommended gain. Actual user-profile
+baseline, projections, UI and gameplay remain unvalidated.
