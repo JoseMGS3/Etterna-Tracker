@@ -1040,3 +1040,31 @@ success; d236956 Phase 6 desktop 48170991698, portable
 48170991539, Phase 1 48170991622 success. ETA is a frontend-only
 rolling observed-throughput estimate; these workflows do not prove
 real-world prediction accuracy.
+
+### 6O.8.3/4 — diagnostic follow-up, without cache invalidation
+
+Do not modify native_mina_library.py, normalizer, matrix, service, perf
+or other library namespace inputs for the initial triage. The new
+native_mina_library_triage module reads existing chart results/issues
+and current inventory under the update lock. Counts admission reasons
+in the same priority as current_grids, source metadata staleness,
+failure reasons by format, mismatch magnitude/axes from stored grids
+and whether full-precision values already match the cache. No
+calculation, cache eviction, source writes or admission-policy changes.
+Metadata validity is not a new full source hash or live parity proof.
+The report may differ from previous status.json if the inventory changed.
+
+Native desktop gain now reports observed configuration, baseline,
+grid scan, model, shortlist, projection batch and final validation
+durations, plus projection call count and time. No rating math or
+shortlist change. Use these measurements before optimizing. Candidate
+shortlisting currently favors difficulty over actual projected gain;
+the 24-projection cap is not an exhaustive optimum search.
+
+Next: use triage to select small stratified cases for independent live
+row export / raw-vs-emulated timing comparison. Order-dependent osu
+timing needs native cached timing provenance, not an arbitrary sort
+tie-break. Duplicate keys require proof of equivalent geometry across
+variants before loosening exclusion. Future namespace migration must
+preserve unchanged proven grids only with explicit dependency proof,
+not blindly reuse prior results. No universal parity claim.

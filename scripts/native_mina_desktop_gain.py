@@ -244,6 +244,10 @@ def project(service,root,item,v,chart,target,prepared):
 
 def recommend(dbpath,db,a):
     start=time.monotonic();axis=a["pool"];rates=list(range(a["min_rate"],a["max_rate"]+1,5))
+    timings={};stage_start=start
+    def mark(stage):
+        nonlocal stage_start
+        now=time.monotonic();timings[stage]=round(now-stage_start,6);stage_start=now
     result={"policy":POLICY,"items":[],"total":0,"limit":a["limit"],"offset":a["offset"],
         "anchor":None,"anchor_maps":0,"pool_maps":0,"reason":None,"as_of":None,"cap":SSR_GAIN_LIMIT,"capped":False,
         "requested_rates":rates,"available_rates":[],"gain_axis":axis,"gain_policy":POLICY,
@@ -253,11 +257,15 @@ def recommend(dbpath,db,a):
     try:
         with exclusive(update_lock(dbpath)):
             config,root,engine,sha=library.config_root(dbpath)
+            mark("configuration_and_lock")
             scores,prepared,proof,path,token=prepare_baseline(db,root,config)
+            mark("baseline")
             result.update(gain_baseline=prepared.before[axis],gain_saved=proof["saved"][axis],gain_baseline_proof=proof)
             grids,inventory_count=current_grids(dbpath,root,config,sha)
+            mark("grid_scan")
             result.update(available_rates=rates,gain_grid_charts=len(grids),gain_inventory_charts=inventory_count)
             model=build_personal_model(personal_rows(db,grids,scores));pool=model["native"][axis]
+            mark("personal_model")
             result.update(anchor=pool["anchor"],anchor_maps=pool["anchor_maps"],pool_maps=pool["maps"],as_of=model["as_of"])
             if not pool["maps"]:raise ValueError("No linked valid CalcVersion 527 historical samples with current exact source grids; analyze more charts")
             known={s["chart_key"] for s in scores};candidates=[];diagnostics=Counter()
@@ -282,6 +290,8 @@ def recommend(dbpath,db,a):
                     if len(candidates)>=8*SSR_GAIN_LIMIT:
                         candidates.sort(key=lambda x:x[0]["_rank"]);del candidates[4*SSR_GAIN_LIMIT:]
             candidates.sort(key=lambda x:x[0]["_rank"]);selected=[];per_key=Counter()
+            mark("shortlist")
+            projection_seconds=0.;projection_calls=0
             if candidates and time.monotonic()-start<BUDGET_SECONDS:
                 with NativeMinaService(dbpath,config,engine=engine,timeout=12,evict=True) as service:
                     for candidate,(item,v) in candidates[:4*SSR_GAIN_LIMIT]:
@@ -291,7 +301,10 @@ def recommend(dbpath,db,a):
                         if per_key[key]>=3:result["gain_truncated"]=True;continue
                         per_key[key]+=1;result["gain_evaluated"]+=1;service.timeout=min(12,remaining)
                         try:
-                            p,effective=project(service,root,item,v,chart,candidate["target_accuracy"],prepared)
+                            projection_start=time.monotonic()
+                            try:p,effective=project(service,root,item,v,chart,candidate["target_accuracy"],prepared)
+                            finally:
+                                projection_seconds+=time.monotonic()-projection_start;projection_calls+=1
                             if p["status"]!="projected" or not p["selected"] or p["delta"][axis]<=0:
                                 diagnostics[p["status"] if p["status"]!="projected" else "not_selected_or_no_positive_gain"]+=1;continue
                             candidate.update(rating_gain=p["delta"][axis],rating_before=p["before"][axis],rating_after=p["after"][axis],
@@ -302,6 +315,9 @@ def recommend(dbpath,db,a):
                             result["gain_skipped"]+=1;diagnostics[str(exc)[:160]]+=1
                             # Cache/engine failures must not silently fall back.
                             if "engine" in str(exc).lower() or "cache" in str(exc).lower():raise
+            mark("projection_batch")
+            result["gain_projection_calls"]=projection_calls
+            result["gain_projection_seconds"]=round(projection_seconds,6)
             if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token:
                 raise ValueError("Profile or native inventory changed during projection")
             # Strictly revalidate the returned source candidates after the batch.
@@ -318,9 +334,11 @@ def recommend(dbpath,db,a):
             result.update(total=len(unique),items=unique[a["offset"]:a["offset"]+a["limit"]],
                 capped=result["gain_truncated"],gain_diagnostics=dict(diagnostics))
             if not unique:result["reason"]="No positive native527 gain in the supported shortlist; analyze more charts or change filters."
+            mark("final_validation_and_ordering")
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError,sqlite3.Error) as exc:
         result.update(items=[],total=0,reason=str(exc),gain_blocked=True)
     result["gain_elapsed_seconds"]=time.monotonic()-start
+    result["gain_stage_seconds"]=timings
     return result
 
 def main():
