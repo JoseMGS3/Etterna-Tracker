@@ -103,6 +103,8 @@ def run(folder,engine,output):
     resolver=LibraryResolver(root);metadata={}
     native=parse_export((root/manifest["destination"]).read_text(encoding="utf-8"),manifest["token"],metadata=metadata)
     if metadata.get("osu_lifts") is not False:raise ValueError("Matrix requires lifts disabled, same as accepted baseline")
+    # Keep the full private score inventory in the local native TSV only.
+    metadata.pop("score_rows",None)
     cases=manifest["cases"]
     if len({c["id"] for c in cases})!=len(cases) or set(native)!={c["id"] for c in cases}:raise ValueError("Export inventory differs")
     groups=defaultdict(list)

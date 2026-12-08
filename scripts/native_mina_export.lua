@@ -10,6 +10,49 @@ local function num(x)
     assert(type(x) == "number" and x == x and math.abs(x) < math.huge, "invalid number")
     return string.format("%.17g", x)
 end
+local skills = {"Overall","Stream","Jumpstream","Handstream","Stamina","JackSpeed","Chordjack","Technical"}
+local function rating_snapshot()
+    -- GetWifeScore returns SSRNormPercent only with this preference.
+    -- Never change preferences from an audit.
+    assert(PREFSMAN:GetPreference("SortBySSRNormPercent") == true, "Enable SortBySSRNormPercent for rating audit")
+    SCOREMAN:SortSSRs("Skillset_Overall")
+    local pb, charts, count = {}, {}, 0
+    for i = 1, 200001 do
+        local hs = SCOREMAN:GetTopSSRHighScore(i, "Skillset_Overall")
+        if not hs then break end
+        assert(i <= 200000, "PB inventory limit")
+        local key = hs:GetChartKey()
+        local st = SONGMAN:GetStepsByChartKey(key)
+        if st and st:GetStepsType() == "StepsType_dance_single" then
+            local id = hs:GetScoreKey()
+            assert(not pb[id], "Duplicate PB")
+            pb[id] = true
+            charts[key] = true
+        end
+    end
+    local records, seen = {}, {}
+    for key in pairs(charts) do
+        local rates = assert(SCOREMAN:GetScoresByKey(key), "No score groups")
+        for _, group in pairs(rates) do
+            for _, hs in ipairs(group:GetScores()) do
+                local id = hs:GetScoreKey()
+                assert(hs:GetChartKey() == key and not seen[id], "Score inventory mismatch")
+                seen[id] = true
+                count = count + 1
+                assert(count <= 200000, "Score inventory limit")
+                local record = {"Q",hex(id),hex(key),num(hs:GetMusicRate()),num(hs:GetWifeScore()),
+                    num(hs:GetSSRCalcVersion()),hs:GetEtternaValid() and "1" or "0",
+                    hs:GetChordCohesion() and "0" or "1",hs:GetGrade()=="Grade_Failed" and "1" or "0",
+                    pb[id] and "1" or "0"}
+                for _, skill in ipairs(skills) do record[#record+1] = num(hs:GetSkillsetSSR("Skillset_"..skill)) end
+                records[#records+1] = table.concat(record,"\t")
+            end
+        end
+    end
+    for id in pairs(pb) do assert(seen[id],"Missing PB (possibly colliding display rate)") end
+    assert(count > 0, "No loaded 4K scores")
+    return "B\tok\t"..tostring(count).."\n"..table.concat(records,"\n")
+end
 local previous = nil
 local function export(c)
     local st = assert(SONGMAN:GetStepsByChartKey(c.key), "chart not loaded")
@@ -70,6 +113,8 @@ return Def.ActorFrame {
                 return table.concat(a, "\t")
             end)
             if ok then lines[#lines+1] = record end
+            local success, snapshot = pcall(rating_snapshot)
+            lines[#lines+1] = success and snapshot or ("B\tunavailable\t"..hex(snapshot))
         end
         self:sleep(0.5):queuecommand("ExportNext")
     end,

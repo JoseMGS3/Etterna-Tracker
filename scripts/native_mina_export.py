@@ -209,7 +209,7 @@ def decode_hex(s):
 def parse_export(text,token,*,metadata=None):
     lines=text.splitlines()
     if len(lines)<2 or lines[0]!="MINA527\t"+token:raise ValueError("Wrong export token")
-    result={};current=None;preferences_seen=False;rating_seen=False
+    result={};current=None;preferences_seen=False;rating_seen=False;snapshot=None;score_rows=[];score_keys=set()
     for line in lines[1:-1]:
         p=line.split("\t")
         if p[0]=="P" and len(p)==3 and current is None and not result and not preferences_seen:
@@ -221,6 +221,21 @@ def parse_export(text,token,*,metadata=None):
             if metadata is not None:
                 metadata["profile_guid"]=decode_hex(p[1])
                 metadata["live_ratings"]=numbers(dict(zip(SKILLS,map(float,p[2:]))))
+        elif p[0]=="B" and len(p)==3 and current is None and not result and snapshot is None:
+            if p[1]=="ok":
+                count=int(p[2])
+                if not 1<=count<=200000:raise ValueError("Invalid score snapshot count")
+                snapshot={"status":"ok","count":count}
+            elif p[1]=="unavailable":snapshot={"status":"unavailable","reason":decode_hex(p[2])}
+            else:raise ValueError("Invalid score snapshot status")
+        elif p[0]=="Q" and len(p)==18 and current is None and not result and snapshot and snapshot["status"]=="ok":
+            score_key=decode_hex(p[1]);chart_key=decode_hex(p[2]);rate=float(p[3]);goal=float(p[4]);version=int(p[5])
+            if not score_key or not chart_key or score_key in score_keys or len(score_rows)>=snapshot["count"] or any(x not in ("0","1") for x in p[6:10]) or not math.isfinite(rate) or rate<=0 or not math.isfinite(goal):
+                raise ValueError("Invalid live score record")
+            score_keys.add(score_key)
+            score_rows.append({"score_key":score_key,"chart_key":chart_key,"rate":rate,"goal":goal,"calc_version":version,
+                "valid":p[6]=="1","no_cc":p[7]=="1","failed":p[8]=="1","pb":p[9]=="1",
+                "values":numbers(dict(zip(SKILLS,map(float,p[10:]))))})
         elif p[0]=="C" and len(p)==4 and current is None:
             if p[1] in result:raise ValueError("Duplicate case")
             current={"id":p[1],"key":p[2],"filename":decode_hex(p[3]),"raw":[]}
@@ -241,6 +256,10 @@ def parse_export(text,token,*,metadata=None):
             if p[1] in result:raise ValueError("Duplicate case")
             result[p[1]]={"error":decode_hex(p[2])}
         else:raise ValueError("Invalid export record")
+    if snapshot and snapshot["status"]=="ok" and len(score_rows)!=snapshot["count"]:raise ValueError("Incomplete live score snapshot")
+    if metadata is not None and snapshot is not None:
+        metadata["score_snapshot"]=snapshot
+        metadata["score_rows"]=score_rows
     if current is not None or lines[-1]!="END\t"+str(len(result)):raise ValueError("Incomplete export")
     return result
 
