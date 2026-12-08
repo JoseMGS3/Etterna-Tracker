@@ -41,3 +41,62 @@ class DesktopGainTests(unittest.TestCase):
         grid={"grid":[{k:float(i) for k in SKILLS} for i in range(14)]}
         self.assertEqual(grid_at(grid,1.05)["Overall"],3.5)
         self.assertIsNone(grid_at(grid,2.1))
+    def test_saved_profile_baseline_and_stale_publication(self):
+        import json
+        import sqlite3
+        import tempfile
+        import xml.etree.ElementTree as ET
+        from contextlib import closing
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts import native_mina_desktop_gain as gain
+        from tracker.incremental_store import file_hash
+        samples=[score("a",.96),score("b",.95,rate=1.1)]
+        rows,_=reconstruct(samples,{"X1"})
+        expected=PreparedGain(rows,selection_variants(rows)).before
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);profile=root/"Save/LocalProfiles/00000000/Etterna.xml"
+            profile.parent.mkdir(parents=True)
+            (root/"Save/Preferences.ini").write_text("SortBySSRNormPercent=1\n")
+            xml=ET.Element("Stats");general=ET.SubElement(xml,"GeneralData")
+            ET.SubElement(general,"PlayerRating").text=str(expected["Overall"])
+            skills=ET.SubElement(general,"PlayerSkillsets")
+            for k,v in expected.items():ET.SubElement(skills,k).text=str(v)
+            player=ET.SubElement(xml,"PlayerScores");chart=ET.SubElement(player,"Chart",Key="X1")
+            for s in samples:
+                rate=ET.SubElement(chart,"ScoresAt",Rate=str(s.rate));node=ET.SubElement(rate,"Score",Key=s.score_key)
+                for k,v in (("SSRNormPercent",s.ssr_norm_percent),("SSRCalcVersion",527),("EtternaValid",1),("NoChordCohesion",1),("Grade","Tier01")):
+                    ET.SubElement(node,k).text=str(v)
+                values=ET.SubElement(node,"SkillsetSSRs")
+                for k,v in s.stored_ssrs.items():ET.SubElement(values,k).text=str(v)
+            ET.ElementTree(xml).write(profile,encoding="utf-8")
+            config={"profile":str(profile)}
+            pub={"native_profile":str(profile),"profile_sha256":file_hash(profile),"ratings":expected}
+            with closing(sqlite3.connect(":memory:")) as db:
+                db.execute("CREATE TABLE meta(key TEXT,value TEXT)")
+                db.execute("INSERT INTO meta VALUES('profile',?)",(json.dumps(pub),))
+                db.execute("CREATE TABLE plays(score_key TEXT)")
+                db.executemany("INSERT INTO plays VALUES(?)",[(s.score_key,) for s in samples])
+                with patch.object(gain,"cache_metadata",return_value={"X1":[]}):
+                    _,prepared,proof,_,_=gain.prepare_baseline(db,root,config)
+                    self.assertEqual(prepared.before,expected)
+                    self.assertEqual(proof["max_abs_error"],0)
+                    db.execute("DELETE FROM plays WHERE score_key='b'")
+                    with self.assertRaisesRegex(ValueError,"inventories differ"):gain.prepare_baseline(db,root,config)
+                    db.execute("INSERT INTO plays VALUES('b')")
+                    profile.write_bytes(profile.read_bytes()+b"\n")
+                    with self.assertRaisesRegex(ValueError,"Reload"):gain.prepare_baseline(db,root,config)
+
+    def test_low_rate_float32_and_projection_geometry_rejection(self):
+        from unittest.mock import Mock,patch
+        from pathlib import Path
+        from scripts import native_mina_desktop_gain as gain
+        from scripts.native_mina_export import f32
+        grid={"grid":[{k:float(i) for k in SKILLS} for i in range(14)]}
+        self.assertEqual(grid_at(grid,f32(.7))["Overall"],0)
+        service=Mock()
+        service.calculate_chart.return_value={"rows_sha256":"other","timing_dependencies_sha256":"proof"}
+        v={"variant_key":"V1:test:0","rows_sha256":"expected","source_digest":"proof"}
+        with patch.object(gain,"local_simfile",return_value=Path("a.sm")),patch.object(gain.library,"valid_result",return_value=True):
+            with self.assertRaisesRegex(ValueError,"geometry differs"):
+                gain.project(service,Path("."),("a.sm",),v,{"chart_key":"X1","analysis_rate":1},.97,None)

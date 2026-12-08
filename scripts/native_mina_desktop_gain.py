@@ -81,6 +81,7 @@ def reconstruct(scores,installed):
             ties+=1
         min(top,key=lambda s:s["score_key"])["pb"]=True
     if not rows:raise ValueError("No installed saved scores")
+    if not any(s["calc_version"]==527 and s["valid"] and s["no_cc"] and not s["failed"] for s in rows):raise ValueError("No eligible CalcVersion 527 scores")
     return rows,ties
 
 def prepare_baseline(db,root,config):
@@ -129,7 +130,7 @@ def current_grids(dbpath,root,config,sha):
     return out,len(rows)
 
 def grid_at(v,rate):
-    if not .7<=rate<=2:return None
+    if not f32(.7)<=rate<=2:return None
     return msd_interpolate(rate,dict(zip(GRID,v["grid"])))
 
 def personal_rows(db,grids,scores):
@@ -221,6 +222,11 @@ def recommend(dbpath,db,a):
                             if "engine" in str(exc).lower() or "cache" in str(exc).lower():raise
             if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token:
                 raise ValueError("Profile or native inventory changed during projection")
+            # Strictly revalidate the returned source candidates after the batch.
+            for candidate in selected:
+                item,v=grids[candidate["chart"]["chart_id"]];source=local_simfile(root,item[0])
+                if source is None or not library.valid_result(root,source,item,v,strict=True):
+                    raise ValueError("Returned gain source changed during projection")
             selected.sort(key=lambda x:(-x["rating_gain"],-x["estimate"]["maps"],x["chart"]["chart_id"],x["chart"]["analysis_rate"]))
             unique=[];seen=set()
             for item in selected:

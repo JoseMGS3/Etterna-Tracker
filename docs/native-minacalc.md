@@ -858,3 +858,21 @@ Full-library validation of 6O.8.3 still pending. The 12-chart benchmark
 does not establish sufficient historical model coverage. Audit CLI
 supports baseline-only and full recommended gain. Actual user-profile
 baseline, projections, UI and gameplay remain unvalidated.
+
+Saved XML baseline tests cover complete score inventory, stale profile
+rejection, and exact eight-axis comparison on a synthetic profile.
+Projection tests reject a changed serialized row identity. Float32
+0.70x historical rates are accepted; returned source grids are
+strictly revalidated before results leave the backend. None of these
+checks replaces real user-profile and gameplay validation.
+
+Development validation commands (new output filenames; never overwrite):
+    python -m scripts.native_mina_desktop_gain --db pruebasgpt/cache/desktop-ui.db --baseline-only --output pruebasgpt/mina-6o8-gain-baseline.json
+    python -m scripts.native_mina_desktop_gain --db pruebasgpt/cache/desktop-ui.db --min-rate 95 --max-rate 105 --skill Overall --output pruebasgpt/mina-6o8-gain-desktop.json
+
+Use current published profile, native527 selected and pinned, and
+a sufficiently analyzed native library. Baseline-only does not require
+library grids. If it blocks, inspect the report before relaxing any
+selection or eligibility rule. No Reload is required just to install
+these presentation/experimental script changes; Reload only if the
+saved profile is newer than publication.
