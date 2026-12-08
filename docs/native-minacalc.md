@@ -975,3 +975,68 @@ struct.pack raising struct.error for None before validation.
 This commit validates numeric saved inputs before Float32 conversion
 and retains the existing bounds and diagnostic rejection, without
 changing valid-input rating math. New CI must confirm the fix.
+
+### 6O.8.3 / 6O.8.4 — full-library and desktop gain evidence (2026-12-08)
+
+Uploaded report bytes verified with SHA-256:
+- status(2).json: d8d50b74729f05fc4d18df02a457718016cd4cbc7c2dee1ccecc75d1d8e3f9c0
+- mina-6o8-gain-desktop.json: a23075125f3ac16b3141eb2b5f031f49cd280eb996b92e160ec8d7c1db48bba5
+
+Previously recorded benchmark.json, service-audit.json, service-audit(1).json,
+status(1).json and mina-6o8-gain-baseline-v6.json SHA-256 values were also
+rechecked against the mounted original bytes; all five match.
+
+Full native527 library job: complete, sample_limit=0, Overall 0..1000,
+70..200 step 5. All 9983 charts attempted; 9732 newly calculated, 12
+reused, 239 failed. 9744 valid calculated/reused grids (97.6059%);
+9279 exact stored-MSD matches (92.9480% of inventory, 95.2278% of
+successful grids); 465 differences, no missing reference among
+successful grids. 136416 grid vectors, 1091328 skillset components
+represented by successful grids; 263088 matching interpolated/anchor
+rates. Last failure "Order-dependent osu timing points" is only
+the final error, not a classification of all 239 failures.
+No independent full-library live SSR or timing origin evidence.
+Elapsed 1306.61s, compute 1305.08s, 104.398 newly calculated
+vectors/s, 81 engine cache hits / 9651 misses, CPU average 7.612%
+(cap 25%), peak commit 173.676 MiB, 19303 recorded processes,
+no resource warning. Full warm/resume and pause/cancel tests pending.
+
+Desktop gain: passed=true, production_rating_changed=false;
+Overall, rates 95/100/105, 9026 admitted grids of 9983 inventory.
+Current-grids code requires unique ChartKey, exact cache match and
+current source stat validation; the 253 difference between exact
+grid count and admitted count is not attributed to specific causes
+without per-chart diagnostics. 21331 candidates, 547 non-PB
+improvements rejected before evaluation, 24 evaluated, 24 returned,
+0 skipped, capped/truncated=true. 11.5807722s elapsed. All 24
+distinct ChartKeys report exact MSD agreement; all 24 target 0.9034
+(normalized), moderate model confidence with six local sample maps.
+All 24 reported before/after/delta vectors are internally
+arithmetically consistent on all eight axes, as checked directly
+against JSON. Baseline 26.42549705505371, saved 26.425497,
+max error 4.975585952138317e-7, same profile SHA as v6 baseline.
+Best evaluated: Chordjack Joker Dan 1.05x, projected Overall SSR
+28.0539493560791, gain 0.02249908447265625, resulting Overall
+26.447996139526367, Chordjack +0.13650131225585938,
+Stamina +0.020999908447265625. No evaluated recommendation
+replaces an existing rate PB (previous_goal=null on all 24).
+These are separate counterfactuals, not additive gains. Search
+truncation precludes global optimum claims. Report does not bind
+engine SHA or source revision independently; no new live game SSR
+or exact PB identity proof.
+
+Accept 6O.8.3 full-run execution evidence and 6O.8.4 real desktop
+candidate route checkpoint, NOT universal parity or production
+promotion. Outstanding: classify 465 mismatches and 239 failures,
+explain 253 additional grid exclusions, verify live SSR projections
+and rate-PB replacement, improve shortlist diversity/latency,
+warm/resume and full end-to-end checks. Do not require a new full
+library run just for documentation or frontend changes. Continue
+6O.8.5 integration behind explicit native candidate mode while
+preserving validated legacy rollback and unchanged Dan/Ethan paths.
+
+CI checked: 3dfe4d7 Phase 1 48169898149 and native 48169898138
+success; d236956 Phase 6 desktop 48170991698, portable
+48170991539, Phase 1 48170991622 success. ETA is a frontend-only
+rolling observed-throughput estimate; these workflows do not prove
+real-world prediction accuracy.
