@@ -36,7 +36,7 @@ class DesktopGainTests(unittest.TestCase):
         self.assertEqual(ties,1)
         self.assertEqual(sum(s["pb"] for s in rows),1)
         with self.assertRaises(ValueError):reconstruct([score("a",.96,valid=None)],{"X1"})
-        with self.assertRaises(ValueError):reconstruct([score("a",.96,stored_ssrs={})],{"X1"})
+        with self.assertRaisesRegex(ValueError,"missing/null axes"):reconstruct([score("a",.96,stored_ssrs={"Overall":20.})],{"X1"})
     def test_grid_interpolation(self):
         grid={"grid":[{k:float(i) for k in SKILLS} for i in range(14)]}
         self.assertEqual(grid_at(grid,1.05)["Overall"],3.5)
@@ -81,6 +81,11 @@ class DesktopGainTests(unittest.TestCase):
                     _,prepared,proof,_,_=gain.prepare_baseline(db,root,config)
                     self.assertEqual(prepared.before,expected)
                     self.assertEqual(proof["max_abs_error"],0)
+                    self.assertEqual(proof["xml_default_ssrs"]["total"],0)
+                    (root/"Save/Preferences.ini").write_text("SortBySSRNormPercent=0\n")
+                    _,_,disabled_proof,_,_=gain.prepare_baseline(db,root,config)
+                    self.assertEqual(disabled_proof["reconstructed"],proof["reconstructed"])
+                    self.assertEqual(disabled_proof["pb_accuracy_field"],"SSRNormPercent")
                     db.execute("DELETE FROM plays WHERE score_key='b'")
                     with self.assertRaisesRegex(ValueError,"inventories differ"):gain.prepare_baseline(db,root,config)
                     db.execute("INSERT INTO plays VALUES('b')")
@@ -160,3 +165,16 @@ class DesktopGainTests(unittest.TestCase):
             db.execute("INSERT INTO plays VALUES('extra')")
             with self.assertRaisesRegex(ValueError,"extra=1"):
                 validate_published_inventory(db,samples,{"X1"},profile,config)
+    def test_native_omitted_ssrs_keep_pb_competitors(self):
+        original=score("a",.96,grade="Failed",stored_ssrs={})
+        rows,_=reconstruct([original,score("b",.95)],{"X1"})
+        absent=rows[0]
+        self.assertEqual(absent["ssr_source"],"xml_loader_default_zero")
+        self.assertEqual(absent["values"],{k:0. for k in SKILLS})
+        self.assertEqual(original.stored_ssrs,{})
+        self.assertTrue(absent["pb"])
+        self.assertEqual(selection_variants(rows)[0]["X1"],[])
+        rows,_=reconstruct([score("a",.96,stored_ssrs={}),score("b",.95)],{"X1"})
+        self.assertEqual(selection_variants(rows)[0]["X1"][0]["values"],{k:0. for k in SKILLS})
+        with self.assertRaises(ValueError):
+            reconstruct([score("a",.96,stored_ssrs={k:None for k in SKILLS})],{"X1"})

@@ -907,3 +907,30 @@ ChartKeys. Extra desktop scores, undocumented omissions and stale
 reports fail with counts. No change to rating inputs or publication.
 Report the accepted exclusion count as published_non4k_exclusions.
 The specific user's missing score identities remain unobserved.
+
+### 6O.8.4 — native saved SSR omission and normalized PB preference
+
+Verified upstream Etterna revision 2d706147cc4bcf95a8ceb24dc4f4129be207f803:
+src/Etterna/Models/HighScore/HighScore.cpp, HighScoreImpl constructor,
+CreateEttNode and LoadFromEttNode (lines 119–145, 220–225, 343–349).
+The writer omits the complete SkillsetSSRs block unless Wife and Overall
+are positive and the grade is not failed. The reader starts with an
+all-zero array and leaves it unchanged when the block is absent.
+For an empty saved vector, reconstruct these loader defaults, mark
+ssr_source=xml_loader_default_zero, retain PB competitors, exclude
+defaulted rows from the historical accuracy model, and report counts
+and up to ten affected ScoreKeys. Nonempty partial/malformed vectors
+still block with field-specific diagnostics. These are not live
+calculated SSRs. All eight baseline axes must still match within
+0.0001; no tolerance relaxation or XML changes.
+
+Also verified src/Etterna/Singletons/ScoreManager.cpp, AddScore
+(lines 70–96), HandleNoCCPB (490–508), LoadFromNode (1281–1348).
+Internal overall and no-CC PB comparisons use GetSSRNormPercent
+regardless of m_bSortBySSRNorm, which affects bestWifeScore/display
+ordering. Remove the display-preference gate from the saved-XML
+desktop candidate route; the prior live Lua export preference gate
+remains because its accessor semantics differ. Preferences.ini is
+still observed for concurrent changes. The exact user's score
+contents are not available; the new audit will determine whether
+the failure was a normal omitted block or a partial vector.

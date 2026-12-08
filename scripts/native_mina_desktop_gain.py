@@ -43,12 +43,9 @@ def installed_token(root):
     paths=[root/"Cache/cache.db",root/"Cache/cache.db-wal",root/"Save/Preferences.ini"]
     return tuple(stat_token(p) if p.exists() else None for p in paths)
 
-def normalized_preference(root):
-    p=root/"Save/Preferences.ini"
-    rows=p.read_text(encoding="utf-8-sig").splitlines()
-    values=[s.split("=",1)[1].strip().casefold() for s in rows if "=" in s and s.split("=",1)[0].strip().casefold()=="sortbyssrnormpercent"]
-    if len(values)!=1 or values[0] not in ("1","true"):
-        raise ValueError("Require explicit SortBySSRNormPercent enabled in Etterna; save and reload profile if needed")
+# Etterna 0.75.1 ScoreManager::AddScore, LoadFromNode and HandleNoCCPB
+# compare SSRNormPercent directly, independently of the display preference.
+# Keep Preferences.ini in installed_token for concurrent-change detection.
 
 def reconstruct(scores,installed):
     """Keep all PB competitors, including invalid/old-version/CC scores.
@@ -65,12 +62,23 @@ def reconstruct(scores,installed):
             or not isinstance(s.grade,str) or not s.grade or "\ufffd" in s.grade or type(s.ssr_norm_percent) not in (int,float)
             or not math.isfinite(s.ssr_norm_percent) or s.ssr_norm_percent>1 or not math.isfinite(s.rate) or s.rate<=0):
             raise ValueError("Incomplete saved score eligibility/accuracy: "+s.score_key)
-        try:values=numbers({k:f32(s.stored_ssrs[k]) for k in SKILLS})
-        except (KeyError,TypeError,ValueError,OverflowError) as exc:raise ValueError("Incomplete saved SSR vector: "+s.score_key) from exc
+        # HighScoreImpl initializes all eight axes to zero. CreateEttNode
+        # omits SkillsetSSRs for nonpositive Wife/Overall or failed scores.
+        # LoadFromEttNode leaves that zero array intact when the block is
+        # absent. This is saved-load reconstruction, not a computed SSR.
+        defaulted=not s.stored_ssrs
+        if defaulted:values={k:0. for k in SKILLS}
+        else:
+            try:values=numbers({k:f32(s.stored_ssrs[k]) for k in SKILLS})
+            except (KeyError,TypeError,ValueError,OverflowError) as exc:
+                missing=[k for k in SKILLS if k not in s.stored_ssrs or s.stored_ssrs[k] is None]
+                raise ValueError("Incomplete saved SSR vector: "+s.score_key+
+                                 f"; missing/null axes={missing}; calc_version={s.calc_version}; valid={s.valid}; grade={s.grade}; no_cc={s.no_chord_cohesion}") from exc
         if any(v>100 for v in values.values()):raise ValueError("Saved SSR vector exceeds native rating bounds")
         row={"score_key":s.score_key,"chart_key":s.chart_key,"rate":f32(s.rate),"goal":f32(s.ssr_norm_percent),
              "calc_version":s.calc_version,"valid":s.valid,"no_cc":s.no_chord_cohesion,
-             "failed":s.grade.casefold().endswith("failed"),"pb":False,"values":values}
+             "failed":s.grade.casefold().endswith("failed"),"pb":False,"values":values,
+             "ssr_source":"xml_loader_default_zero" if defaulted else "saved_xml"}
         rows.append(row);slots[(row["chart_key"],rate_key(row["rate"]))].append(row)
     ties=0
     for group in slots.values():
@@ -154,11 +162,17 @@ def prepare_baseline(db,root,config):
         raise ValueError("Published profile differs from selected installation")
     sha=profile.get("profile_sha256")
     if file_hash(path)!=sha:raise ValueError("Saved profile changed; Reload before SSR Gain")
-    token=installed_token(root);normalized_preference(root)
+    token=installed_token(root)
     scores,recovery=read_baseline_scores(path)
     installed=set(cache_metadata(root))
     excluded_non4k=validate_published_inventory(db,scores,installed,profile,config)
     rows,ties=reconstruct(scores,installed)
+    defaults=[r for r in rows if r["ssr_source"]=="xml_loader_default_zero"]
+    default_counts={"total":len(defaults),"failed":sum(r["failed"] for r in defaults),
+                    "invalid":sum(not r["valid"] for r in defaults),
+                    "other_version":sum(r["calc_version"]!=527 for r in defaults),
+                    "eligible":sum(r["calc_version"]==527 and r["valid"] and not r["failed"] for r in defaults),
+                    "sample_score_keys":[r["score_key"] for r in defaults[:10]]}
     variants=selection_variants(rows)
     prepared=PreparedGain(rows,variants)
     saved=native_summary(path)["ratings"]
@@ -172,7 +186,8 @@ def prepare_baseline(db,root,config):
     return rows,prepared,{"saved":saved,"reconstructed":prepared.before,"errors":errors,
                           "max_abs_error":max(map(abs,errors.values())),"tolerance":BASELINE_TOLERANCE,
                           "scores":len(rows),"saved_scores":len(scores),"excluded_not_installed":len(scores)-len(rows),
-                          "published_non4k_exclusions":excluded_non4k,
+                          "published_non4k_exclusions":excluded_non4k,"xml_default_ssrs":default_counts,
+                          "pb_accuracy_field":"SSRNormPercent",
                           "selection_variants":len(variants),"equivalent_pb_ties":ties,
                           "profile_sha256":sha,"source":"saved_profile_unique_or_equivalent_pb",
                           "live_pb_identity_proven":False,"profile_recovery_warnings":recovery},path,token
@@ -200,7 +215,7 @@ def personal_rows(db,grids,scores):
     out=[]
     for raw,cid in db.execute("SELECT p.payload,pc.chart_id FROM plays p JOIN play_charts pc ON p.score_key=pc.score_key"):
         p=json.loads(raw);s=by_score.get(p.get("score_key"));g=grids.get(cid)
-        if (not g or not s or s["calc_version"]!=527 or not s["valid"] or not s["no_cc"] or s["failed"]
+        if (not g or not s or s.get("ssr_source")=="xml_loader_default_zero" or s["calc_version"]!=527 or not s["valid"] or not s["no_cc"] or s["failed"]
             or p.get("variant_key")!=g[1]["variant_key"] or p.get("library_id")!=cid):continue
         values=grid_at(g[1],s["rate"])
         if values is None:continue
