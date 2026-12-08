@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from scripts.native_mina_service import NativeMinaService,status,probe,cache_path,commands_for
+from scripts.native_mina_service import NativeMinaService,status,probe,cache_path,commands_for,clear_cache
 from scripts.native_mina_audit import DEFAULT_ENGINE,SCHEMA,REV,SKILLS
 from scripts.native_mina_export import digest,f32
 from scripts.native_mina_normalizer import normalize
@@ -43,6 +43,21 @@ class NativeServiceTests(unittest.TestCase):
             self.assertFalse(a["production_enabled"]);self.assertEqual(db.read_bytes(),b"untouched publication")
             engine.write_bytes(b"changed")
             with self.assertRaises(ValueError):probe(db,c,engine=engine,transport=fake)
+    def test_explicit_clear_only_native_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,engine,c=self.setup_files(tmp)
+            probe(db,c,engine=engine,transport=fake)
+            self.assertEqual(clear_cache(db,c)["entries_removed"],2)
+            self.assertEqual(probe(db,c,engine=engine,transport=fake)["cache"]["misses"],2)
+            self.assertEqual(db.read_bytes(),b"untouched publication")
+            import sqlite3
+            path=cache_path(db,c);path.unlink()
+            from contextlib import closing
+            with closing(sqlite3.connect(path)) as con:
+                con.execute("CREATE TABLE unrelated(x)");con.commit()
+            with self.assertRaises(ValueError):clear_cache(db,c)
+            self.assertTrue(path.exists())
+
     def test_input_and_geometry_rejection(self):
         for rows,specs in [([[16,0]],[{"command":"msd","rates":[1.]}]),
             ([[1,1],[2,0]],[{"command":"msd","rates":[1.]}]),([[1,0]],[{"command":"ssr","rate":2.1,"goals":[.93]}]),

@@ -552,17 +552,18 @@ class Controller:
                 theory=root/"engines/etterna-dan-theoretical.exe" if root else None
                 return dict({k:v for k,v in settings(self.db).items() if k!="baseline"},bundled=root is not None,
                             bundled_theory=str(theory) if theory and theory.is_file() else "")
-            if action in ("native_mina_status","native_mina_probe"):
+            if action in ("native_mina_status","native_mina_probe","native_mina_clear"):
                 if args:raise ValueError("Native diagnostics do not accept arbitrary inputs")
                 c=settings(self.db)
                 if bundle_root():
-                    if action=="native_mina_probe":raise ValueError("MinaCalc 527 is not included in this packaged runtime yet")
+                    if action!="native_mina_status":raise ValueError("MinaCalc 527 is not included in this packaged runtime yet")
                     return {"selected":c["mina_engine"],"effective_production_engine":"legacy","experimental":True,"production_enabled":False,
                             "available":False,"trusted":False,"engine_error":"Native packaging pending (6O.8.7)","cache_enabled":c["mina527_cache"],"cache_file_bytes":0}
-                from scripts.native_mina_service import status as native_status,probe
+                from scripts.native_mina_service import status as native_status,probe,clear_cache
                 if action=="native_mina_status":return native_status(self.db,c)
                 if self.busy():raise ValueError("Native diagnostics cannot run during another Tracker operation")
-                with exclusive(update_lock(self.db)):return probe(self.db,c)
+                with exclusive(update_lock(self.db)):
+                    return clear_cache(self.db,c) if action=="native_mina_clear" else probe(self.db,c)
             if action=="discover":
                 root=args.get("root","")
                 if not isinstance(root,str) or len(root)>4096:raise ValueError("Invalid root")

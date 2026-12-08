@@ -196,6 +196,27 @@ class NativeMinaService:
         return dict(result,variant_key=variant_key,source_sha256=sha,timing=timing,source_evidence=evidence,
                     timing_dependencies_sha256=digest(encode(inputs)))
 
+def clear_cache(db,config):
+    """Explicit maintenance of this cache only. Never adopt/delete an
+    unrelated database, nor silently discard a corrupt cache."""
+    from tracker.desktop_runtime import exclusive
+    path=cache_path(db,config)
+    if not path.exists():return {"cleared":True,"entries_removed":0}
+    with exclusive(str(path)+".lock"):
+        path=cache_path(db,config)
+        from contextlib import closing
+        with closing(sqlite3.connect(path.resolve(strict=True).as_uri()+"?mode=rw",uri=True,timeout=5)) as con:
+            if (con.execute("PRAGMA application_id").fetchone()[0]!=APP_ID or
+                con.execute("PRAGMA user_version").fetchone()[0]!=1 or
+                con.execute("PRAGMA quick_check").fetchone()[0]!="ok" or
+                {x[0] for x in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}!={"results"}):
+                raise ValueError("Not a healthy dedicated native cache; inspect manually")
+            with con:
+                n=con.execute("SELECT count(*) FROM results").fetchone()[0]
+                con.execute("DELETE FROM results")
+            con.execute("VACUUM")
+            return {"cleared":True,"entries_removed":n}
+
 def probe(db,config,*,engine=None,transport=hidden_transport):
     # Fixed synthetic input only. No user-controlled command or executable.
     rows=[[1<<(i%4),i*.09] for i in range(400)]

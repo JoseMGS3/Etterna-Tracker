@@ -70,6 +70,7 @@ export interface NativeMinaStatus {selected:"legacy"|"native527";effective_produ
 export interface NativeMinaProbe {passed:boolean;engine_sha256:string;info:{calc_version:number;binding_revision:string};row_count:number;cache:{hits:number;misses:number;processes:number;requests:number}|null;cache_state:{entries:number;file_bytes:number}|null;results:{mode:string;rows:{values:Record<Skill,number>}[]}[];production_enabled:false}
 export const nativeMinaStatus=()=>invoke<NativeMinaStatus>("desktop_runtime",{command:"native_mina_status",args:{}});
 export const nativeMinaProbe=()=>invoke<NativeMinaProbe>("desktop_runtime",{command:"native_mina_probe",args:{}});
+export const nativeMinaClear=()=>invoke<{cleared:boolean;entries_removed:number}>("desktop_runtime",{command:"native_mina_clear",args:{}});
 export const discoverEtterna=(root:string)=>invoke<{roots:string[];profiles:string[]}>("desktop_runtime",{command:"discover",args:{root}});
 export const saveSettings=(args:Partial<DesktopSettings>)=>invoke<{saved:boolean;blockers:string[]}>("desktop_runtime",{command:"save",args});
 export const updateProfile=()=>invoke<{accepted:boolean;reason?:string}>("desktop_runtime",{command:"update",args:{}});

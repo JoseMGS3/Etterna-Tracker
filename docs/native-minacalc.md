@@ -675,3 +675,21 @@ Unit and native-engine integration tests are added; actual desktop
 validation is pending. Packaging, independent gameplay validation,
 universal geometry/MSD provenance, and production migration remain
 separate gates.
+
+An explicit Clear native cache action validates the dedicated database
+application/schema ID and integrity before deleting only its results,
+then vacuums it under the OS lock. Unknown/corrupt databases are not
+deleted. Settings and other databases are unaffected.
+
+After saving the validated development engine pin and enabling the
+native experimental selector, run the integrated service audit against
+the already accepted full 6O.4 matrix:
+
+    python -m scripts.native_mina_service_audit --db pruebasgpt/cache/desktop-ui.db --folder pruebasgpt/mina-6o4-fixed --reference pruebasgpt/mina-6o4-reproduction.json --output-folder pruebasgpt/mina-6o8-service-audit
+
+It uses the desktop settings/cache, splits the existing per-chart
+matrix into bounded service calls, and requires full report equality
+with the frozen accepted reference. The strict matrix exit status is
+not relaxed. service-audit.json is the compact report. No profile
+update or game export. Repeat with a new output folder for a warm
+cache audit. Source provenance limitations remain.
