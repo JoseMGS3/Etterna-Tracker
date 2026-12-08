@@ -693,3 +693,40 @@ with the frozen accepted reference. The strict matrix exit status is
 not relaxed. service-audit.json is the compact report. No profile
 update or game export. Repeat with a new output folder for a warm
 cache audit. Source provenance limitations remain.
+
+### 6O.8 infrastructure acceptance checkpoint — cold service audit
+
+Implementation revision: `45580a8309b40f6de1fe6006f1c6738c8037b0f0`.
+User-run service-audit.json SHA-256:
+`ae36d902804653596eea3778f727e1f12b6f443eb4fb96bae42d39e1f9560e44`.
+The uploaded compact report was inspected. Its reference SHA-256
+`0cb2f3100428a08ddcd060424b4c57480f35fa51e1e55a8ddaada4726f70d917`
+and engine SHA-256
+`9b8ae618391c9247411cfbd12dc55a9c6aee3f0644f5f3f7015b7eb48a25ca28`
+match the accepted earlier checkpoints. Report passed and exact_reference
+are true. The unchanged dual-representation acceptance reports 2400 SSR
+vectors, 384 MSD vectors, 22 cache/2 raw_cache charts, no unresolved charts,
+and cache_origin_proven false. The service handled 410 requests, 410
+misses, zero hits, 74 processes, and 7.5029218 wall seconds.
+
+This is the real-matrix cold regression through the integrated
+calculate_rows adapter using desktop settings and the dedicated cache,
+not independent validation of the full calculate_chart source-resolution
+route, live game results, general MSD provenance or production readiness.
+The compact report declares full reference equality; the generated
+matrix itself was not supplied for independent comparison this turn.
+
+All five CI workflows passed on the implementation revision:
+Phase 1 import tests 47980636578, Phase 2 SSR 47980636560,
+Phase 6 desktop UI 47980636627, Phase 6M portable candidate 47980636634,
+and Phase 6O native MinaCalc candidate 47980636651.
+
+Cold service acceptance recorded. Repeat against the same reference,
+same desktop settings, same executable and same cache, using a new
+output folder (mina-6o8-service-audit-warm). Expected exact_reference
+and passed true, 410 hits, zero misses and one native info process.
+Do not clear cache or rebuild engine between runs. The Settings UI
+synthetic probe and visual behavior have not been independently
+confirmed in the uploaded report. Production remains disabled.
+Automatic eviction, full-library scaling, packaging and feature
+migration remain separate work. No code changes in this checkpoint.
