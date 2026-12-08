@@ -482,3 +482,53 @@ Production remains disabled.
 
 The matrix command retains the strict exit status even when the
 separate reproduction gate passes. No additional Etterna export.
+
+### 6O.4–6O.6 experimental acceptance checkpoint
+
+Implementation revision: `d6f8bb2441cc24b9abf15bc92e79f291f256e28c`.
+All three user-run reports were inspected, including the complete matrix
+and every projection. Report SHA-256 fingerprints (reports remain local):
+
+| Report | SHA-256 |
+| --- | --- |
+| mina-6o4-reproduction.json | `0cb2f3100428a08ddcd060424b4c57480f35fa51e1e55a8ddaada4726f70d917` |
+| mina-6o5-invariance.json | `9e56a9e6f42d12f80216bbc96d7c987b260d35d7bbfe71e69c616c26baed88f6` |
+| mina-6o6-invariance.json | `5d15517f8a32ba1b03fd412a1e239932eed7ccbde2beb137a937e60927bc4866` |
+
+- 6O.4: 24 charts (12 SM, 3 SSC, 9 OSU), all native row geometry
+  and serialized rows exact in cache-emulation mode; 2400/2400 SSR
+  vectors (19200 values) exactly match. All 384 MSD vectors (3072
+  values) reproduce under the observed dual-representation gate,
+  with 22 cache and 2 raw-cache charts, no unresolved charts.
+  Strict passed remains false; cache provenance is not proven.
+- 6O.5: 3597 scores across 1525 charts; 1859 selected contributions
+  in the canonical pool. Both possible cutoff selections produce
+  the identical eight ratings, exactly matching the active game
+  profile (maximum absolute error 0). Exact native score identity
+  remains unproven.
+- 6O.6: 24/24 independent projections across 6 charts, rates 1.2
+  and 1.5, goals .95 and .98; 21 positive Overall deltas, 3 zero.
+  Every one of the 24 SSR vectors equals the corresponding native
+  matrix vector (using .965 for .98 effective goal); all baselines
+  match the game and every reported delta equals after minus before.
+  Both baseline variants were checked by the candidate. Every
+  scenario was a new rate PB, all selected, so real replacement,
+  nonselected, and no-improvement paths are not covered by this
+  live-profile batch. Counterfactual ratings are not independently
+  verified by actual gameplay.
+- Shared matrix token/export hash and rating token/export/manifest
+  hashes match across the applicable reports; engine hash agrees
+  between matrix and gain. No production activation.
+- CI on the implementation revision: Phase 6O candidate run
+  47967933583 and Phase 1 import run 47967933000 succeeded.
+  Phase 2 SSR run 47967933283 was still in progress at review.
+
+Close these phases for the observed experimental scope only. Retain
+the strict acceptance flags and unsupported 6O.3 cases. Before any
+production migration, extend gain coverage to existing PB replacement,
+non-improvement, nonselection and ambiguous target cases; independently
+validate counterfactual aggregate behavior. 6O.7 should measure runtime,
+memory and cache correctness with explicit engine/policy/source/timing
+and profile dependencies. 6O.8 should remain opt-in until the remaining
+gates and rollback path are verified. No changes to Dan, Ethan, legacy
+SSR Gain, production caches or UI are made by this checkpoint.
