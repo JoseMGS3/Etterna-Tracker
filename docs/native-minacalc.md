@@ -532,3 +532,51 @@ memory and cache correctness with explicit engine/policy/source/timing
 and profile dependencies. 6O.8 should remain opt-in until the remaining
 gates and rollback path are verified. No changes to Dan, Ethan, legacy
 SSR Gain, production caches or UI are made by this checkpoint.
+
+## 6O.7 — isolated performance candidate
+
+Do not rebuild the accepted native executable. The existing NDJSON
+worker already accepts finite batches; matrix audit can opt into
+bounded groups of at most eight commands and 32 MiB, with 180 s
+timeout per launch. The default unbatched audit path is retained.
+The benchmark creates a new dedicated SQLite database (application
+ID, schema version, integrity check), with 10000 entries/64 MiB
+payload limits. Keys hash the entire exact serialized command plus
+engine SHA256, engine path, protocol, normalizer policy and local
+runtime/host fingerprint. The cache contains only engine results,
+not source paths, notes, profile scores or ratings. Every hit checks
+checksum, response schema, argument echoes and finite vectors. Each
+run checks actual engine info at least once; no error responses are
+cached. No portability or protection against malicious local edits
+is claimed. Changes in timing/rows/rate/goals create misses; source
+normalization and live identity/geometry checks are repeated even
+on warm runs (including shared osu timing). No persistent profile
+cache. Engine changes fail closed.
+
+PreparedGain indexes scores by ChartKey, precomputes per-variant
+sorted axis pools and invariant baseline; replaces only the target
+chart contributions, retaining identical sorted float32 inputs and
+the original aggregate_skill implementation. Memoization is
+bounded and snapshot-local. All possible baseline variants still
+must agree for each projection; target selection rules unchanged.
+Baseline must match the separately accepted live audit exactly.
+No changes to native executable, production DB, UI, Dan, Ethan or
+production Gain.
+
+Run from repo root with the accepted exports, using a new output
+folder. The benchmark runs uncached, cold batched and warm reopened
+cache, compares every JSON field of each matrix and gain report to
+the accepted references, measures normalization/engine request and
+total wall/Python CPU time, and checks cache hits/misses/processes.
+Also audits existing PB scenarios using native SSR matrix vectors,
+comparing the old and prepared counterfactual algorithms. These
+are hypothetical regression cases, not independent gameplay.
+Optional --trace-memory measures Python traced allocations only,
+not native worker RSS; it changes timing. CI includes synthetic
+cache invalidation/corruption, prepared gain and actual worker
+batch/cache exactness tests. Live Windows performance is pending.
+
+    python scripts/native_mina_benchmark.py --folder pruebasgpt/mina-6o4-fixed --rating-folder pruebasgpt/mina-6o5-profile --matrix-report pruebasgpt/mina-6o4-reproduction.json --rating-report pruebasgpt/mina-6o5-invariance.json --gain-report pruebasgpt/mina-6o6-invariance.json --output-folder pruebasgpt/mina-6o7-benchmark
+
+Inspect benchmark.json; other output files and SQLite remain local.
+No production migration. No additional native export required.

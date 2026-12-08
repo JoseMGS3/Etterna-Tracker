@@ -141,7 +141,7 @@ def reproduction_acceptance(results,expected_ssr):
             "ssr_count":ssr_count,"msd_exact":(len(results)-len(unresolved))*len(expected_rates),
             "passed":bool(results) and ssr_count==expected_ssr and ssr_exact and not unresolved}
 
-def run(folder,engine,output,*,diagnose_msd=False):
+def run(folder,engine,output,*,diagnose_msd=False,request_fn=request,normalize_fn=normalize,batch=False):
     if output.exists():raise FileExistsError(output)
     manifest=load_manifest(folder)
     if "matrix" not in manifest:raise ValueError("Not a 6O.4 matrix manifest")
@@ -166,7 +166,7 @@ def run(folder,engine,output,*,diagnose_msd=False):
         out={"chart_key":key,"format":Path(group[0]["source"]).suffix.lower().lstrip("."),"ssr":[],"msd":[]}
         try:
             c=group[0];e=native[c["id"]];source=verify_reference_identity(c,e,resolver)
-            normalized=normalize(source,ordinal(c),emulate_cache=True)
+            normalized=normalize_fn(source,ordinal(c),emulate_cache=True)
             raw=e["raw"];rows=serialize_native(raw);out["geometry"]=geometry(raw,normalized["raw_rows"])
             out["serialized_rows_exact"]=rows==normalized["rows"]
             if not out["geometry"]["absolute_times_exact"] or not out["serialized_rows_exact"]:raise ValueError("6O.3 row regression")
@@ -175,7 +175,13 @@ def run(folder,engine,output,*,diagnose_msd=False):
                 if "error" in other:raise ValueError(other["error"])
                 if (other["key"],other["filename"])!=(e["key"],e["filename"]) or other["raw"]!=raw:raise ValueError("Native geometry changed within matrix")
                 if bool("live_msd" in other)!=entry["msd"]:raise ValueError("MSD inventory differs")
-            info,answer=request(engine,[{"command":"info"},{"command":"msd","rows":rows,"rates":GRID}])
+            if batch:
+                commands=[{"command":"msd","rows":rows,"rates":GRID}]+[
+                    {"command":"ssr","rows":rows,"rate":rate,"goals":[c["goal"] for c in group if c["rate"]==rate]} for rate in GRID+MID]
+                info,answer,*ssr_answers=request_fn(engine,[{"command":"info"}]+commands)
+                answers=iter(ssr_answers)
+            else:
+                info,answer=request_fn(engine,[{"command":"info"},{"command":"msd","rows":rows,"rates":GRID}])
             verify_info(info)
             grid={}
             for rate,row in zip(GRID,validate_response(answer,"msd",len(GRID))):
@@ -186,7 +192,8 @@ def run(folder,engine,output,*,diagnose_msd=False):
                 g=[c for c in group if c["rate"]==rate]
                 if not g:raise ValueError("Missing rate")
                 goals=[c["goal"] for c in g]
-                info,answer=request(engine,[{"command":"info"},{"command":"ssr","rows":rows,"rate":rate,"goals":goals}])
+                if batch:answer=next(answers)
+                else:info,answer=request_fn(engine,[{"command":"info"},{"command":"ssr","rows":rows,"rate":rate,"goals":goals}])
                 verify_info(info)
                 if answer.get("rate")!=f32(rate):raise ValueError("SSR rate echo differs")
                 for c,row in zip(g,validate_response(answer,"ssr",len(g))):
@@ -203,10 +210,10 @@ def run(folder,engine,output,*,diagnose_msd=False):
                 # without using native MSD values to choose rows.
                 diagnostic={"timing_source":"simfile","promoted":False}
                 try:
-                    original=normalize(source,ordinal(c),emulate_cache=False)
+                    original=normalize_fn(source,ordinal(c),emulate_cache=False)
                     diagnostic["geometry"]=geometry(raw,original["raw_rows"])
                     diagnostic["serialized_rows_exact"]=rows==original["rows"]
-                    info,answer=request(engine,[{"command":"info"},{"command":"msd","rows":original["rows"],"rates":GRID}])
+                    info,answer=request_fn(engine,[{"command":"info"},{"command":"msd","rows":original["rows"],"rates":GRID}])
                     verify_info(info);raw_grid={}
                     for rate,row in zip(GRID,validate_response(answer,"msd",len(GRID))):
                         if f32(rate)!=row["rate"]:raise ValueError("Raw MSD rate echo differs")

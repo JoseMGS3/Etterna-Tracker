@@ -25,14 +25,14 @@ else:
 
 GAIN_POLICY="native-527-live-baseline-candidate-v1"
 
-def counterfactual(scores,selected,chart_key,rate,goal,values,*,variants=None):
+def counterfactual(scores,selected,chart_key,rate,goal,values,*,variants=None,prepared=None):
     """Replace a rate PB only after a strictly higher normalized Wife.
     Keep every other score and reapply native top-two rules, not family caps.
     """
     rate=f32(rate);goal=f32(goal);numbers(values)
     if not .7-1e-7<=rate<=2 or not 0.8<goal<=1:raise ValueError("Unsupported gain rate/goal")
     key=rate_key(rate)
-    group=[dict(s) for s in scores if s["chart_key"]==chart_key]
+    group=[dict(s) for s in (prepared.groups.get(chart_key,[]) if prepared is not None else scores) if s["chart_key"]==chart_key]
     same=[s for s in group if rate_key(s["rate"])==key and s["pb"]]
     if len(same)>1:raise ValueError("Ambiguous live PB")
     if same and goal<=same[0]["goal"]:
@@ -41,13 +41,17 @@ def counterfactual(scores,selected,chart_key,rate,goal,values,*,variants=None):
     hypothetical={"score_key":"~native-hypothetical","chart_key":chart_key,"rate":rate,
                   "goal":goal,"calc_version":527,"valid":True,"no_cc":True,"failed":False,
                   "pb":True,"values":values}
-    if any(s["score_key"]==hypothetical["score_key"] for s in scores):raise ValueError("Synthetic score key collision")
+    if prepared is None and any(s["score_key"]==hypothetical["score_key"] for s in scores):raise ValueError("Synthetic score key collision")
     group.append(hypothetical)
     # A tied target may have invariant rating but uncertain selection identity.
-    replacement=select_chart(group,strict_identity=True);trial=dict(selected);trial[chart_key]=replacement
-    if variants is None:variants=[selected]
-    before=invariant_ratings(variants)
-    after=invariant_ratings([dict(v,**{chart_key:replacement}) for v in variants])
+    replacement=select_chart(group,strict_identity=True)
+    if prepared is None:
+        if variants is None:variants=[selected]
+        before=invariant_ratings(variants)
+        after=invariant_ratings([dict(v,**{chart_key:replacement}) for v in variants])
+    else:
+        before=prepared.before
+        after=prepared.after(chart_key,replacement)
     delta={k:after[k]-before[k] for k in SKILLS}
     return {"status":"projected","selected":any(s is hypothetical for s in replacement),
             "previous_goal":same[0]["goal"] if same else None,
@@ -73,7 +77,7 @@ def check_matrix(report,manifest,manifest_hash,engine_hash,export_hash):
             raise ValueError("Matrix chart not accepted")
     return charts
 
-def run(folder,matrix_report,rating_report,engine,output,chart_keys,rates,goals,limit,rating_folder=None):
+def run(folder,matrix_report,rating_report,engine,output,chart_keys,rates,goals,limit,rating_folder=None,*,request_fn=request,normalize_fn=normalize,prepared_factory=None):
     if output.exists():raise FileExistsError(output)
     report={"kind":"native_mina_6o6_gain_candidate","policy":GAIN_POLICY,"experimental":True,
             "production_enabled":False,"passed":False,"rows":[]}
@@ -90,7 +94,9 @@ def run(folder,matrix_report,rating_report,engine,output,chart_keys,rates,goals,
         if any(live.get(k)!=v for k,v in binding.items()):raise ValueError("Rating export changed during gain audit")
         report.update(binding)
         scores=meta["score_rows"];variants=selection_variants(scores);selected=variants[0]
-        report["baseline"]=invariant_ratings(variants)
+        prepared=prepared_factory(scores,variants) if prepared_factory is not None else None
+        report["baseline"]=invariant_ratings(variants) if prepared is None else prepared.before
+        if report["baseline"]!=live["actual"]:raise ValueError("Prepared baseline differs from accepted rating")
         report["baseline_selection_variants"]=len(variants)
         report["matrix_acceptance_scope"]="strict" if matrix.get("passed") is True else "observed_dual_representation"
         report["baseline_error_vs_game"]=live["max_abs_error"]
@@ -106,7 +112,7 @@ def run(folder,matrix_report,rating_report,engine,output,chart_keys,rates,goals,
             c=cases[key];e=native[c["id"]]
             try:
                 source=verify_reference_identity(c,e,resolver)
-                norm=normalize(source,ordinal(c),emulate_cache=True,use_lifts=False)
+                norm=normalize_fn(source,ordinal(c),emulate_cache=True,use_lifts=False)
                 raw=e["raw"];rows=serialize_native(raw)
                 if not geometry(raw,norm["raw_rows"])["absolute_times_exact"] or rows!=norm["rows"]:
                     raise ValueError("Native geometry changed")
@@ -117,7 +123,7 @@ def run(folder,matrix_report,rating_report,engine,output,chart_keys,rates,goals,
                 continue
             for rate in rates:
                 try:
-                    info,answer=request(engine,[{"command":"info"},{"command":"ssr","rows":norm["rows"],"rate":rate,"goals":goals}])
+                    info,answer=request_fn(engine,[{"command":"info"},{"command":"ssr","rows":norm["rows"],"rate":rate,"goals":goals}])
                     verify_info(info)
                     if answer.get("rate")!=f32(rate):raise ValueError("Engine rate echo differs")
                     results=validate_response(answer,"ssr",len(goals))
@@ -129,7 +135,7 @@ def run(folder,matrix_report,rating_report,engine,output,chart_keys,rates,goals,
                     try:
                         if row["goal"]!=f32(goal) or row["effective_goal"]!=min(f32(goal),f32(.965)):raise ValueError("Engine goal echo differs")
                         if digest(source.read_bytes())!=c["source_sha256"]:raise ValueError("Source changed")
-                        result=counterfactual(scores,selected,key,rate,goal,row["values"],variants=variants)
+                        result=counterfactual(scores,selected,key,rate,goal,row["values"],variants=variants,prepared=prepared)
                         report["rows"].append(dict(base,effective_goal=row["effective_goal"],**result))
                     except (ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
                         report["rows"].append(dict(base,status="error",reason=str(exc)))
