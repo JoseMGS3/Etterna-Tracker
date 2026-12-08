@@ -24,10 +24,11 @@ from .bundled_runtime import bundle_root,fixed_settings,node_binary,reference_ma
 
 REPO=Path(__file__).resolve().parents[1]
 PATH_FIELDS=("root","profile","index","state","engine","upstream","manifest","reform_catalog","verified_references","theory","seed_report")
-BOOL_FIELDS=("auto_update","update_on_startup","thumbnails","backgrounds","minimize_to_tray","verified_practice","fast_metadata")
+BOOL_FIELDS=("auto_update","update_on_startup","thumbnails","backgrounds","minimize_to_tray","verified_practice","fast_metadata","mina527_cache")
 DEFAULTS={"auto_update":True,"update_on_startup":True,"thumbnails":True,"backgrounds":True,
           "minimize_to_tray":False,"verified_practice":False,"fast_metadata":True,"cache_mib":250,
-          "workers":2,"cpu_limit":0,"process_priority":"below_normal","source_dirs":[],"reform_sha256":""}
+          "workers":2,"cpu_limit":0,"process_priority":"below_normal","source_dirs":[],"reform_sha256":"",
+          "mina_engine":"legacy","mina527_cache":True,"mina527_sha256":""}
 
 def now():return datetime.now(timezone.utc).isoformat()
 def config_path(db):return Path(db).parent/"desktop-settings.json"
@@ -211,10 +212,18 @@ def normalize_changes(old,args):
         elif k=="source_dirs":
             if not isinstance(v,list) or len(v)>32 or any(not isinstance(p,str) or len(p)>4096 or not Path(p).is_absolute() for p in v):raise ValueError("Invalid extra source directories")
             c[k]=[str(Path(p).resolve()) for p in v]
+        elif k=="mina_engine":
+            if v not in ("legacy","native527"):raise ValueError("Invalid experimental MinaCalc selection")
+            c[k]=v
+        elif k=="mina527_sha256":
+            if not isinstance(v,str) or (v and re.fullmatch("[0-9a-fA-F]{64}",v) is None):raise ValueError("Invalid MinaCalc 527 SHA256")
+            c[k]=v.lower()
         elif k=="reform_sha256":
             if not isinstance(v,str) or (v and re.fullmatch("[0-9a-fA-F]{64}",v) is None):raise ValueError("Invalid trusted SHA256")
             c[k]=v.lower()
         else:raise ValueError("Unknown settings field: "+k)
+    if c.get("mina_engine")=="native527" and not c.get("mina527_sha256"):
+        raise ValueError("Pin the native executable SHA-256 before selecting MinaCalc 527")
     return c
 
 def blockers(c,db,*,strict=False):
@@ -543,6 +552,17 @@ class Controller:
                 theory=root/"engines/etterna-dan-theoretical.exe" if root else None
                 return dict({k:v for k,v in settings(self.db).items() if k!="baseline"},bundled=root is not None,
                             bundled_theory=str(theory) if theory and theory.is_file() else "")
+            if action in ("native_mina_status","native_mina_probe"):
+                if args:raise ValueError("Native diagnostics do not accept arbitrary inputs")
+                c=settings(self.db)
+                if bundle_root():
+                    if action=="native_mina_probe":raise ValueError("MinaCalc 527 is not included in this packaged runtime yet")
+                    return {"selected":c["mina_engine"],"effective_production_engine":"legacy","experimental":True,"production_enabled":False,
+                            "available":False,"trusted":False,"engine_error":"Native packaging pending (6O.8.7)","cache_enabled":c["mina527_cache"],"cache_file_bytes":0}
+                from scripts.native_mina_service import status as native_status,probe
+                if action=="native_mina_status":return native_status(self.db,c)
+                if self.busy():raise ValueError("Native diagnostics cannot run during another Tracker operation")
+                with exclusive(update_lock(self.db)):return probe(self.db,c)
             if action=="discover":
                 root=args.get("root","")
                 if not isinstance(root,str) or len(root)>4096:raise ValueError("Invalid root")

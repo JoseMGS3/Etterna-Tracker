@@ -629,3 +629,49 @@ Keep production_enabled and native_parity_proven false. Proceed to
 identity and fail-closed handling, bounded work, rollback to existing
 behavior, and separate verification before any default migration.
 No algorithms or production settings changed in this checkpoint.
+
+## 6O.8.1, 6O.8.2, initial 6O.8.6 — desktop infrastructure
+
+The development runtime now exposes an isolated NativeMinaService
+(scripts/native_mina_service.py). It accepts bounded exact row commands
+for MSD and SSR, checks input masks/times/rates/goals and response
+identity, uses the unchanged 527 executable, and can normalize an
+explicit current source variant with an explicit simfile/emulated-cache
+timing choice. Optional supplied native rows must match exactly; this
+does not certify their provenance. OSU lifts disabled and bounded
+sibling timing fingerprints are checked before and after calculation.
+Unverified normalized geometry is marked candidate_only. No integer-ms
+legacy conversion, no auto timing selection or silent fallback.
+
+Settings defaults to legacy, with an opt-in experimental selection,
+explicit trusted binary SHA-256, and native cache toggle. The status
+action does not launch the executable. Test MinaCalc 527 invokes a
+fixed synthetic MSD/SSR probe only, with an OS-held update lock and
+bounded subprocess timeout. No webview-controlled executable or
+arbitrary calculation inputs. A changed binary is refused until
+explicitly pinned. Packaged runtime reports unavailable until 6O.8.7.
+Existing production engine paths and Reload command are unchanged.
+
+Dedicated native cache: alongside the desktop DB, under
+native-mina-527-v1/engine-results.sqlite3, isolated from inventory,
+state, desktop and benchmark databases. Reuses 6O.7 EngineCache
+with schema/checksum/echo validation, exact row identity, 10000
+entries/64 MiB payload bounds and OS-held session lock. Cache disabled
+uses direct validated execution; corrupt/full cache fails explicitly,
+no automatic deletion/fallback. Cache key is the exact computation,
+so identical rows may share outputs regardless of profile or source;
+source identity and timing dependencies are checked independently.
+A future full-library policy must add safe retention/eviction and
+cancellation, not silently increase bounds. Existing 6O.7 reports
+and engine hash remain unchanged.
+
+No production feature calls this service yet. Library Analysis,
+SSR Gain, rating, Dan, Ethan and Reload use their current paths.
+The selector is a diagnostics opt-in only, not a live engine migration.
+The runtime orchestration file is intentionally in the existing
+conservative backend namespace; expect a one-time cold Reload after
+this code update. No need to Reload merely to test the new settings.
+Unit and native-engine integration tests are added; actual desktop
+validation is pending. Packaging, independent gameplay validation,
+universal geometry/MSD provenance, and production migration remain
+separate gates.

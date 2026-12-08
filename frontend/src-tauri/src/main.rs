@@ -134,13 +134,13 @@ impl Worker {
 impl Backend {
     fn query(&mut self, command: String, args: Value, runtime: bool) -> Result<Value, String> {
         let timeout=if matches!(command.as_str(),"dan_judgments"|"library_preview"|"library_charts"|"library_parity"|"recommended"){Duration::from_secs(75)}
-            else if command=="artwork"||command=="judgments"||command=="save"{Duration::from_secs(30)}
+            else if command=="artwork"||command=="judgments"||command=="save"||command=="native_mina_probe"{Duration::from_secs(30)}
             else{Duration::from_secs(15)};
         self.query_with_timeout(command,args,runtime,timeout)
     }
 
     fn query_with_timeout(&mut self, command: String, args: Value, runtime: bool,timeout:Duration) -> Result<Value, String> {
-        let allowed=if runtime { matches!(command.as_str(), "status" | "settings" | "discover" | "save" | "update" | "library_status" | "library_start" | "library_resume" | "library_pause" | "library_cancel") } else { matches!(command.as_str(), "profile" | "plays" | "score" | "judgments" | "dan_judgments" | "charts" | "history" | "artwork" | "progression" | "clears" | "contributions" | "regular_rating" | "library_preview" | "library_charts" | "library_parity" | "personal_model" | "recommended") };
+        let allowed=if runtime { matches!(command.as_str(), "status" | "settings" | "discover" | "save" | "update" | "library_status" | "library_start" | "library_resume" | "library_pause" | "library_cancel" | "native_mina_status" | "native_mina_probe") } else { matches!(command.as_str(), "profile" | "plays" | "score" | "judgments" | "dan_judgments" | "charts" | "history" | "artwork" | "progression" | "clears" | "contributions" | "regular_rating" | "library_preview" | "library_charts" | "library_parity" | "personal_model" | "recommended") };
         if !allowed || !args.is_object() {
             return Err("Unsupported desktop query".into());
         }
@@ -150,7 +150,7 @@ impl Backend {
         }
         // A disconnected worker can be restarted once for read-only requests.
         // Never replay save/update: their result may have been lost after a side effect.
-        let retry_safe = !runtime || matches!(command.as_str(), "status" | "settings" | "discover" | "library_status");
+        let retry_safe = !runtime || matches!(command.as_str(), "status" | "settings" | "discover" | "library_status" | "native_mina_status");
         for attempt in 0..=1 {
         if SHUTTING_DOWN.load(Ordering::Acquire){return Err("Tracker is closing".into());}
         if runtime { if self.runtime.is_none() { self.runtime=Some(self.start(true)?); } }

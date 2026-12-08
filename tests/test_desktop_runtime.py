@@ -16,6 +16,18 @@ class RuntimeTests(unittest.TestCase):
             self.assertFalse(settings(db)["auto_update"])
             for args in ({"baseline":{}},{"workers":0},{"cache_mib":1},{"root":"relative"},{"auto_update":"false"}):
                 with self.assertRaises(ValueError):normalize_changes(new,args)
+    def test_native_selection_defaults_and_is_not_forwarded_to_reload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db=Path(tmp)/"desktop.db";c=bootstrap(db,{})
+            self.assertEqual(settings(db)["mina_engine"],"legacy")
+            self.assertTrue(settings(db)["mina527_cache"])
+            with self.assertRaises(ValueError):normalize_changes(c,{"mina_engine":"native527"})
+            for bad in ({"mina_engine":"unknown"},{"mina527_sha256":"bad"},{"mina527_cache":"false"}):
+                with self.assertRaises(ValueError):normalize_changes(c,bad)
+            n=normalize_changes(c,{"mina_engine":"native527","mina527_sha256":"A"*64,"mina527_cache":False})
+            self.assertEqual(n["mina527_sha256"],"a"*64)
+            self.assertEqual(command_for(c,Path(tmp)/"out.json"),command_for(n,Path(tmp)/"out.json"))
+
     def test_resource_preferences_migrate_and_validate(self):
         with tempfile.TemporaryDirectory() as tmp:
             db=Path(tmp)/"desktop.db";c=bootstrap(db,{})
