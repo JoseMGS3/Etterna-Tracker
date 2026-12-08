@@ -117,9 +117,9 @@ def hidden_transport(engine,commands,timeout=180):
     return answers
 
 class NativeMinaService:
-    def __init__(self,db,config,*,engine=None,transport=hidden_transport,timeout=180):
+    def __init__(self,db,config,*,engine=None,transport=hidden_transport,timeout=180,evict=False):
         self.db=Path(db);self.config=dict(config);self.engine_override=engine
-        self.transport=transport;self.timeout=timeout;self.stack=None;self.backend=None
+        self.transport=transport;self.timeout=timeout;self.evict=evict;self.stack=None;self.backend=None
     def __enter__(self):
         if self.config.get("mina_engine")!=ENGINE_MODE:raise ValueError("MinaCalc 527 is not selected")
         self.engine,self.sha=engine_identity(self.engine_override if self.engine_override is not None else configured_engine())
@@ -133,7 +133,7 @@ class NativeMinaService:
             path=cache_path(self.db,self.config)
             if self.config.get("mina527_cache",True):
                 self.backend=self.stack.enter_context(EngineCache(path,self.engine,create=not path.exists(),
-                    transport=self._transport))
+                    transport=self._transport,evict=self.evict))
             return self
         except BaseException:
             self.stack.close();self.stack=None;raise

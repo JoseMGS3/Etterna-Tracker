@@ -55,7 +55,7 @@ class EngineCache:
     A hash is an integrity check, not authentication against malicious local
     edits. Only validated responses from this executable are written.
     """
-    def __init__(self,path,engine,*,create=False,batch_size=8,transport=request):
+    def __init__(self,path,engine,*,create=False,batch_size=8,transport=request,evict=False):
         self.path=Path(path);self.engine=Path(engine).resolve(strict=True)
         self.engine_hash=digest(self.engine.read_bytes())
         self.namespace=digest(encode({"cache":CACHE_POLICY,"normalizer":POLICY,"schema":SCHEMA,
@@ -63,7 +63,7 @@ class EngineCache:
             "os":platform.platform(),"machine":platform.machine(),"processor":platform.processor(),
             "python":sys.version,"byteorder":sys.byteorder}))
         if not 1<=batch_size<=8:raise ValueError("Invalid batch size")
-        self.batch_size=batch_size;self.transport=transport
+        self.batch_size=batch_size;self.transport=transport;self.evict=evict
         self.stats=Counter();self.info=None
         if create:
             with self.path.open("xb"):pass
@@ -135,7 +135,18 @@ class EngineCache:
             with self.db:
                 self.db.execute("BEGIN IMMEDIATE")
                 n,b=self.db.execute("SELECT count(*),coalesce(sum(length(payload)),0) FROM results").fetchone()
-                if n+len(items)>MAX_ENTRIES or b+sum(len(x[1]) for x in items)>MAX_PAYLOAD:raise ValueError("Cache capacity exceeded")
+                added=sum(len(x[1]) for x in items)
+                if len(items)>MAX_ENTRIES or added>MAX_PAYLOAD:raise ValueError("Native batch exceeds cache capacity")
+                while n+len(items)>MAX_ENTRIES or b+added>MAX_PAYLOAD:
+                    if not self.evict:raise ValueError("Cache capacity exceeded")
+                    # FIFO by insertion rowid. Only disposable exact-command
+                    # outputs; library chart results live in a different DB.
+                    victims=self.db.execute("SELECT rowid,length(payload) FROM results ORDER BY rowid LIMIT 128").fetchall()
+                    if not victims:raise ValueError("Cannot retain native cache batch")
+                    for rowid,length in victims:
+                        if n+len(items)<=MAX_ENTRIES and b+added<=MAX_PAYLOAD:break
+                        self.db.execute("DELETE FROM results WHERE rowid=?",(rowid,))
+                        n-=1;b-=length;self.stats["evictions"]+=1
                 for k,p,h in items:
                     prior=self.db.execute("SELECT payload,checksum FROM results WHERE key=?",(k,)).fetchone()
                     if prior is not None and prior!=(p,h):raise ValueError("Concurrent cache result mismatch")

@@ -41,7 +41,7 @@ export const getRegularRating=(skill:RegularSkill|null=null)=>invoke<RegularRati
 
 export interface LibraryDanHalf {family:string;raw_dan:number;label:string|null;variant?:string|null;display_name?:string|null;boundary?:unknown}
 export interface LibraryDan {category:string;rice:LibraryDanHalf|null;ln:LibraryDanHalf|null;primary:LibraryDanHalf|null;od:number;od_source:string;msds:Record<string,number>;tiles:string[];tile_reason?:string|null;candidate_sides:string[]}
-export interface Chart {analysis?:LibraryDan|null;analysis_rate?:number; chart_id:string; chart_key:string; title:string; artist:string|null; charter:string|null; difficulty:string|null; pack:string|null; msd:number|null; msds:Record<Skill,number|null>|null; dominant:Skill|null; plays:number }
+export interface Chart {msd_engine?:"native527";msd_comparison?:string;msd_timing?:string|null;msd_max_abs_error?:number|null;analysis?:LibraryDan|null;analysis_rate?:number; chart_id:string; chart_key:string; title:string; artist:string|null; charter:string|null; difficulty:string|null; pack:string|null; msd:number|null; msds:Record<Skill,number|null>|null; dominant:Skill|null; plays:number }
 export interface ChartPage {items:Chart[];total:number;limit:number;offset:number}
 export const getCharts=(args:{query:string;skill:Skill;played:string;sort:string;direction:string;limit:number;offset:number;min_msd?:number;max_msd?:number})=>invoke<ChartPage>("desktop_query",{command:"charts",args});
 export const getHistory=(chart_id:string,sort:string,offset:number)=>invoke<Page>("desktop_query",{command:"history",args:{chart_id,sort,offset,limit:20}});
@@ -84,13 +84,13 @@ export interface DanEvent {index:number;lane:number;kind:string;judgment:number;
 export interface DanJudgmentDetail {complete:boolean;reason?:string;events?:DanEvent[];mode?:string;counts?:number[];od?:number;rate?:number;accuracy_v1?:number;accuracy_v2?:number}
 export const getDanJudgments=(score_key:string,side:Side)=>invoke<DanJudgmentDetail>("desktop_query",{command:"dan_judgments",args:{score_key,side}});
 
-export type LibraryOptions={skill:Skill;min_msd:number;max_msd:number;min_rate:number;max_rate:number;step:number;sample_limit?:number};
-export interface LibraryStatus {state:string;options?:LibraryOptions;done?:number;total?:number;cached?:number;calculated?:number;failed?:number;charts?:number;elapsed_seconds?:number;message?:string;last_error?:string;missing_msd?:number;compute_seconds?:number;evaluations_per_second?:number}
-export interface LibraryPreview {charts:number;combinations:number;inventory:number;missing_msd:number;cached:number;missing:number;options:LibraryOptions}
+export type LibraryOptions={engine?:"native527";skill:Skill;min_msd:number;max_msd:number;min_rate:number;max_rate:number;step:number;sample_limit?:number};
+export interface LibraryStatus {matching_rates?:number;exact_cache_match?:number;differs_from_cache?:number;missing_reference?:number;engine_cache_hits?:number;engine_cache_misses?:number;state:string;options?:LibraryOptions;done?:number;total?:number;cached?:number;calculated?:number;failed?:number;charts?:number;elapsed_seconds?:number;message?:string;last_error?:string;missing_msd?:number;compute_seconds?:number;evaluations_per_second?:number}
+export interface LibraryPreview {matching_rates?:number;cached_charts?:number;charts:number;combinations:number;inventory:number;missing_msd:number;cached:number;missing:number;options:LibraryOptions}
 export const libraryStatus=()=>invoke<LibraryStatus>("desktop_runtime",{command:"library_status",args:{}});
 export const libraryPreview=(args:LibraryOptions)=>invoke<LibraryPreview>("desktop_query",{command:"library_preview",args});
 export const libraryAction=(action:"start"|"pause"|"resume"|"cancel",args:LibraryOptions|Record<string,never>={})=>invoke<{accepted:boolean}>("desktop_runtime",{command:"library_"+action,args});
-export const getAnalyzedCharts=(args:{query:string;skill:Skill;played:string;sort:string;direction:string;limit:number;offset:number;rate:number;category:string;tile:string;min_msd?:number;max_msd?:number})=>invoke<ChartPage&{inventory_ready:boolean}>("desktop_query",{command:"library_charts",args});
+export const getAnalyzedCharts=(args:{query:string;skill:Skill;played:string;sort:string;direction:string;limit:number;offset:number;rate:number;category:string;tile:string;msd_engine?:"native527";min_msd?:number;max_msd?:number})=>invoke<ChartPage&{inventory_ready:boolean}>("desktop_query",{command:"library_charts",args});
 
 export interface ModelCell {lower:number;upper:number;maps:number;observations:number;observed_min:number;observed_max:number;q25:number|null;median:number|null;q75:number|null;confidence:string}
 export interface ModelPool {observations:number;maps:number;anchor:number|null;anchor_maps:number;curve:ModelCell[];by_rate:Record<"slow"|"base"|"fast",ModelCell[]>;credited_maps?:number}

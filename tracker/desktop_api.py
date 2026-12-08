@@ -412,7 +412,13 @@ def regular_rating_details(db,args):
 def dispatch(path,command,args):
     if not isinstance(args,dict):raise ValueError("Arguments must be an object")
     if command in ("library_preview","library_charts"):
-        from .desktop_library_analysis import preview,chart_page
+        native=(args.get("engine")=="native527" if command=="library_preview" else args.get("msd_engine")=="native527")
+        if native:
+            from .bundled_runtime import bundle_root
+            if bundle_root():raise ValueError("Native library analysis is not packaged yet")
+            from scripts.native_mina_library import preview,chart_page
+        else:
+            from .desktop_library_analysis import preview,chart_page
         return preview(path,args) if command=="library_preview" else chart_page(path,args)
     with readonly(path,check=True) as db:
         db.execute("BEGIN")

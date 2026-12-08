@@ -754,3 +754,37 @@ safe bounded cache retention and cancellation, source identity checks
 and explicit provenance/compatibility handling. Next planned integration:
 6O.8.3 Library Analysis, retaining legacy defaults and isolated outputs.
 No code or production behavior changes in this checkpoint.
+
+## 6O.8.3 — experimental native Library Analysis
+
+Explicit second Library Analysis engine (native527); existing Dan analysis
+and native-cache Charts remain unchanged. No legacy prefilter: calculate
+one 14-rate MSD command per installed source variant, then apply the
+selected skill/MSD/rate range to completed grids. The 12-chart benchmark
+samples across the entire installed inventory. One native worker/session
+under the existing job/update locks and CPU resource policy. Pause and
+cancel stop between charts; an active engine request is bounded to 90 s.
+Completed chart results persist. No player score/rating/credit writes.
+
+Fixed emulated-cache normalization and cache-format quantization,
+Float32 native interpolation at 0.05-aligned rates. Store full precision
+and cache-format vectors for all eight axes. Compare all 14 rows to the
+stored Etterna cache as one coherent vector; report exact_cache_match,
+differs_from_cache or missing_reference. Do not switch to raw timing to
+improve a match. Current source candidate only, not proof of cache origin
+or historical ChartKey; unverified, unsupported or stale maps have no
+527 values, never legacy fallback. Exact installed path/unique cache
+entry, selected source ordinal, file and OSU sibling hashes plus lifts
+preference checked during run/resume. Chart query checks current inventory
+identity and source metadata (not a fresh full cryptographic audit).
+Full hashes rechecked on every analysis. Separate chart DB
+library-native527-v1/charts.sqlite3, one result per current chart, bounded
+25k entries/16 KiB per record, checksum and namespace. Only its absent
+or outdated namespace rows are pruned after scan; legacy DB unaffected.
+The disposable exact-command cache uses opt-in FIFO eviction within
+existing 10k entry/64 MiB payload limits in library mode; benchmark
+and other service defaults unchanged. Full-library timing not yet measured.
+UI: Library Analysis engine selector and separate 527 MSD experimental
+Charts view, with comparison state and provenance on map detail.
+Recommended/Dan/Ethan/SSR Gain/general rating remain unchanged.
+One-time legacy checkpoint invalidation possible due runtime orchestration.

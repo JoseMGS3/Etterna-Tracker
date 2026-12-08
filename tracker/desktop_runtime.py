@@ -601,12 +601,18 @@ class Controller:
                     atomic_json(la.control_path(self.db),{"action":"pause" if action=="library_pause" else "cancel"})
                     return {"accepted":True}
                 if self.busy() or current.get("state") in la.RUNNING:raise ValueError("Another Tracker operation is running")
-                c=la.options(current.get("options") if action=="library_resume" else args)
-                la.config_root(self.db)
+                requested=current.get("options") if action=="library_resume" else args
+                module="tracker.desktop_library_analysis"
+                if isinstance(requested,dict) and requested.get("engine")=="native527":
+                    if bundle_root():raise ValueError("Native library analysis is not packaged yet")
+                    from scripts import native_mina_library as native_la
+                    c=native_la.options(requested);native_la.config_root(self.db);module="scripts.native_mina_library"
+                else:
+                    c=la.options(requested);la.config_root(self.db)
                 atomic_json(la.control_path(self.db),{})
                 atomic_json(la.status_path(self.db),{"state":"starting","options":c,"started_epoch":time.time(),"done":0,"total":0})
                 try:
-                    self.library_child=subprocess.Popen([sys.executable,"-B","-u","-m","tracker.desktop_library_analysis","--db",str(self.db),"--options",json.dumps(c)],cwd=REPO,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**hidden_flags())
+                    self.library_child=subprocess.Popen([sys.executable,"-B","-u","-m",module,"--db",str(self.db),"--options",json.dumps(c)],cwd=REPO,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**hidden_flags())
                 except OSError as e:
                     atomic_json(la.status_path(self.db),{"state":"error","options":c,"message":str(e)});raise
                 return {"accepted":True}
