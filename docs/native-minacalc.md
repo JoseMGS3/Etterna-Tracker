@@ -730,3 +730,27 @@ synthetic probe and visual behavior have not been independently
 confirmed in the uploaded report. Production remains disabled.
 Automatic eviction, full-library scaling, packaging and feature
 migration remain separate work. No code changes in this checkpoint.
+
+### 6O.8 infrastructure acceptance checkpoint — warm service audit
+
+Implementation revision remains `45580a8309b40f6de1fe6006f1c6738c8037b0f0`.
+The uploaded warm service-audit(1).json was read directly and its SHA-256
+computed as `cfd439110878a6757b1d16bce111cadd10c6cecb1f2d2fc53d567f0979e397b7`.
+The cold report hash was also rechecked and matches the preceding record.
+Engine and reference hashes are unchanged. Both exact_reference and
+passed are true; all reproduction_acceptance fields agree with cold.
+All 410 requests hit the persisted cache, no misses, one native info
+process, wall time 1.465126 s versus cold 7.5029218 s (5.121x speedup,
+80.47% reduction). No unresolved charts in the observed reference scope.
+
+Accept 6O.8.1 and the bounded 6O.8.2 infrastructure within the measured
+development-service scope. Initial 6O.8.6 opt-in settings are implemented;
+the compact report confirms use of the saved configuration but does
+not independently verify Settings UI interaction or the synthetic probe.
+The full matrix files were not uploaded for independent comparison.
+Retain production_enabled false, cache_origin_proven false, and no
+universal native parity claim. Before full-library operation, implement
+safe bounded cache retention and cancellation, source identity checks
+and explicit provenance/compatibility handling. Next planned integration:
+6O.8.3 Library Analysis, retaining legacy defaults and isolated outputs.
+No code or production behavior changes in this checkpoint.
