@@ -31,6 +31,7 @@ from .native_mina_service import NativeMinaService
 from .native_mina_gain_batch import prepare_group,run_commands,chunks
 from . import native_mina_legacy_overlay as overlay
 from .native_mina_gain_scan import SourceScan
+from .native_mina_accuracy_hybrid import blend,target as hybrid_target
 from .native_mina_matrix import GRID,msd_interpolate
 
 POLICY="native527_saved_profile_candidate_v1"
@@ -267,10 +268,14 @@ def verify_primary_records(path,ns,records,token):
     # checksum-verified record snapshot instead of ignoring all changes.
     now=library_token(path)
     if now!=token:
-        current=read_grid_records(path,ns)
-        if current!=records:
-            raise ValueError("Native primary library records changed")
-        now=library_token(path)
+        for _ in range(3):
+            current=read_grid_records(path,ns)
+            if current!=records:
+                raise ValueError("Native primary library records changed")
+            after=library_token(path)
+            if after==now:return after
+            now=after
+        raise ValueError("Native primary library snapshot did not stabilize")
     return now
 
 
@@ -453,8 +458,23 @@ def impact_v2_candidate(chart,a,model):
     return c
 
 
-def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,scan_mode="legacy",audit_grids=False):
+def impact_v3_candidate(chart,a,model):
+    if a["pool"]!="Overall":raise ValueError("Experimental hybrid model supports Overall only")
+    c=impact_v2_candidate(chart,a,model)
+    if c is None:return None
+    overall=gain_candidate(chart,a,model["native"]["Overall"])
+    estimate=blend(overall["estimate"] if overall else None,c["estimate"])
+    target=hybrid_target(estimate)
+    if target is None:return None
+    c.update(estimate=estimate,target_accuracy=target,estimate_model="hybrid_v3_experimental")
+    rate=chart["analysis_rate"]
+    c["_rank"]=(-c["difficulty"],-estimate["maps"],-target,abs(rate-1),chart["chart_id"],rate)
+    return c
+
+
+def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,impact_v3=False,scan_mode="legacy",audit_grids=False):
     if type(candidate_budget) is not int or not SSR_GAIN_LIMIT<=candidate_budget<=192:raise ValueError("Invalid experimental candidate budget")
+    if impact_v3 and (impact_v2 or a["pool"]!="Overall"):raise ValueError("Invalid experimental hybrid request")
     start=time.monotonic();axis=a["pool"];rates=list(range(a["min_rate"],a["max_rate"]+1,5))
     timings={};stage_start=start
     def mark(stage):
@@ -465,7 +485,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
         "requested_rates":rates,"available_rates":[],"gain_axis":axis,"gain_policy":POLICY,
         "gain_baseline":None,"gain_saved":None,"gain_budget":candidate_budget,"gain_evaluated":0,"gain_skipped":0,
         "gain_candidates":0,"gain_truncated":False,"gain_warning":"Saved-profile candidate; no live PB identity or live SSR parity claim.",
-        "gain_engine":"native527","gain_diagnostics":{},"gain_shortlist_policy":"impact_v2" if impact_v2 else "impact_v1" if impact else "diverse_v1" if diverse else "original_rank", "gain_projection_batches":0,"gain_multichart":multichart}
+        "gain_engine":"native527","gain_diagnostics":{},"gain_shortlist_policy":"impact_v3_experimental" if impact_v3 else "impact_v2" if impact_v2 else "impact_v1" if impact else "diverse_v1" if diverse else "original_rank", "gain_projection_batches":0,"gain_multichart":multichart}
     try:
         with exclusive(update_lock(dbpath)):
             config,root,engine,sha=library.config_root(dbpath)
@@ -512,13 +532,13 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                     c=dict(chart,msd=values["Overall"],msds=values,dominant=dominant,analysis_rate=r/100,
                         analysis=None,plays=plays,known_chart_key=linked,msd_engine="native527",msd_comparison="exact_cache_match",
                         msd_timing=library.TIMING,msd_max_abs_error=0.,msd_source_evidence=g[1].get("source_evidence"))
-                    candidate=impact_v2_candidate(c,a,model) if impact_v2 else gain_candidate(c,a,pool)
+                    candidate=impact_v3_candidate(c,a,model) if impact_v3 else impact_v2_candidate(c,a,model) if impact_v2 else gain_candidate(c,a,pool)
                     if not candidate:
-                        if impact_v2:diagnostics["no_supported_skill_estimate"]+=1
+                        if impact_v2 or impact_v3:diagnostics["no_supported_skill_estimate"]+=1
                         continue
                     if f32(candidate["target_accuracy"])<=pb.get((c["chart_key"],rate_key(r/100)),-math.inf):
                         diagnostics["not_pb_improvement"]+=1;continue
-                    if impact or impact_v2:candidate["_rank"]=impact_rank(candidate,prepared.before,axis)
+                    if impact or impact_v2 or impact_v3:candidate["_rank"]=impact_rank(candidate,prepared.before,axis)
                     result["gain_candidates"]+=1;candidates.append((candidate,g))
                     if diverse:
                         bucket=buckets[shortlist_bucket(candidate)];bucket.append((candidate,g))
@@ -563,7 +583,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                             result["gain_evaluated"]+=len(entries)
                             pending=[];checks=[];entries=[]
                         projection_start=time.monotonic()
-                        for group in projection_groups(candidates,candidate_budget,per_key_limit=1 if impact_v2 else 3):
+                        for group in projection_groups(candidates,candidate_budget,per_key_limit=1 if impact_v2 or impact_v3 else 3):
                             if time.monotonic()-start>=BUDGET_SECONDS:result["gain_truncated"]=True;break
                             if len(pending)+len(group)>8:
                                 flush()
@@ -577,7 +597,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                         if pending and time.monotonic()-start<BUDGET_SECONDS:flush()
                         projection_seconds=time.monotonic()-projection_start
                     else:
-                        for group in projection_groups(candidates,candidate_budget,per_key_limit=1 if impact_v2 else 3):
+                        for group in projection_groups(candidates,candidate_budget,per_key_limit=1 if impact_v2 or impact_v3 else 3):
                             remaining=BUDGET_SECONDS-(time.monotonic()-start)
                             if remaining<=0:result["gain_truncated"]=True;break
                             item,v=group[0][1]
@@ -658,6 +678,7 @@ def main():
     p.add_argument("--multichart",action="store_true")
     p.add_argument("--impact-shortlist",action="store_true")
     p.add_argument("--impact-v2",action="store_true")
+    p.add_argument("--impact-v3",action="store_true")
     a=p.parse_args();report={"kind":"native527_desktop_gain_audit","production_rating_changed":False}
     from tracker.desktop_charts import recommend_options
     try:
@@ -670,7 +691,7 @@ def main():
                     report.update(passed=True,baseline=proof,engine_sha256=sha)
             else:
                 result=recommend(a.db,db,recommend_options({"tab":"ssr_gain","mode":"native","pool":a.skill,
-                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}),candidate_budget=a.candidate_budget,diverse=a.diverse_shortlist,multichart=a.multichart,impact=a.impact_shortlist,impact_v2=a.impact_v2)
+                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}),candidate_budget=a.candidate_budget,diverse=a.diverse_shortlist,multichart=a.multichart,impact=a.impact_shortlist,impact_v2=a.impact_v2,impact_v3=a.impact_v3)
                 report.update(passed=not result.get("gain_blocked",False) and bool(result["items"]),result=result)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError,sqlite3.Error) as exc:
         report.update(passed=False,reason=str(exc))

@@ -27,3 +27,15 @@ class SessionScanTests(unittest.TestCase):
         self.assertFalse({p["chart_key"] for p in train}&{p["chart_key"] for p in test})
         self.assertTrue(all(p["date_time"][:10]<cutoff.isoformat()[:10] for p in train))
         self.assertAlmostEqual(metrics([(.9,.8)],2)["mae_pp"],10.)
+
+    def test_hybrid_requires_dominant_evidence(self):
+        from scripts.native_mina_accuracy_hybrid import blend,target
+        def e(m,n):
+            return {"median":m,"q25":m-.01,"q75":m+.01,"maps":n,"confidence":"moderate"}
+        self.assertIsNone(blend(e(.96,40),None))
+        self.assertEqual(blend(None,e(.90,12))["median"],.90)
+        v=blend(e(.96,40),e(.90,12))
+        self.assertAlmostEqual(v["median"],.93)
+        self.assertEqual(v["maps"],12)
+        self.assertEqual(v["hybrid_weight"],.5)
+        self.assertEqual(target(v),.93)

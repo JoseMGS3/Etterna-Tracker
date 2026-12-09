@@ -1179,3 +1179,14 @@ without accepting changed records. The previous source scan is the default
 pending A/B evidence. --ab warms both scan modes then executes ABBA in one
 process, compares complete admitted record fingerprints and recommendations,
 and retains every result and diagnostic. Fingerprint time is reported separately.
+
+## 6O.8.4h — Experimental hybrid accuracy
+
+Impact v3 is CLI-only, Overall-only, with fixed regularization k=12.
+Dominant evidence is required; blend with supported Overall estimates or
+retain dominant-only evidence. Blended quantiles are descriptive, not
+calibrated prediction intervals. The chronological backtest evaluates
+three windows (60–70%, 70–80%, 80–100%), removes held-out ChartKeys from
+training within each fold, and reports actual capped/rounded target errors
+and paired comparisons by dominant skill. Folds may overlap in ChartKeys;
+no pooled independent-sample or untouched validation claim.
