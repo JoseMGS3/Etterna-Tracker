@@ -26,7 +26,8 @@ def native_summary(score):
             "normalized":[count(score.normalized_tap_scores,k) for k in NAMES],
             "held":count(score.hold_scores,"Held"),"let_go":count(score.hold_scores,"LetGo"),
             "hold_missed":missed,"mines":count(score.tap_scores,"HitMine"),
-            "wife":score.wife_score,"wife_version":score.wife_version,"judge_scale":score.judge_scale}
+            "wife":score.wife_score,"wife_version":score.wife_version,"judge_scale":score.judge_scale,
+            "ssr_norm_percent":getattr(score,"ssr_norm_percent",None)}
 
 def wife3(ms):
     # Native J4 curve; double precision evaluation of the documented curve.
@@ -220,12 +221,13 @@ def detail(root,profile,play,*,profile_sha256=None):
                 summary["policy"]="matching_recorded_totals_v1" if complete else "compatible_recorded_totals_v1"
                 out["offset_summary"]=summary
                 out["evidence"]["offsets"]="descriptive_exact_totals" if complete else "descriptive_compatible_totals"
-                saved=play.get("wife")
-                # Only use an explicitly stored normalized score, never a
-                # fallback from raw WifeScore on a non-J4 score.
-                from .desktop_presentation import j4_accuracy
-                saved=j4_accuracy(play)
-                if native.get("wife_version")==3 and saved is not None and math.isfinite(saved):
+                # Published wife is already j4_accuracy(raw profile score).
+                # For old publications it is the only normalized reference;
+                # raw WifeScore is never used directly here.
+                saved=native.get("ssr_norm_percent")
+                if saved is None:saved=play.get("wife")
+                if (native.get("wife_version")==3 and not str(play.get("grade") or "").casefold().endswith("failed")
+                    and type(saved) in (int,float) and math.isfinite(saved) and 0<saved<=1):
                     expected=native["normalized"] if evidence["comparison"]["reference"]=="TNSNormalized" else native["counts"]
                     try:
                         result=wife_sensitivity(raw,sum(expected),native["let_go"]+native["hold_missed"],native["mines"],saved,summary["overall"]["median_ms"])

@@ -1379,3 +1379,13 @@ for Wife3 reconstruction within 0.01 pp of saved normalized accuracy; search
 anchors a double precision curve-difference estimate to the Float32 baseline,
 keeps original misses and penalties fixed, and is not physical calibration.
 No changes to scoring, eligibility, production ratings or native namespace.
+
+The anomaly audit reports the inferred denominator, current source candidates,
+head/lift counts, saved modifiers and peer scores without inferring historical
+NoteData identity. The probability experiment uses first observed eligible
+ChartKey/rate-band cells and rolling inner out-of-sample residuals, reports
+CRPS, Brier and interval coverage, and generates five weighted accuracy
+scenarios. It is not a calibrated first-attempt or PB probability. Expected
+rating gain requires independently validated per-scenario SSR projections;
+the current backtest performs no such projections. Legacy resolver remains
+default; directory resolver is diagnostic only. Impact v3 remains unchanged.

@@ -41,7 +41,7 @@ def rounding_evidence(raw,expected):
         if hi==lo:fixed[lo]+=1
         elif hi==lo+1:ambiguous[lo]+=1
         else:raise ValueError("Unexpected rounding interval")
-    if any(type(n) is not int or n<0 for n in expected):
+    if len(expected)!=6 or any(type(n) is not int or n<0 for n in expected):
         return {"compatible":False,"reason":"missing_reference"}
     remaining=0;allocation=[]
     for i in range(6):
