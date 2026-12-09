@@ -255,3 +255,9 @@ class RecommendedTests(unittest.TestCase):
         for a in ({"tab":"training","gain_depth":"deep"},{"tab":"ssr_gain","gain_depth":"invalid"},
                   {"tab":"dan_gain","mode":"dan","gain_depth":"quick"}):
             with self.assertRaises(ValueError):recommend_options(a)
+
+    def test_native_gain_model_options(self):
+        for model in ("dominant","selected"):
+            self.assertEqual(recommend_options({"tab":"ssr_gain","gain_model":model})["gain_model"],model)
+        for a in ({"tab":"training","gain_model":"dominant"},{"tab":"ssr_gain","gain_model":"invalid"}):
+            with self.assertRaises(ValueError):recommend_options(a)

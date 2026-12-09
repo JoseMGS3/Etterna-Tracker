@@ -30,6 +30,7 @@ from .native_mina_gain import counterfactual
 from .native_mina_service import NativeMinaService
 from .native_mina_gain_batch import prepare_group,run_commands,chunks
 from . import native_mina_legacy_overlay as overlay
+from .native_mina_gain_scan import SourceScan
 from .native_mina_matrix import GRID,msd_interpolate
 
 POLICY="native527_saved_profile_candidate_v1"
@@ -284,7 +285,7 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False):
     results={**recovered,**results} if recovered else results
     groups=defaultdict(list);out={};equivalent={};diag=Counter()
     if session:diag["session_records_hit"]=int(hit)
-    source_tokens={}
+    source_tokens={};scan=SourceScan(root,session)
     for cid,item in rows.items():groups[item[2]].append((cid,item))
     for key,members in groups.items():
         if len(members)>1:
@@ -299,10 +300,12 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False):
         path=resolver.source(item[0])
         if path is None or v.get("inventory_identity")!=library.identity(item):continue
         if path not in source_tokens:
-            try:source_tokens[path]=library.source_snapshot(root,path,strict=False)[0]
+            try:source_tokens[path]=scan.token(path)
             except (OSError,ValueError,NotImplementedError):source_tokens[path]=None
         if source_tokens[path] is not None and source_tokens[path]==v.get("stat_digest"):out[cid]=(item,v)
     if library_token(library.db_path(dbpath,root,config))!=dbtoken:raise ValueError("Native library database changed during scan")
+    scan.finish()
+    diag.update(source_stat_checks=scan.checks,source_digest_session_hits=scan.hits)
     diag["legacy_sm_admitted_variants"]=sum(v.get("source_evidence")==overlay.EVIDENCE for _,v in out.values())
     if not out:raise ValueError("No current unambiguous 527 grids with exact stored MSD match; run Library Analysis")
     return out,len(rows),equivalent,dict(diag)

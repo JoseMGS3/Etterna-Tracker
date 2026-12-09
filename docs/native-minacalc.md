@@ -1154,3 +1154,18 @@ checks source dependencies, with strict duplicate/returned source checks.
 Impact v2 uses only the dominant-skill observed accuracy cell and allows
 one projected rate per ChartKey. No Overall fallback for sparse samples.
 This is a best-performance envelope, not a calibrated success probability.
+
+## 6O.8.4e/f/h — Isolated recovery overlay, incremental scan, model evaluation
+
+The explicit --admit recovery flag writes only exact MSD candidates to a
+separate namespace derived from the existing library and recovery code.
+SSR Gain merges only missing primary records, rechecks source identity and
+duplicate equivalence, and reconstructs recovered geometry with the same
+repair policy before executing exact SSR commands. BACKGROUND is allowed
+under the existing delimiter constraints. No original files are edited.
+Session scans reuse unchanged SM/SSC stat digests after fresh lstat and
+path resolution, sharing osu sibling snapshots per directory per request.
+Strict selected/duplicate source hashing remains. This is not a filesystem
+watcher or proof of historical cache origin. UI offers both accuracy models;
+selected remains the default pending disjoint chronological holdout results.
+The holdout measures historical best accuracy, not first-attempt probability.
