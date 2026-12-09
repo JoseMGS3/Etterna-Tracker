@@ -8,22 +8,30 @@ from .native_mina_normalizer_audit import ordinal
 from tracker.desktop_charts import local_simfile
 from .native_mina_legacy_sm import recover_sm
 from .native_mina_legacy_overlay import EVIDENCE
+from . import native_mina_live_geometry as live_geometry
+from .native_mina_timing_provider import prepare as native_prepare
 
 def prepare_group(root,item,v,requests):
     source=local_simfile(root,item[0])
     if source is None:raise ValueError("Stale native library source")
     tokens,proof,hashes=lib.source_snapshot(root,source,strict=True)
+    native=v.get("source_evidence")==live_geometry.EVIDENCE
     if (v.get("inventory_identity")!=lib.identity(item) or tokens!=v.get("stat_digest")
-        or proof!=v.get("source_digest") or v.get("timing")!=lib.TIMING
-        or v.get("comparison")!="exact_cache_match"):
+        or proof!=v.get("source_digest") or (not native and (v.get("timing")!=lib.TIMING or v.get("comparison")!="exact_cache_match"))
+        or (native and not live_geometry.valid_record(v,v.get("engine_sha256"),live_geometry.timing_binding(root)))):
         raise ValueError("Stale native library source")
     index=ordinal({"variant_key":v["variant_key"],"source_sha256":hashes[str(source)]})
-    n={"rows":recover_sm(source,index)} if v.get("source_evidence")==EVIDENCE else lib.normalize(source,index,emulate_cache=True,use_lifts=False)
+    verify=None
+    if native:
+        n,evidence,verify=native_prepare(root,item[0],item[2],v["variant_key"])
+        if evidence["source_digest"]!=proof:raise ValueError("Native source snapshot changed")
+    else:n={"rows":recover_sm(source,index)} if v.get("source_evidence")==EVIDENCE else lib.normalize(source,index,emulate_cache=True,use_lifts=False)
     commands=[commands_for(n["rows"],[{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]}])[0]
               for chart,target in requests]
     if digest(encode(commands[0]["rows"]))!=v["rows_sha256"] or len(n["rows"])!=v["row_count"]:
         raise ValueError("SSR geometry differs from the analyzed MSD source")
     def check():
+        if verify is not None:verify()
         if local_simfile(root,item[0])!=source or lib.source_snapshot(root,source,strict=True)[:2]!=(tokens,proof):
             raise ValueError("Source timing dependencies changed")
     check()

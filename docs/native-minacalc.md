@@ -1221,3 +1221,16 @@ library session cache compares the actual SQL rows and linked grid inputs
 on each call, with no stale source verdict reuse. Impact v3 is exposed for
 Overall only; v1 remains default. Hybrid component medians, weights and
 sample sizes are shown explicitly. Benchmark supports --impact-v3.
+
+## 6O.8.4b/c — Independent live geometry overlay
+
+Run timing_probe --all to examine the entire current mismatch and ambiguous
+osu timing populations. live_geometry prepare consumes the diagnostic probe
+only as a shortlist, excludes ambiguous ChartKeys, and binds each capture
+case to current source/ordinal/inventory. Audit demands exact raw row IDs,
+masks, absolute times, serialized geometry and exact eight-axis live SSR
+at two fixed scenarios. The stored MSD reference and computed native grid
+remain separate even if they disagree. Explicit --admit writes a separate
+namespace; SSR Gain --live-geometry opts in, with strict re-normalization
+and timing binding on projection. Existing exact records take precedence.
+A changed cache binding excludes the overlay; no promotion into production.

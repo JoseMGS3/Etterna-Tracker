@@ -123,8 +123,10 @@ def main():
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--mismatches",type=int,default=24);p.add_argument("--osu-failures",type=int,default=16)
     p.add_argument("--native-only",action="store_true",help="Fixed cache timing policy, independent MSD reference and geometry evidence")
+    p.add_argument("--all",action="store_true",help="Evaluate all current mismatch and osu failure records; implies native-only")
     a=p.parse_args()
-    if not 0<=a.mismatches<=465 or not 0<=a.osu_failures<=239 or not (a.mismatches or a.osu_failures):p.error("Invalid sample limits")
+    if a.all:a.mismatches=a.osu_failures=lib.MAX_CHARTS;a.native_only=True
+    if not a.all and (not 0<=a.mismatches<=465 or not 0<=a.osu_failures<=239 or not (a.mismatches or a.osu_failures)):p.error("Invalid sample limits")
     try:report=run(a.db,a.mismatches,a.osu_failures,native_only=a.native_only)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,sqlite3.Error,NotImplementedError) as exc:
         report={"kind":"native527_timing_probe_v1","passed":False,"reason":str(exc),"production_rating_changed":False}

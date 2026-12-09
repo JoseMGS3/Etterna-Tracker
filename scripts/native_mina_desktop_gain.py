@@ -32,6 +32,7 @@ from .native_mina_gain_batch import prepare_group,run_commands,chunks
 from . import native_mina_legacy_overlay as overlay
 from .native_mina_gain_scan import SourceScan
 from .native_mina_accuracy_hybrid import blend,target as hybrid_target
+from . import native_mina_live_geometry as live_geometry
 from .native_mina_matrix import GRID,msd_interpolate
 
 POLICY="native527_saved_profile_candidate_v1"
@@ -297,7 +298,7 @@ def session_results(path,ns):
     return results,hit,after
 
 
-def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="incremental",snapshot=None):
+def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="incremental",snapshot=None,use_live_geometry=False):
     if scan_mode not in ("legacy","incremental"):raise ValueError("Invalid source scan mode")
     resolver=LibraryResolver(root)
     rows=inventory_from_metadata(root,cache_metadata(root) if native is None else native,resolver)
@@ -311,6 +312,8 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="
     primary=results
     recovered=overlay.load(dbpath,root,config,sha)
     results={**recovered,**primary} if recovered else primary
+    live=live_geometry.load(dbpath,root,config,sha) if use_live_geometry else {}
+    if live:results={**results,**{cid:v for cid,v in live.items() if results.get(cid,{}).get("comparison")!="exact_cache_match"}}
     groups=defaultdict(list);out={};equivalent={};diag=Counter()
     if session:diag["session_records_hit"]=int(hit)
     source_tokens={};scan=SourceScan(root,session)
@@ -324,7 +327,7 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="
             else:diag["blocked_duplicate_groups"]+=1;diag["blocked_duplicate_variants"]+=len(members)
             continue
         cid,item=members[0];v=results.get(cid)
-        if not v or v.get("comparison")!="exact_cache_match":continue
+        if not v or (v.get("comparison")!="exact_cache_match" and v.get("source_evidence")!=live_geometry.EVIDENCE):continue
         path=resolver.source(item[0])
         if path is None or v.get("inventory_identity")!=library.identity(item):continue
         if path not in source_tokens:
@@ -337,16 +340,17 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="
         if source_tokens[path] is not None and source_tokens[path]==v.get("stat_digest"):out[cid]=(item,v)
     primary_path=library.db_path(dbpath,root,config)
     dbtoken=verify_primary_records(primary_path,ns,primary,dbtoken)
-    if snapshot is not None:snapshot.update(path=primary_path,ns=ns,primary=primary,token=dbtoken,recovered=recovered)
+    if snapshot is not None:snapshot.update(path=primary_path,ns=ns,primary=primary,token=dbtoken,recovered=recovered,live=live)
     if scan_mode=="incremental":scan.finish()
     diag.update(source_stat_checks=scan.checks,source_digest_session_hits=scan.hits)
     diag["legacy_sm_admitted_variants"]=sum(v.get("source_evidence")==overlay.EVIDENCE for _,v in out.values())
+    diag["live_geometry_admitted_variants"]=sum(v.get("source_evidence")==live_geometry.EVIDENCE for _,v in out.values())
     if not out:raise ValueError("No current unambiguous 527 grids with exact stored MSD match; run Library Analysis")
     return out,len(rows),equivalent,dict(diag)
 
 def grid_at(v,rate):
     if not f32(.7)<=rate<=2:return None
-    return msd_interpolate(rate,dict(zip(GRID,v["grid"])))
+    return msd_interpolate(rate,dict(zip(GRID,v.get("reference_grid",v["grid"]))))
 
 def personal_rows(db,grids,scores,*,published=None):
     by_score={s["score_key"]:s for s in scores}
@@ -399,7 +403,7 @@ def project_many(service,root,item,v,requests,prepared):
     source=local_simfile(root,item[0])
     if source is None or not library.valid_result(root,source,item,v,strict=True):raise ValueError("Stale native library source")
     specs=[{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]} for chart,target in requests]
-    if v.get("source_evidence")==overlay.EVIDENCE:
+    if v.get("source_evidence") in (overlay.EVIDENCE,live_geometry.EVIDENCE):
         commands,check=prepare_group(root,item,v,requests)
         responses=[]
         for part in chunks(commands):responses.extend(run_commands(service,part))
@@ -503,7 +507,7 @@ def impact_v3_candidate(chart,a,model):
     return c
 
 
-def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,impact_v3=False,scan_mode="incremental",audit_grids=False):
+def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,impact_v3=False,scan_mode="incremental",audit_grids=False,use_live_geometry=False):
     if type(candidate_budget) is not int or not SSR_GAIN_LIMIT<=candidate_budget<=192:raise ValueError("Invalid experimental candidate budget")
     if impact_v3 and (impact_v2 or a["pool"]!="Overall"):raise ValueError("Invalid experimental hybrid request")
     start=time.monotonic();axis=a["pool"];rates=list(range(a["min_rate"],a["max_rate"]+1,5))
@@ -528,7 +532,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             mark("baseline")
             result.update(gain_baseline=prepared.before[axis],gain_saved=proof["saved"][axis],gain_baseline_proof=proof)
             snapshot={}
-            grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha,native=native,session=True,scan_mode=scan_mode,snapshot=snapshot)
+            grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha,native=native,session=True,scan_mode=scan_mode,snapshot=snapshot,use_live_geometry=use_live_geometry)
             result["gain_scan_mode"]=scan_mode
             if audit_grids:
                 # The A/B audit verifies every admitted record, not just the
@@ -565,8 +569,9 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                     values=grid_at(g[1],r/100)
                     axes={k:values[k] for k in SKILLS[1:]};dominant=max(axes,key=axes.get) if max(axes.values())>0 else None
                     c=dict(chart,msd=values["Overall"],msds=values,dominant=dominant,analysis_rate=r/100,
-                        analysis=None,plays=plays,known_chart_key=linked,msd_engine="native527",msd_comparison="exact_cache_match",
-                        msd_timing=library.TIMING,msd_max_abs_error=0.,msd_source_evidence=g[1].get("source_evidence"))
+                        analysis=None,plays=plays,known_chart_key=linked,msd_engine="native527",msd_comparison=g[1]["comparison"],
+                        msd_timing="stored_etterna_cache" if g[1].get("source_evidence")==live_geometry.EVIDENCE else library.TIMING,
+                        ssr_geometry_timing=g[1]["timing"],msd_max_abs_error=g[1]["max_abs_error"],msd_source_evidence=g[1].get("source_evidence"))
                     candidate=impact_v3_candidate(c,a,model) if impact_v3 else impact_v2_candidate(c,a,model) if impact_v2 else gain_candidate(c,a,pool)
                     if not candidate:
                         if impact_v2 or impact_v3:diagnostics["no_supported_skill_estimate"]+=1
@@ -675,6 +680,8 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             # request following admission. A changed/deleted record fails.
             if overlay.load(dbpath,root,config,sha)!=snapshot["recovered"]:
                 raise ValueError("Native legacy overlay records changed")
+            if use_live_geometry and live_geometry.load(dbpath,root,config,sha)!=snapshot["live"]:
+                raise ValueError("Native live geometry overlay records changed")
             if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token:
                 raise ValueError("Profile or native inventory changed during projection")
             # Strictly revalidate the returned source candidates after the batch.
@@ -715,6 +722,7 @@ def main():
     p.add_argument("--impact-v2",action="store_true")
     p.add_argument("--impact-v3",action="store_true")
     p.add_argument("--scan-mode",choices=("legacy","incremental"),default="incremental")
+    p.add_argument("--live-geometry",action="store_true",help="Include separately admitted live-verified geometry")
     a=p.parse_args();report={"kind":"native527_desktop_gain_audit","production_rating_changed":False}
     from tracker.desktop_charts import recommend_options
     try:
@@ -727,7 +735,7 @@ def main():
                     report.update(passed=True,baseline=proof,engine_sha256=sha)
             else:
                 result=recommend(a.db,db,recommend_options({"tab":"ssr_gain","mode":"native","pool":a.skill,
-                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}),candidate_budget=a.candidate_budget,diverse=a.diverse_shortlist,multichart=a.multichart,impact=a.impact_shortlist,impact_v2=a.impact_v2,impact_v3=a.impact_v3,scan_mode=a.scan_mode)
+                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}),candidate_budget=a.candidate_budget,diverse=a.diverse_shortlist,multichart=a.multichart,impact=a.impact_shortlist,impact_v2=a.impact_v2,impact_v3=a.impact_v3,scan_mode=a.scan_mode,use_live_geometry=a.live_geometry)
                 report.update(passed=not result.get("gain_blocked",False) and bool(result["items"]),result=result)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError,sqlite3.Error) as exc:
         report.update(passed=False,reason=str(exc))
