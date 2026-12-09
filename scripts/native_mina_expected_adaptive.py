@@ -20,7 +20,7 @@ from . import native_mina_library as lib
 from . import native_mina_live_geometry as live
 from . import native_mina_legacy_overlay as overlay
 from .native_mina_desktop_gain import (prepare_baseline,current_grids,personal_rows,installed_token,
-    verify_primary_records,cached_counterfactual,session_library_rows,grid_at,metadata)
+    verify_primary_records,cached_counterfactual,session_library_rows,grid_at,metadata,read_baseline_scores)
 from .native_mina_gain_batch import prepare_group,run_commands
 from .native_mina_service import NativeMinaService,commands_for
 from .native_mina_export import f32,digest,write_new,SKILLS
@@ -166,7 +166,7 @@ def support_diagnostics(history):
         out.append({"window":[a,b],"counts":dict(counts)})
     return out
 
-def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55):
+def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55,freeze=False):
     start=perf_counter()
     config,root,engine,sha=lib.config_root(dbpath);token=installed_token(root);native=cache_metadata(root)
     scores,prepared,proof,path,token=prepare_baseline(db,root,config,native=native,inventory_token=token,
@@ -182,6 +182,8 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     entries,diag=shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]))
     for e in entries:
         e.pop("_rank");e["models"]={}
+        _,v=grids[e["chart"]["chart_id"]]
+        e["geometry"]={k:v.get(k) for k in ("variant_key","source_digest","rows_sha256","row_count","timing","source_evidence")}
         for mode in modes:
             dist,info=forecast(e["goal"],dict(e["chart"],rate=e["chart"]["analysis_rate"]),cal,cutoff,mode)
             e["models"][mode]={"distribution":dist,"p10":quantile(dist,.1),"p90":quantile(dist,.9),"pb_mass":pb_mass(dist,e["pb"]),
@@ -222,7 +224,8 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     for x in excluded.values():
         if file_hash(Path(x["source_identity"]["source"]))!=x["source_identity"]["source_sha256"]:raise ValueError("Excluded execution source changed")
     if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token or file_hash(coverage)!=coverage_hash:raise ValueError("Profile, inventory or coverage changed")
-    rankings={};comparison={}
+    rankings={};comparison={};cross_model={}
+    support_report=support_diagnostics(history) if reference else None
     for mode in modes:
         valid=[e for e in entries if e["models"][mode]["adaptive_level"] and not e["models"][mode]["errors"]]
         def value(e,ref=False):
@@ -238,6 +241,21 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
             "max_abs_error_vs_19":max(errors) if errors else None,
             "top5_overlap_vs_19":len({tuple(identity(e)) for e in ref_order[:5]}&{tuple(identity(e)) for e in approx_order[:5]}),
             "adaptive_levels":dict(Counter(e["models"][mode]["adaptive_level"] for e in valid))}
+    if reference:
+        paired=[e for e in entries if all("19" in e["models"][m]["levels"] and not e["models"][m]["errors"] for m in modes)]
+        for mode in modes:
+            cross_model[mode]={"paired_candidates":len(paired),
+                "ranking":[[e["chart"]["chart_id"],e["chart"]["analysis_rate"]] for e in sorted(paired,key=lambda e:(-e["models"][mode]["levels"]["19"]["expected_gain"],e["chart"]["chart_id"],e["chart"]["analysis_rate"]))],
+                "mean_expected_gain":mean(e["models"][mode]["levels"]["19"]["expected_gain"] for e in paired) if paired else None}
+    frozen=None
+    if freeze:
+        xml,_=read_baseline_scores(path)
+        keys=sorted(x.score_key for x in xml)
+        if len(keys)!=len(set(keys)):raise ValueError("Duplicate saved score key")
+        frozen={"profile_path":str(path),"root":str(root),"all_prior_score_keys":keys,
+            "created_local":datetime.now().isoformat(),"engine_sha256":sha,
+            "scope":"local_wall_clock_and_full_xml_inventory_not_independent_timestamp"}
+    if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token or file_hash(coverage)!=coverage_hash:raise ValueError("Profile or evidence changed during final report")
     return {"kind":POLICY,"passed":any(rankings.values()),"production_rating_changed":False,"model_changed":False,
         "profile_sha256":proof["profile_sha256"],"engine_sha256":sha,"coverage_sha256":coverage_hash,
         "profile_guid":metadata(db,"profile").get("avatar_guid"),"created_utc":datetime.now(timezone.utc).isoformat(),
@@ -248,7 +266,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         "excluded_execution_scores":list(excluded),"shortlist_diagnostics":dict(diag),"candidate_categories":dict(Counter(e["category"] for e in entries)),
         "candidate_budget":budget,"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
         "time_truncated":truncated,"elapsed_seconds":perf_counter()-start,
-        "support_diagnostics":support_diagnostics(history) if reference else None,
+        "support_diagnostics":support_report,"cross_model_reference":cross_model,"frozen":frozen,
         "notes":"Bounded proxy shortlist, not exhaustive. Conditional on eligible observed scores; PB mass is modeled strict threshold exceedance, not calibrated next-attempt success. Adaptive refinement is heuristic; 19 is not ground truth. Exact same goal reused only within candidate/rate; strict source checks retained."}
 
 def recommend_expected(dbpath,db,a):
@@ -299,10 +317,10 @@ def main():
         options=recommend_options({"tab":"ssr_gain","mode":"native","pool":"Overall","min_rate":95,"max_rate":105,"played":a.played})
         with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
             db.execute("BEGIN")
-            r=run_locked(a.db,db,options,a.coverage,MODES if a.mode=="compare" else (a.mode,),a.depth,a.budget,reference=a.reference,seconds=240)
+            r=run_locked(a.db,db,options,a.coverage,MODES if a.mode=="compare" else (a.mode,),a.depth,a.budget,reference=a.reference,seconds=240,freeze=True)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
         r={"kind":POLICY,"passed":False,"reason":str(exc),"production_rating_changed":False}
     write_new(a.output,json.dumps(r,indent=2,allow_nan=False).encode())
-    print(json.dumps({k:v for k,v in r.items() if k not in ("candidates","prior_score_keys")},indent=2))
+    print(json.dumps({k:v for k,v in r.items() if k not in ("candidates","prior_score_keys","frozen")},indent=2))
     return 0 if r["passed"] else 1
 if __name__=="__main__":raise SystemExit(main())

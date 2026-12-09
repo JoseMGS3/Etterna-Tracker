@@ -1458,3 +1458,14 @@ native527-execution-coverage.json beside the desktop DB. Missing/stale data
 fails closed. Production Impact v3 and Dan Gain unchanged. Portable CI now
 creates a lockfile before the locked native build, matching native CI's
 fresh resolution; distributable lockfile and licensing review remain open.
+
+CLI reports freeze the full XML ScoreKey inventory, local wall-clock time,
+profile path, engine and candidate source/geometry identities. Keep the
+original report and its SHA-256 before playing. After Reload and a fresh
+execution audit, native_mina_expected_prospective evaluates the first newly
+observed eligible linked score per exact ChartKey/rate cell, requiring the
+same variant and geometry. It measures CRPS, interval coverage and Brier
+against the frozen PB threshold, not all gameplay attempts or actual rating
+gain. Missing and ambiguous outcomes are counted. A local hash and clock
+are not independently trusted timestamps. --reference also reports paired
+19-scenario rankings across distribution models.

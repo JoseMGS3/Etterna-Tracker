@@ -16,3 +16,11 @@ class AdaptiveExpectedTests(unittest.TestCase):
         self.assertEqual(recommend_options(a)["gain_model"],"expected")
         with self.assertRaises(ValueError):recommend_options(dict(a,pool="Stream"))
         with self.assertRaises(ValueError):recommend_options({"tab":"dan_gain","mode":"dan","gain_model":"expected"})
+
+    def test_frozen_distribution_metrics(self):
+        from scripts.native_mina_expected_prospective import evaluate_distribution
+        r=evaluate_distribution([(.90,.5),(.97,.5)],.97,.95)
+        self.assertAlmostEqual(r["pb_brier"],.25)
+        self.assertTrue(r["exceeded_frozen_pb"])
+        self.assertAlmostEqual(r["crps_pp"],1.75)
+        self.assertIsNone(evaluate_distribution([(.9,1.)],.9,None)["pb_brier"])
