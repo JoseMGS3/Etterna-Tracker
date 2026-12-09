@@ -1234,3 +1234,15 @@ remain separate even if they disagree. Explicit --admit writes a separate
 namespace; SSR Gain --live-geometry opts in, with strict re-normalization
 and timing binding on projection. Existing exact records take precedence.
 A changed cache binding excludes the overlay; no promotion into production.
+
+## 6O.8.5 — Permanent diagnostic shadow
+
+Development native527 Reload runs a read-only saved rating reconstruction
+only after successful production publication, under the existing update lock.
+Its report and elapsed time are separate from the publication verdict;
+shadow failures never replace the published rating. Settings also provides
+an explicit check. Standalone rating_shadow --prepare-live FOLDER creates a
+rating-only capture bound to the currently published profile and root, without
+requiring an older matrix. Install/restore through native_mina_export and
+capture in song selection with SortBySSRNormPercent enabled. Then audit
+with --live-folder. The live comparison remains a separate evidence gate.

@@ -410,8 +410,19 @@ def perform(db,trigger,*,resource_control=False):
                 timings.update(resources.metrics())
                 if resources.warning:warning="; ".join(x for x in (warning,resources.warning) if x)
             timings.update(backend_seconds=backend_seconds,report_load_seconds=report_load_seconds)
+            shadow=None
+            if c.get("mina_engine")=="native527" and not bundle_root():
+                shadow_started=time.perf_counter()
+                # Already published, already holding the update lock. Failure
+                # here is diagnostic only, never a failed production Reload.
+                try:
+                    from scripts.native_mina_rating_shadow import safe_audit_locked
+                    shadow=safe_audit_locked(db)
+                except Exception as exc:
+                    shadow={"passed":False,"reason":str(exc)[:1000],"production_rating_changed":False,"live_pb_identity_proven":False}
+                timings["rating_shadow_seconds"]=round(time.perf_counter()-shadow_started,3)
             timings.update(snapshot_seconds=snapshot_seconds,desktop_seconds=result["seconds"],total_seconds=round(time.perf_counter()-started,3))
-            emit(state="success",stage="Updated",finished=now(),delta=report.get("incremental",{}).get("delta"),plays=result["plays"],publication=result["profile_sha256"],warning=warning,timings=timings)
+            emit(state="success",rating_shadow=shadow,stage="Updated",finished=now(),delta=report.get("incremental",{}).get("delta"),plays=result["plays"],publication=result["profile_sha256"],warning=warning,timings=timings)
         except Exception as e:
             # Retry an unstable capture, not an unrelated scoring/dependency error.
             if isinstance(e,SnapshotChanged) or (capturing and (isinstance(e,OSError) or str(e)=="file changed while hashing")):
@@ -552,6 +563,13 @@ class Controller:
                 theory=root/"engines/etterna-dan-theoretical.exe" if root else None
                 return dict({k:v for k,v in settings(self.db).items() if k!="baseline"},bundled=root is not None,
                             bundled_theory=str(theory) if theory and theory.is_file() else "")
+            if action=="native_rating_shadow":
+                if args:raise ValueError("Shadow diagnostics do not accept arbitrary inputs")
+                if bundle_root():raise ValueError("MinaCalc 527 packaging pending")
+                if self.busy():raise ValueError("Shadow diagnostics cannot run during another Tracker operation")
+                from scripts.native_mina_rating_shadow import safe_audit_locked
+                with exclusive(update_lock(self.db)):
+                    return safe_audit_locked(self.db)
             if action in ("native_mina_status","native_mina_probe","native_mina_clear"):
                 if args:raise ValueError("Native diagnostics do not accept arbitrary inputs")
                 c=settings(self.db)
