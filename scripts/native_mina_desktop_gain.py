@@ -27,7 +27,7 @@ from . import native_mina_library as library
 from .native_mina_audit import SKILLS,numbers
 from .native_mina_export import f32,digest,write_new
 from .native_mina_rating import rate_key,selection_variants
-from .native_mina_perf import PreparedGain
+from .native_mina_prepared_rating import PreparedGain
 from .native_mina_gain import counterfactual
 from .native_mina_service import NativeMinaService
 from .native_mina_gain_batch import prepare_group,run_commands,chunks
