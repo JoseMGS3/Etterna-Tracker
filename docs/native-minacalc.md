@@ -1270,3 +1270,28 @@ Optional portable builder flags --mina527, --mina527-sha256 and
 --mina527-notices stage pinned binary, scripts and reviewed license notices
 for a candidate. Packaged execution remains disabled pending smoke and
 runtime migration; existing portable build path is unchanged.
+
+## 6O.8.6 follow-up — projection profiling and selective revalidation
+
+Benchmarks report nested geometry preparation, pre/post source checks,
+batch serialization, engine/cache transport and exact counterfactual times.
+The bounded rating memo is scoped to the validated PreparedGain instance,
+full chart/rate/target/SSR vector, and invalidated on baseline change;
+--no-projection-memo provides the control. It never bypasses source checks.
+The blocked SSR diagnostic now compares forward, reversed, isolated and
+repeated uncached engine requests. No tolerances are changed.
+
+native_mina_geometry_revalidate uses the existing overlay namespace. It
+retains unchanged records, and rebinds a record after a timing token change
+only if the captured absolute geometry and exact serialized rows are
+reproduced with the same source bytes, engine and MSD reference. Previously
+blocked records require fresh exact SSR checks. Use --admit only after
+reviewing the report; the original full audit remains available.
+
+native_mina_offset_coverage is a read-only coverage study, not a predictor.
+InputData v3 validates score identity/rate and contains recorded song/global
+offsets; historical visual delay is not present. V2 offset summaries require
+matching judgment totals; centered Wife3 is a descriptive sensitivity
+estimate, not a replacement for SSRNormPercent. Portable smoke now checks
+the optional staged native executable under embedded Python; runtime
+activation and license review remain gated.
