@@ -384,7 +384,8 @@ def recommend_options(args):
         raise ValueError("Invalid recommendation filter")
     if a["tab"]=="ssr_gain" and mode!="native" or a["tab"]=="dan_gain" and mode!="dan":raise ValueError("Gain category requires its own rating system")
     if "gain_depth" in a and (a["tab"]!="ssr_gain" or a["gain_depth"] not in ("quick","deep")):raise ValueError("Invalid native gain depth")
-    if "gain_model" in a and (a["tab"]!="ssr_gain" or a["gain_model"] not in ("dominant","selected")):raise ValueError("Invalid native gain model")
+    if "gain_model" in a and (a["tab"]!="ssr_gain" or a["gain_model"] not in ("dominant","selected","hybrid")):raise ValueError("Invalid native gain model")
+    if a.get("gain_model")=="hybrid" and a["pool"]!="Overall":raise ValueError("Hybrid accuracy model supports Overall only")
     if a["tab"] in ("pb","dan_gain") and mode=="dan" and a["pool"].startswith("hybrid"):
         raise ValueError("Hybrid PB and gain require separate side validation")
     return a
@@ -529,8 +530,8 @@ def recommend(dbpath,db,args):
         from scripts.native_mina_desktop_gain import recommend as native_gain
         depth=a.get("gain_depth");model=a.get("gain_model")
         if depth is None and model is None:return native_gain(dbpath,db,a)
-        return native_gain(dbpath,db,a,candidate_budget=96 if depth=="deep" else 24,multichart=True,impact=model!="dominant",impact_v2=model=="dominant")
-    if a.get("gain_depth")=="deep" or a.get("gain_model")=="dominant":raise ValueError("Deep Analysis and dominant-skill estimates require experimental MinaCalc 527 in Settings")
+        return native_gain(dbpath,db,a,candidate_budget=96 if depth=="deep" else 24,multichart=True,impact=model not in ("dominant","hybrid"),impact_v2=model=="dominant",impact_v3=model=="hybrid")
+    if a.get("gain_depth")=="deep" or a.get("gain_model") in ("dominant","hybrid"):raise ValueError("Deep Analysis and skill-specific/hybrid estimates require experimental MinaCalc 527 in Settings")
     rates=tuple(range(a["min_rate"],a["max_rate"]+1,5))
     rows=[];history=defaultdict(list);key_history=defaultdict(list)
     for payload,cid in db.execute("SELECT p.payload,pc.chart_id FROM plays p JOIN play_charts pc ON p.score_key=pc.score_key"):

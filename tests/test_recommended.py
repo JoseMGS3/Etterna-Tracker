@@ -257,7 +257,10 @@ class RecommendedTests(unittest.TestCase):
             with self.assertRaises(ValueError):recommend_options(a)
 
     def test_native_gain_model_options(self):
-        for model in ("dominant","selected"):
+        for model in ("dominant","selected","hybrid"):
             self.assertEqual(recommend_options({"tab":"ssr_gain","gain_model":model})["gain_model"],model)
         for a in ({"tab":"training","gain_model":"dominant"},{"tab":"ssr_gain","gain_model":"invalid"}):
             with self.assertRaises(ValueError):recommend_options(a)
+
+    def test_hybrid_overall_only(self):
+        with self.assertRaises(ValueError):recommend_options({"tab":"ssr_gain","pool":"Stream","gain_model":"hybrid"})

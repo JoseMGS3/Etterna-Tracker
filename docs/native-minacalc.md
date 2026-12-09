@@ -1211,3 +1211,13 @@ rating-only export is bound to the same profile/root and compared by
 ScoreKey, all eligibility fields, Float32 SSR values, and PB flags.
 Matching aggregate ratings alone are insufficient for PB identity.
 No publication or production admission is performed.
+
+## 6O.8.4f/h — Incremental default and hybrid UI
+
+The ABBA benchmark demonstrated equal admitted-record fingerprints and
+recommendations on the tested installation. Incremental is the default;
+--scan-mode legacy remains available. A bounded one-entry model and decoded
+library session cache compares the actual SQL rows and linked grid inputs
+on each call, with no stale source verdict reuse. Impact v3 is exposed for
+Overall only; v1 remains default. Hybrid component medians, weights and
+sample sizes are shown explicitly. Benchmark supports --impact-v3.

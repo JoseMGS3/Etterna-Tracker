@@ -284,10 +284,11 @@ def session_results(path,ns):
     global _GRID_SESSION
     before=library_token(path)
     key=(str(path),ns,before)
-    hit=_GRID_SESSION is not None and _GRID_SESSION[0]==key
+    cached=_GRID_SESSION
+    hit=cached is not None and cached[0]==key
     with closing(library.open_db(path)) as conn:
         conn.execute("BEGIN")
-        results=_GRID_SESSION[1] if hit else library.load(conn,ns)
+        results=cached[1] if hit else library.load(conn,ns)
     try:after=verify_primary_records(path,ns,results,before)
     except (OSError,ValueError,sqlite3.Error):
         _GRID_SESSION=None
@@ -296,7 +297,7 @@ def session_results(path,ns):
     return results,hit,after
 
 
-def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="legacy",snapshot=None):
+def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="incremental",snapshot=None):
     if scan_mode not in ("legacy","incremental"):raise ValueError("Invalid source scan mode")
     resolver=LibraryResolver(root)
     rows=inventory_from_metadata(root,cache_metadata(root) if native is None else native,resolver)
@@ -347,10 +348,11 @@ def grid_at(v,rate):
     if not f32(.7)<=rate<=2:return None
     return msd_interpolate(rate,dict(zip(GRID,v["grid"])))
 
-def personal_rows(db,grids,scores):
+def personal_rows(db,grids,scores,*,published=None):
     by_score={s["score_key"]:s for s in scores}
     out=[]
-    for raw,cid in db.execute("SELECT p.payload,pc.chart_id FROM plays p JOIN play_charts pc ON p.score_key=pc.score_key"):
+    if published is None:published=db.execute("SELECT p.payload,pc.chart_id FROM plays p JOIN play_charts pc ON p.score_key=pc.score_key")
+    for raw,cid in published:
         p=json.loads(raw);s=by_score.get(p.get("score_key"));g=grids.get(cid)
         if (not g or not s or s.get("ssr_source")=="xml_loader_default_zero" or s["calc_version"]!=527 or not s["valid"] or not s["no_cc"] or s["failed"]
             or p.get("variant_key")!=g[1]["variant_key"] or p.get("library_id")!=cid):continue
@@ -361,6 +363,35 @@ def personal_rows(db,grids,scores):
         out.append(dict(p,wife=s["goal"],ssr=s["values"]["Overall"],ssrs=s["values"],
                         msd=values["Overall"],msds=values,dominant=dominant))
     return out
+
+_MODEL_SESSION=None
+_LIBRARY_SESSION=None
+
+def session_model(db,grids,scores,key):
+    # Compare actual published inputs, not DB timestamps alone. Restrict
+    # the fingerprint to linked charts that can contribute to the model.
+    global _MODEL_SESSION
+    published=tuple(db.execute("SELECT p.payload,pc.chart_id FROM plays p JOIN play_charts pc ON p.score_key=pc.score_key"))
+    linked={cid for _,cid in published}
+    relevant={cid:grids[cid] for cid in linked if cid in grids}
+    inputs=(key,published,relevant,scores)
+    cached=_MODEL_SESSION
+    if cached is not None and cached[0]==inputs:return cached[1],True
+    model=build_personal_model(personal_rows(db,relevant,scores,published=published))
+    _MODEL_SESSION=(inputs,model)
+    return model,False
+
+
+def session_library_rows(db,key):
+    global _LIBRARY_SESSION
+    rows=tuple(db.execute("SELECT c.payload,c.source,c.search,(SELECT count(*) FROM play_charts p WHERE p.chart_id=c.chart_id) FROM library c ORDER BY c.chart_id"))
+    inputs=(key,rows)
+    cached=_LIBRARY_SESSION
+    if cached is not None and cached[0]==inputs:return cached[1],True
+    decoded=tuple((json.loads(raw),source,search,plays) for raw,source,search,plays in rows)
+    _LIBRARY_SESSION=(inputs,decoded)
+    return decoded,False
+
 
 def project_many(service,root,item,v,requests,prepared):
     """Batch the same exact source variant, retaining individual SSR commands."""
@@ -472,7 +503,7 @@ def impact_v3_candidate(chart,a,model):
     return c
 
 
-def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,impact_v3=False,scan_mode="legacy",audit_grids=False):
+def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,impact_v3=False,scan_mode="incremental",audit_grids=False):
     if type(candidate_budget) is not int or not SSR_GAIN_LIMIT<=candidate_budget<=192:raise ValueError("Invalid experimental candidate budget")
     if impact_v3 and (impact_v2 or a["pool"]!="Overall"):raise ValueError("Invalid experimental hybrid request")
     start=time.monotonic();axis=a["pool"];rates=list(range(a["min_rate"],a["max_rate"]+1,5))
@@ -509,15 +540,19 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             mark("grid_scan")
             result.update(available_rates=rates,gain_grid_charts=len(grids),gain_inventory_charts=inventory_count,
                           gain_grid_diagnostics=grid_diagnostics,gain_unique_grid_keys=len({item[2] for item,v in grids.values()}))
-            model=build_personal_model(personal_rows(db,grids,scores));pool=model["native"][axis]
+            session_key=(str(Path(dbpath).resolve()),sha,proof["profile_sha256"])
+            model,model_hit=session_model(db,grids,scores,session_key);pool=model["native"][axis]
+            result["gain_model_session_hit"]=model_hit
             mark("personal_model")
             result.update(anchor=pool["anchor"],anchor_maps=pool["anchor_maps"],pool_maps=pool["maps"],as_of=model["as_of"])
             if not pool["maps"]:raise ValueError("No linked valid CalcVersion 527 historical samples with current exact source grids; analyze more charts")
             known={s["chart_key"] for s in scores};candidates=[];diagnostics=Counter();seen_equivalent=set();buckets=defaultdict(list)
             pb={(s["chart_key"],rate_key(s["rate"])):s["goal"] for s in scores if s["pb"]}
-            for raw,source,search,plays in db.execute("SELECT c.payload,c.source,c.search,(SELECT count(*) FROM play_charts p WHERE p.chart_id=c.chart_id) FROM library c ORDER BY c.chart_id"):
+            library_rows,library_hit=session_library_rows(db,session_key)
+            result["gain_library_session_hit"]=library_hit
+            for chart,source,search,plays in library_rows:
                 if time.monotonic()-start>BUDGET_SECONDS:result["gain_truncated"]=True;break
-                chart=json.loads(raw);g=grids.get(chart["chart_id"])
+                g=grids.get(chart["chart_id"])
                 if not g or g[0][0]!=source:continue
                 linked=chart["chart_key"] in known
                 if any(q not in search for q in a["query"].casefold().split()) or a["played"]=="played" and not linked or a["played"]=="unplayed" and linked:continue
@@ -679,6 +714,7 @@ def main():
     p.add_argument("--impact-shortlist",action="store_true")
     p.add_argument("--impact-v2",action="store_true")
     p.add_argument("--impact-v3",action="store_true")
+    p.add_argument("--scan-mode",choices=("legacy","incremental"),default="incremental")
     a=p.parse_args();report={"kind":"native527_desktop_gain_audit","production_rating_changed":False}
     from tracker.desktop_charts import recommend_options
     try:
@@ -691,7 +727,7 @@ def main():
                     report.update(passed=True,baseline=proof,engine_sha256=sha)
             else:
                 result=recommend(a.db,db,recommend_options({"tab":"ssr_gain","mode":"native","pool":a.skill,
-                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}),candidate_budget=a.candidate_budget,diverse=a.diverse_shortlist,multichart=a.multichart,impact=a.impact_shortlist,impact_v2=a.impact_v2,impact_v3=a.impact_v3)
+                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}),candidate_budget=a.candidate_budget,diverse=a.diverse_shortlist,multichart=a.multichart,impact=a.impact_shortlist,impact_v2=a.impact_v2,impact_v3=a.impact_v3,scan_mode=a.scan_mode)
                 report.update(passed=not result.get("gain_blocked",False) and bool(result["items"]),result=result)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError,sqlite3.Error) as exc:
         report.update(passed=False,reason=str(exc))
