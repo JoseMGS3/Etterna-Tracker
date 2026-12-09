@@ -239,7 +239,7 @@ def calibration_session(history,cutoff):
     _CALIBRATION_SESSION=(deepcopy(history),cutoff,(cal,inner,model))
     return cal,inner,model,False
 
-def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55,freeze=False):
+def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55,freeze=False,audit_grid_identity=False):
     start=perf_counter();phase_start=start;phases={};metrics=Counter()
     def mark(name):
         nonlocal phase_start
@@ -253,7 +253,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     mark("execution_coverage")
     snap={};use_live=a.get("gain_geometry","auto")=="auto"
     grids,inventory,equivalent,grid_diag=current_grids(dbpath,root,config,sha,native=native,session=True,snapshot=snap,use_live_geometry=use_live)
-    grid_fingerprint=digest(lib.encode(sorted((cid,v) for cid,(_,v) in grids.items()))) if reference else None
+    grid_fingerprint=digest(lib.encode(sorted((cid,v) for cid,(_,v) in grids.items()))) if reference or audit_grid_identity else None
     mark("grids")
     history=[p for p in personal_rows(db,grids,scores) if p["score_key"] not in excluded]
     cutoff=max(t for p in history if (t:=timestamp(p.get("date_time"))) is not None)+timedelta(microseconds=1)
@@ -452,8 +452,8 @@ def recommend_expected(dbpath,db,a):
             **{"seconds:"+k:round(v,6) for k,v in report["phase_seconds"].items()},
             **{"projection:"+k:round(v,6) for k,v in report["projection_metrics"].items()},
             **{"engine_cache:"+k:round(v,6) for k,v in (report["engine_cache_metrics"] or {}).items()},
-            "baseline_session_hit":report["baseline_proof"].get("session_hit",False),
-            "calibration_session_hit":report["calibration_cache_hit"]}}
+            "baseline_session_hit":int(report["baseline_proof"].get("session_hit",False)),
+            "calibration_session_hit":int(report["calibration_cache_hit"])}}
 
 def benchmark_summary(report):
     # Compare exact outputs, not times, cache hits or timestamps. The
@@ -494,17 +494,18 @@ def main():
         options=recommend_options({"tab":"ssr_gain","mode":"native","pool":"Overall","min_rate":a.min_rate,"max_rate":a.max_rate,"played":a.played,"query":a.query})
         with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
             db.execute("BEGIN")
-            r=run_locked(a.db,db,options,a.coverage,MODES if a.mode=="compare" else (a.mode,),a.depth,a.budget,reference=a.reference,seconds=240,freeze=True)
+            r=run_locked(a.db,db,options,a.coverage,MODES if a.mode=="compare" else (a.mode,),a.depth,a.budget,reference=a.reference,seconds=240,freeze=True,audit_grid_identity=a.repeat>1)
             if a.repeat>1:
                 runs=[benchmark_summary(r)]
                 for _ in range(a.repeat-1):
-                    next_run=run_locked(a.db,db,options,a.coverage,(a.mode,),a.depth,a.budget,seconds=240)
-                    if any(next_run[k]!=r[k] for k in ("profile_sha256","engine_sha256","coverage_sha256","baseline")):
+                    next_run=run_locked(a.db,db,options,a.coverage,(a.mode,),a.depth,a.budget,seconds=240,audit_grid_identity=True)
+                    if any(next_run[k]!=r[k] for k in ("profile_sha256","engine_sha256","coverage_sha256","baseline","grid_fingerprint","inventory_charts")):
                         raise ValueError("Benchmark evidence changed")
                     runs.append(benchmark_summary(next_run))
                 r["repeat_benchmark"]={"runs":runs,"exact_output_match":len({v["output_sha256"] for v in runs})==1,
                     "all_complete":all(v["passed"] and not v["time_truncated"] for v in runs),
-                    "scope":"Same process; first run may already have a persistent engine cache; not cold-cache or frontend wall time"}
+                    "scope":"Same process and identical grid fingerprint; includes audit hashing; first run may already have a persistent engine cache; not cold-cache or frontend wall time"}
+                r["passed"]=r["passed"] and r["repeat_benchmark"]["all_complete"] and r["repeat_benchmark"]["exact_output_match"]
         if a.point_control:
             if a.budget<24 or not a.reference:raise ValueError("Point control needs --reference and at least 24 candidates")
             from .native_mina_desktop_gain import recommend
