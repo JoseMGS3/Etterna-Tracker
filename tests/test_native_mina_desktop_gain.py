@@ -305,3 +305,15 @@ class DesktopGainTests(unittest.TestCase):
             self.assertEqual(commands[0]["rows"],rows)
             recover.return_value=[[1,0.],[2,2.]]
             with self.assertRaises(ValueError):batch.prepare_group(Path("."),("a.sm",),v,[({"analysis_rate":1.},.93)])
+
+    def test_sqlite_administrative_change_requires_same_records(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts import native_mina_desktop_gain as gain
+        path=Path("a");old={"a":{"grid":[1]}}
+        with patch.object(gain,"library_token",return_value=(2,)),patch.object(gain,"read_grid_records",return_value=old) as read:
+            self.assertEqual(gain.verify_primary_records(path,"ns",old,(1,)),(2,))
+            read.assert_called_once_with(path,"ns")
+            read.return_value={"a":{"grid":[2]}}
+            with self.assertRaisesRegex(ValueError,"records changed"):
+                gain.verify_primary_records(path,"ns",old,(1,))

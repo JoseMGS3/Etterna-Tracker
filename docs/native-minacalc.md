@@ -1169,3 +1169,13 @@ Strict selected/duplicate source hashing remains. This is not a filesystem
 watcher or proof of historical cache origin. UI offers both accuracy models;
 selected remains the default pending disjoint chronological holdout results.
 The holdout measures historical best accuracy, not first-attempt probability.
+
+## 6O.8.4f — Logical SQLite guard and controlled A/B
+
+The primary library retains physical-token invalidation, with exact
+checksum-verified record comparison on token changes. The recovery overlay
+is compared logically before/after projection to tolerate WAL housekeeping
+without accepting changed records. The previous source scan is the default
+pending A/B evidence. --ab warms both scan modes then executes ABBA in one
+process, compares complete admitted record fingerprints and recommendations,
+and retains every result and diagnostic. Fingerprint time is reported separately.

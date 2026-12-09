@@ -255,6 +255,25 @@ def library_token(path):
     return tuple(stat_token(p) if p.exists() else None for p in paths)
 
 
+def read_grid_records(path,ns):
+    with closing(library.open_db(path)) as conn:
+        conn.execute("BEGIN")
+        return library.load(conn,ns)
+
+
+def verify_primary_records(path,ns,records,token):
+    # Physical file tokens are a fast invalidation signal, not a verdict.
+    # If SQLite checkpoints or creates/removes a WAL, compare the actual
+    # checksum-verified record snapshot instead of ignoring all changes.
+    now=library_token(path)
+    if now!=token:
+        current=read_grid_records(path,ns)
+        if current!=records:
+            raise ValueError("Native primary library records changed")
+        now=library_token(path)
+    return now
+
+
 def session_results(path,ns):
     """Reuse checksum-verified decoded records, never a stale source verdict."""
     global _GRID_SESSION
@@ -264,14 +283,16 @@ def session_results(path,ns):
     with closing(library.open_db(path)) as conn:
         conn.execute("BEGIN")
         results=_GRID_SESSION[1] if hit else library.load(conn,ns)
-    if library_token(path)!=before:
+    try:after=verify_primary_records(path,ns,results,before)
+    except (OSError,ValueError,sqlite3.Error):
         _GRID_SESSION=None
-        raise ValueError("Native library database changed during snapshot")
-    if not hit:_GRID_SESSION=(key,results)
-    return results,hit,before
+        raise
+    _GRID_SESSION=((str(path),ns,after),results)
+    return results,hit,after
 
 
-def current_grids(dbpath,root,config,sha,*,native=None,session=False):
+def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="legacy",snapshot=None):
+    if scan_mode not in ("legacy","incremental"):raise ValueError("Invalid source scan mode")
     resolver=LibraryResolver(root)
     rows=inventory_from_metadata(root,cache_metadata(root) if native is None else native,resolver)
     ns=library.namespace(root,sha)
@@ -281,8 +302,9 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False):
     else:
         dbtoken=library_token(path);hit=False
         with closing(library.open_db(path)) as conn:results=library.load(conn,ns)
+    primary=results
     recovered=overlay.load(dbpath,root,config,sha)
-    results={**recovered,**results} if recovered else results
+    results={**recovered,**primary} if recovered else primary
     groups=defaultdict(list);out={};equivalent={};diag=Counter()
     if session:diag["session_records_hit"]=int(hit)
     source_tokens={};scan=SourceScan(root,session)
@@ -300,11 +322,17 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False):
         path=resolver.source(item[0])
         if path is None or v.get("inventory_identity")!=library.identity(item):continue
         if path not in source_tokens:
-            try:source_tokens[path]=scan.token(path)
+            try:
+                if scan_mode=="incremental":source_tokens[path]=scan.token(path)
+                else:
+                    scan.checks+=1
+                    source_tokens[path]=library.source_snapshot(root,path,strict=False)[0]
             except (OSError,ValueError,NotImplementedError):source_tokens[path]=None
         if source_tokens[path] is not None and source_tokens[path]==v.get("stat_digest"):out[cid]=(item,v)
-    if library_token(library.db_path(dbpath,root,config))!=dbtoken:raise ValueError("Native library database changed during scan")
-    scan.finish()
+    primary_path=library.db_path(dbpath,root,config)
+    dbtoken=verify_primary_records(primary_path,ns,primary,dbtoken)
+    if snapshot is not None:snapshot.update(path=primary_path,ns=ns,primary=primary,token=dbtoken,recovered=recovered)
+    if scan_mode=="incremental":scan.finish()
     diag.update(source_stat_checks=scan.checks,source_digest_session_hits=scan.hits)
     diag["legacy_sm_admitted_variants"]=sum(v.get("source_evidence")==overlay.EVIDENCE for _,v in out.values())
     if not out:raise ValueError("No current unambiguous 527 grids with exact stored MSD match; run Library Analysis")
@@ -425,7 +453,7 @@ def impact_v2_candidate(chart,a,model):
     return c
 
 
-def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False):
+def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,scan_mode="legacy",audit_grids=False):
     if type(candidate_budget) is not int or not SSR_GAIN_LIMIT<=candidate_budget<=192:raise ValueError("Invalid experimental candidate budget")
     start=time.monotonic();axis=a["pool"];rates=list(range(a["min_rate"],a["max_rate"]+1,5))
     timings={};stage_start=start
@@ -448,10 +476,16 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             scores,prepared,proof,path,token=prepare_baseline(db,root,config,native=native,inventory_token=token,session_key=(str(Path(dbpath).resolve()),sha))
             mark("baseline")
             result.update(gain_baseline=prepared.before[axis],gain_saved=proof["saved"][axis],gain_baseline_proof=proof)
-            grid_dbtoken=library_token(library.db_path(dbpath,root,config))
-            overlay_path,_=overlay.path_namespace(dbpath,root,config,sha)
-            overlay_token=library_token(overlay_path)
-            grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha,native=native,session=True)
+            snapshot={}
+            grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha,native=native,session=True,scan_mode=scan_mode,snapshot=snapshot)
+            result["gain_scan_mode"]=scan_mode
+            if audit_grids:
+                # The A/B audit verifies every admitted record, not just the
+                # displayed recommendations. Exclude this work from timing.
+                audit_start=time.monotonic()
+                result["gain_grid_fingerprint"]=digest(library.encode(sorted((cid,v) for cid,(_,v) in grids.items())))
+                result["gain_grid_audit_seconds"]=time.monotonic()-audit_start
+                stage_start+=result["gain_grid_audit_seconds"]
             mark("grid_scan")
             result.update(available_rates=rates,gain_grid_charts=len(grids),gain_inventory_charts=inventory_count,
                           gain_grid_diagnostics=grid_diagnostics,gain_unique_grid_keys=len({item[2] for item,v in grids.values()}))
@@ -581,7 +615,11 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             mark("projection_batch")
             result["gain_projection_calls"]=projection_calls
             result["gain_projection_seconds"]=round(projection_seconds,6)
-            if library_token(library.db_path(dbpath,root,config))!=grid_dbtoken or library_token(overlay_path)!=overlay_token:raise ValueError("Native library database changed during projection")
+            verify_primary_records(snapshot["path"],snapshot["ns"],snapshot["primary"],snapshot["token"])
+            # The small overlay is always verified logically, even on a cold
+            # request following admission. A changed/deleted record fails.
+            if overlay.load(dbpath,root,config,sha)!=snapshot["recovered"]:
+                raise ValueError("Native legacy overlay records changed")
             if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token:
                 raise ValueError("Profile or native inventory changed during projection")
             # Strictly revalidate the returned source candidates after the batch.
@@ -605,7 +643,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             mark("final_validation_and_ordering")
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError,sqlite3.Error) as exc:
         result.update(items=[],total=0,reason=str(exc),gain_blocked=True)
-    result["gain_elapsed_seconds"]=time.monotonic()-start
+    result["gain_elapsed_seconds"]=time.monotonic()-start-result.get("gain_grid_audit_seconds",0.)
     result["gain_stage_seconds"]=timings
     return result
 

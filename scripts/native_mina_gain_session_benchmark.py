@@ -9,29 +9,38 @@ from .native_mina_desktop_gain import recommend
 from .native_mina_export import write_new
 from .native_mina_audit import SKILLS
 
-def run(db,*,repeats,skill,min_rate,max_rate,budget,impact_v2=False):
+def run(db,*,repeats,skill,min_rate,max_rate,budget,impact_v2=False,ab=False):
     a=recommend_options({"tab":"ssr_gain","mode":"native","pool":skill,
                          "min_rate":min_rate,"max_rate":max_rate,"limit":24})
     results=[]
-    for i in range(repeats):
+    # Equal warm-up for each implementation, then ABBA ordering.
+    order=["legacy","incremental","legacy","incremental","incremental","legacy"] if ab else ["legacy"]*repeats
+    for mode in order:
         with readonly(db,check=True) as conn:
             conn.execute("BEGIN")
             results.append(recommend(db,conn,a,candidate_budget=budget,multichart=True,
-                                     impact=not impact_v2,impact_v2=impact_v2))
+                                     impact=not impact_v2,impact_v2=impact_v2,scan_mode=mode,audit_grids=ab))
     first=results[0]
     keys=("items","total","gain_baseline","gain_saved","gain_grid_charts","gain_inventory_charts",
-          "gain_unique_grid_keys","gain_candidates","gain_evaluated","gain_skipped")
+          "gain_unique_grid_keys","gain_candidates","gain_evaluated","gain_skipped","gain_grid_fingerprint","gain_diagnostics")
     same=all(all(r.get(k)==first.get(k) for k in keys) for r in results)
     passed=same and all(not r.get("gain_blocked",False) and bool(r["items"]) for r in results)
     metrics=[{"elapsed_seconds":r["gain_elapsed_seconds"],"stage_seconds":r["gain_stage_seconds"],
               "baseline_session_hit":r.get("gain_baseline_proof",{}).get("session_hit"),
               "grid_session_hit":r.get("gain_grid_diagnostics",{}).get("session_records_hit"),
-              "reason":r.get("reason"),"evaluated":r["gain_evaluated"]} for r in results]
-    return {"kind":"native527_gain_session_benchmark_v1","passed":passed,
+              "reason":r.get("reason"),"evaluated":r["gain_evaluated"],"scan_mode":mode,
+              "grid_diagnostics":r.get("gain_grid_diagnostics",{}),"diagnostics":r.get("gain_diagnostics",{}),
+              "warmup":ab and i<2,"blocked":r.get("gain_blocked",False)} for i,(mode,r) in enumerate(zip(order,results))]
+    report={"kind":"native527_gain_session_benchmark_v2","passed":passed,
             "production_rating_changed":False,"same_results":same,
             "cold_seconds":metrics[0]["elapsed_seconds"],
             "warm_median_seconds":median(m["elapsed_seconds"] for m in metrics[1:]),
-            "runs":metrics,"first_result":first}
+            "runs":metrics,"first_result":first,"results":results}
+    if ab:
+        report["ab"]={mode:{"median_elapsed_seconds":median(m["elapsed_seconds"] for m in metrics[2:] if m["scan_mode"]==mode),
+            "median_grid_seconds":median(m["stage_seconds"]["grid_scan"] for m in metrics[2:] if m["scan_mode"]==mode)}
+            for mode in ("legacy","incremental") if all("grid_scan" in m["stage_seconds"] for m in metrics[2:] if m["scan_mode"]==mode)}
+    return report
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -41,11 +50,12 @@ def main():
     p.add_argument("--min-rate",type=int,default=95);p.add_argument("--max-rate",type=int,default=105)
     p.add_argument("--candidate-budget",type=int,choices=(24,96),default=24)
     p.add_argument("--impact-v2",action="store_true")
+    p.add_argument("--ab",action="store_true",help="Two warmups then legacy/incremental/incremental/legacy; ignores repeats")
     a=p.parse_args()
     report=run(a.db,repeats=a.repeats,skill=a.skill,min_rate=a.min_rate,max_rate=a.max_rate,
-               budget=a.candidate_budget,impact_v2=a.impact_v2)
+               budget=a.candidate_budget,impact_v2=a.impact_v2,ab=a.ab)
     write_new(a.output,json.dumps(report,indent=2,allow_nan=False).encode())
-    print(json.dumps({k:v for k,v in report.items() if k!="first_result"},indent=2))
+    print(json.dumps({k:v for k,v in report.items() if k not in ("first_result","results")},indent=2))
     return 0 if report["passed"] else 1
 
 if __name__=="__main__":raise SystemExit(main())
