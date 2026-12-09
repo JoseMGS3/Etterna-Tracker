@@ -264,3 +264,9 @@ class RecommendedTests(unittest.TestCase):
 
     def test_hybrid_overall_only(self):
         with self.assertRaises(ValueError):recommend_options({"tab":"ssr_gain","pool":"Stream","gain_model":"hybrid"})
+
+    def test_native_geometry_policy(self):
+        for mode in ("auto","exact"):
+            self.assertEqual(recommend_options({"tab":"ssr_gain","gain_geometry":mode})["gain_geometry"],mode)
+        for args in ({"tab":"training","gain_geometry":"auto"},{"tab":"ssr_gain","gain_geometry":"unknown"}):
+            with self.assertRaises(ValueError):recommend_options(args)

@@ -313,6 +313,10 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="
     recovered=overlay.load(dbpath,root,config,sha)
     results={**recovered,**primary} if recovered else primary
     live=live_geometry.load(dbpath,root,config,sha) if use_live_geometry else {}
+    live_state="disabled"
+    if use_live_geometry:
+        live_path,_=live_geometry.namespace(dbpath,root,config,sha)
+        live_state="available" if live else "stale_or_empty" if live_path.exists() else "missing"
     if live:results={**results,**{cid:v for cid,v in live.items() if results.get(cid,{}).get("comparison")!="exact_cache_match"}}
     groups=defaultdict(list);out={};equivalent={};diag=Counter()
     if session:diag["session_records_hit"]=int(hit)
@@ -340,7 +344,7 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="
         if source_tokens[path] is not None and source_tokens[path]==v.get("stat_digest"):out[cid]=(item,v)
     primary_path=library.db_path(dbpath,root,config)
     dbtoken=verify_primary_records(primary_path,ns,primary,dbtoken)
-    if snapshot is not None:snapshot.update(path=primary_path,ns=ns,primary=primary,token=dbtoken,recovered=recovered,live=live)
+    if snapshot is not None:snapshot.update(path=primary_path,ns=ns,primary=primary,token=dbtoken,recovered=recovered,live=live,live_state=live_state)
     if scan_mode=="incremental":scan.finish()
     diag.update(source_stat_checks=scan.checks,source_digest_session_hits=scan.hits)
     diag["legacy_sm_admitted_variants"]=sum(v.get("source_evidence")==overlay.EVIDENCE for _,v in out.values())
@@ -534,6 +538,8 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             snapshot={}
             grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha,native=native,session=True,scan_mode=scan_mode,snapshot=snapshot,use_live_geometry=use_live_geometry)
             result["gain_scan_mode"]=scan_mode
+            result["gain_geometry_policy"]="live_verified" if use_live_geometry else "exact"
+            result["gain_geometry_state"]=snapshot["live_state"]
             if audit_grids:
                 # The A/B audit verifies every admitted record, not just the
                 # displayed recommendations. Exclude this work from timing.
@@ -592,6 +598,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             selected=[]
             mark("shortlist")
             projection_seconds=0.;projection_calls=0
+            projection_cache={}
             if candidates and time.monotonic()-start<BUDGET_SECONDS:
                 with NativeMinaService(dbpath,config,engine=engine,timeout=12,evict=True) as service:
                     if multichart:
@@ -607,7 +614,14 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                                     result["gain_truncated"]=True;return
                                 service.timeout=min(12,remaining)
                                 result["gain_projection_batches"]+=1
+                                # EngineCache already validates exact command outputs. Keep
+                                # counters separate from logical projections for benchmarks.
+                                before=dict(service.backend.stats) if service.backend is not None else {}
                                 answers.extend(run_commands(service,part))
+                                if service.backend is not None:
+                                    for k in ("hits","misses","processes","coalesced"):
+                                        projection_cache[k]=projection_cache.get(k,0)+service.backend.stats[k]-before.get(k,0)
+                                else:projection_cache["processes"]=projection_cache.get("processes",0)+1
                                 projection_calls+=len(part)
                             for check in checks:check()
                             for (candidate,_),answer in zip(entries,answers):
@@ -673,6 +687,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                             finally:
                                 projection_seconds+=time.monotonic()-projection_start;projection_calls+=len(group)
             mark("projection_batch")
+            result["gain_projection_cache"]=projection_cache
             result["gain_projection_calls"]=projection_calls
             result["gain_projection_seconds"]=round(projection_seconds,6)
             verify_primary_records(snapshot["path"],snapshot["ns"],snapshot["primary"],snapshot["token"])

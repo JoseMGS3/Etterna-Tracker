@@ -362,7 +362,7 @@ DAN_TRAINING_POOLS=("rc","ln","speed","stamina","jack","tech","hybrid_rc","hybri
 
 def recommend_options(args):
     from .desktop_insights import SKILLS
-    allowed={"tab","mode","pool","level","rate","min_rate","max_rate","min_increase","max_increase","played","pb_mode","query","limit","offset","gain_depth","gain_model"}
+    allowed={"tab","mode","pool","level","rate","min_rate","max_rate","min_increase","max_increase","played","pb_mode","query","limit","offset","gain_depth","gain_model","gain_geometry"}
     if set(args)-allowed:raise ValueError("Invalid recommendation options")
     mode=args.get("mode","native")
     a=dict(tab="training",mode=mode,pool="Overall" if mode=="native" else "rc",
@@ -385,6 +385,7 @@ def recommend_options(args):
     if a["tab"]=="ssr_gain" and mode!="native" or a["tab"]=="dan_gain" and mode!="dan":raise ValueError("Gain category requires its own rating system")
     if "gain_depth" in a and (a["tab"]!="ssr_gain" or a["gain_depth"] not in ("quick","deep")):raise ValueError("Invalid native gain depth")
     if "gain_model" in a and (a["tab"]!="ssr_gain" or a["gain_model"] not in ("dominant","selected","hybrid")):raise ValueError("Invalid native gain model")
+    if "gain_geometry" in a and (a["tab"]!="ssr_gain" or a["gain_geometry"] not in ("auto","exact")):raise ValueError("Invalid native gain geometry policy")
     if a.get("gain_model")=="hybrid" and a["pool"]!="Overall":raise ValueError("Hybrid accuracy model supports Overall only")
     if a["tab"] in ("pb","dan_gain") and mode=="dan" and a["pool"].startswith("hybrid"):
         raise ValueError("Hybrid PB and gain require separate side validation")
@@ -529,8 +530,9 @@ def recommend(dbpath,db,args):
         if bundle_root():raise ValueError("MinaCalc 527 packaging pending; no legacy fallback")
         from scripts.native_mina_desktop_gain import recommend as native_gain
         depth=a.get("gain_depth");model=a.get("gain_model")
-        if depth is None and model is None:return native_gain(dbpath,db,a)
-        return native_gain(dbpath,db,a,candidate_budget=96 if depth=="deep" else 24,multichart=True,impact=model not in ("dominant","hybrid"),impact_v2=model=="dominant",impact_v3=model=="hybrid")
+        use_live=a.get("gain_geometry","auto")=="auto"
+        if depth is None and model is None:return native_gain(dbpath,db,a,use_live_geometry=use_live)
+        return native_gain(dbpath,db,a,candidate_budget=96 if depth=="deep" else 24,multichart=True,impact=model not in ("dominant","hybrid"),impact_v2=model=="dominant",impact_v3=model=="hybrid",use_live_geometry=use_live)
     if a.get("gain_depth")=="deep" or a.get("gain_model") in ("dominant","hybrid"):raise ValueError("Deep Analysis and skill-specific/hybrid estimates require experimental MinaCalc 527 in Settings")
     rates=tuple(range(a["min_rate"],a["max_rate"]+1,5))
     rows=[];history=defaultdict(list);key_history=defaultdict(list)

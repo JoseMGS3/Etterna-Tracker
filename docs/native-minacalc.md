@@ -1246,3 +1246,17 @@ rating-only capture bound to the currently published profile and root, without
 requiring an older matrix. Install/restore through native_mina_export and
 capture in song selection with SortBySSRNormPercent enabled. Then audit
 with --live-folder. The live comparison remains a separate evidence gate.
+
+## 6O.8.6 — Verified geometry UI and rating preview
+
+Native SSR Gain uses the verified overlay by default; exact-only remains
+selectable. The UI reports missing/stale overlays and actual admitted count.
+The original overlay namespace and strict timing binding are unchanged.
+Re-run the original live geometry audit with --admit after a cache change;
+only current, independently reverified records can be republished. Do not
+delete the capture. Estimated PB accuracy and effective SSR calculation
+accuracy are distinct (the native engine caps the latter at 0.965).
+The profile rating selector is a read-only preview: the saved rating remains
+default and is the explicit fallback for failed or mismatched publication
+validation. No production admission is implied. Benchmark accepts
+--live-geometry and --ab-rounds, reporting engine cache hits and processes.

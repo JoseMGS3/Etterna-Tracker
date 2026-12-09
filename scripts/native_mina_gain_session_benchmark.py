@@ -9,17 +9,17 @@ from .native_mina_desktop_gain import recommend
 from .native_mina_export import write_new
 from .native_mina_audit import SKILLS
 
-def run(db,*,repeats,skill,min_rate,max_rate,budget,impact_v2=False,ab=False,impact_v3=False,scan_mode="incremental"):
+def run(db,*,repeats,skill,min_rate,max_rate,budget,impact_v2=False,ab=False,impact_v3=False,scan_mode="incremental",use_live_geometry=False,ab_rounds=1):
     a=recommend_options({"tab":"ssr_gain","mode":"native","pool":skill,
                          "min_rate":min_rate,"max_rate":max_rate,"limit":24})
     results=[]
     # Equal warm-up for each implementation, then ABBA ordering.
-    order=["legacy","incremental","legacy","incremental","incremental","legacy"] if ab else [scan_mode]*repeats
+    order=["legacy","incremental"]+["legacy","incremental","incremental","legacy"]*ab_rounds if ab else [scan_mode]*repeats
     for mode in order:
         with readonly(db,check=True) as conn:
             conn.execute("BEGIN")
             results.append(recommend(db,conn,a,candidate_budget=budget,multichart=True,
-                                     impact=not (impact_v2 or impact_v3),impact_v2=impact_v2,impact_v3=impact_v3,scan_mode=mode,audit_grids=ab))
+                                     impact=not (impact_v2 or impact_v3),impact_v2=impact_v2,impact_v3=impact_v3,scan_mode=mode,audit_grids=ab,use_live_geometry=use_live_geometry))
     first=results[0]
     keys=("items","total","gain_baseline","gain_saved","gain_grid_charts","gain_inventory_charts",
           "gain_unique_grid_keys","gain_candidates","gain_evaluated","gain_skipped","gain_grid_fingerprint","gain_diagnostics")
@@ -29,7 +29,7 @@ def run(db,*,repeats,skill,min_rate,max_rate,budget,impact_v2=False,ab=False,imp
               "baseline_session_hit":r.get("gain_baseline_proof",{}).get("session_hit"),
               "grid_session_hit":r.get("gain_grid_diagnostics",{}).get("session_records_hit"),
               "model_session_hit":r.get("gain_model_session_hit"),"library_session_hit":r.get("gain_library_session_hit"),
-              "reason":r.get("reason"),"evaluated":r["gain_evaluated"],"scan_mode":mode,
+              "projection_cache":r.get("gain_projection_cache",{}),"reason":r.get("reason"),"evaluated":r["gain_evaluated"],"scan_mode":mode,
               "grid_diagnostics":r.get("gain_grid_diagnostics",{}),"diagnostics":r.get("gain_diagnostics",{}),
               "warmup":ab and i<2,"blocked":r.get("gain_blocked",False)} for i,(mode,r) in enumerate(zip(order,results))]
     report={"kind":"native527_gain_session_benchmark_v2","passed":passed,
@@ -55,9 +55,11 @@ def main():
     models.add_argument("--impact-v3",action="store_true")
     p.add_argument("--scan-mode",choices=("legacy","incremental"),default="incremental")
     p.add_argument("--ab",action="store_true",help="Two warmups then legacy/incremental/incremental/legacy; ignores repeats")
+    p.add_argument("--live-geometry",action="store_true")
+    p.add_argument("--ab-rounds",type=int,choices=range(1,4),default=1)
     a=p.parse_args()
     report=run(a.db,repeats=a.repeats,skill=a.skill,min_rate=a.min_rate,max_rate=a.max_rate,
-               budget=a.candidate_budget,impact_v2=a.impact_v2,ab=a.ab,impact_v3=a.impact_v3,scan_mode=a.scan_mode)
+               budget=a.candidate_budget,impact_v2=a.impact_v2,ab=a.ab,impact_v3=a.impact_v3,scan_mode=a.scan_mode,use_live_geometry=a.live_geometry,ab_rounds=a.ab_rounds)
     write_new(a.output,json.dumps(report,indent=2,allow_nan=False).encode())
     print(json.dumps({k:v for k,v in report.items() if k not in ("first_result","results")},indent=2))
     return 0 if report["passed"] else 1
