@@ -1442,3 +1442,19 @@ and cold/warm exact-cache tests. The reviewed-notices production staging
 path is unchanged. Pinned wrapper Cargo manifests declare MIT, but the
 wrapper repository lacks a root LICENSE/NOTICE at the pinned revision;
 full transitive and vendored C++ notices still require review.
+
+### Experimental adaptive Expected Gain (SSR Gain only)
+Independent bounded difficulty/tail proxy shortlist stratified by new chart,
+new rate, point above PB, and point at/below PB. Actual candidate-specific
+weighted distribution gives strict Float32 PB exceedance mass. No claim of
+calibrated next-attempt probability. Five scenarios initially, refine a
+bounded leading/near-boundary group to nine and nineteen; fixed heuristic,
+not a guarantee of the global top candidates. Exact goal projections reused
+across models/depths within a request with strict source checks retained.
+CLI native_mina_expected_adaptive --reference compares adaptive estimates
+against 19 on the same candidates, reports support gaps; desktop SSR Gain
+Expected mode requires full current execution coverage copied explicitly to
+native527-execution-coverage.json beside the desktop DB. Missing/stale data
+fails closed. Production Impact v3 and Dan Gain unchanged. Portable CI now
+creates a lockfile before the locked native build, matching native CI's
+fresh resolution; distributable lockfile and licensing review remain open.

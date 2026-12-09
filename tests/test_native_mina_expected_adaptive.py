@@ -1,0 +1,18 @@
+import unittest
+from scripts.native_mina_expected_adaptive import candidate_category,balanced_shortlist,pb_mass,choose_refinement
+from tracker.desktop_charts import recommend_options
+class AdaptiveExpectedTests(unittest.TestCase):
+    def test_tail_and_strict_pb(self):
+        self.assertEqual(candidate_category(True,.95,.94),"tail_beats_pb")
+        self.assertEqual(candidate_category(True,None,.94),"new_rate")
+        self.assertAlmostEqual(pb_mass([(.9,.2),(.95,.3),(.97,.5)],.9500001),.5)
+        self.assertIsNone(pb_mass([(.9,1.)],None))
+    def test_stratified_selection(self):
+        def e(k):return {"chart":{"chart_key":k,"analysis_rate":1.},"_rank":(0,)}
+        b={"new_chart":[e("a"),e("b")],"tail_beats_pb":[e("c")]}
+        self.assertEqual([x["chart"]["chart_key"] for x in balanced_shortlist(b,2)],["a","c"])
+    def test_only_ssr_overall(self):
+        a={"tab":"ssr_gain","gain_model":"expected","expected_depth":"adaptive"}
+        self.assertEqual(recommend_options(a)["gain_model"],"expected")
+        with self.assertRaises(ValueError):recommend_options(dict(a,pool="Stream"))
+        with self.assertRaises(ValueError):recommend_options({"tab":"dan_gain","mode":"dan","gain_model":"expected"})

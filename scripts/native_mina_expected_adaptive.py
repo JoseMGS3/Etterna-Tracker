@@ -1,0 +1,308 @@
+"""Opt-in SSR Expected Gain, not Dan Gain and not a production model.
+
+Bounded independent proxy shortlist, actual native projections, per-rate PB
+mass and adaptive quadrature. No unsupported probability mass renormalized.
+"""
+import argparse
+from collections import Counter,defaultdict
+from datetime import datetime,timezone,timedelta
+import json
+import math
+from pathlib import Path
+from statistics import mean
+from time import perf_counter
+from tracker.desktop_api import readonly,cache_metadata
+from tracker.desktop_runtime import exclusive,update_lock
+from tracker.desktop_charts import recommend_options,local_simfile
+from tracker.desktop_insights import timestamp,build_personal_model
+from tracker.incremental_store import file_hash
+from . import native_mina_library as lib
+from . import native_mina_live_geometry as live
+from . import native_mina_legacy_overlay as overlay
+from .native_mina_desktop_gain import (prepare_baseline,current_grids,personal_rows,installed_token,
+    verify_primary_records,cached_counterfactual,session_library_rows,grid_at,metadata)
+from .native_mina_gain_batch import prepare_group,run_commands
+from .native_mina_service import NativeMinaService,commands_for
+from .native_mina_export import f32,digest,write_new,SKILLS
+from .native_mina_rating import rate_key
+from .native_mina_probability_v2 import calibration,support,forecast,scenario_points,quantile,logit,logistic
+from .native_mina_offset_backtest import hybrid
+from .native_mina_accuracy_hybrid import target
+from .native_mina_execution_filter import exclusions
+from .native_mina_expected_gain import aggregate
+
+MODES=("global","logit","local_recent")
+DEPTHS=("quick","balanced","deep","adaptive")
+CATEGORIES=("new_chart","new_rate","point_beats_pb","tail_beats_pb")
+POLICY="native527_expected_gain_adaptive_v1"
+
+def coverage_path(dbpath):
+    return Path(dbpath).resolve().parent/"native527-execution-coverage.json"
+
+def candidate_category(known,pb,goal):
+    if pb is None:return "new_rate" if known else "new_chart"
+    return "point_beats_pb" if f32(goal)>pb else "tail_beats_pb"
+
+def balanced_shortlist(buckets,budget):
+    """Round-robin the four opportunity types, then use spare capacity."""
+    pools={k:sorted(buckets.get(k,[]),key=lambda x:x["_rank"]) for k in CATEGORIES}
+    out=[];seen=set()
+    while len(out)<budget and any(pools.values()):
+        for k in CATEGORIES:
+            while pools[k]:
+                p=pools[k].pop(0)
+                identity=(p["chart"]["chart_key"],rate_key(p["chart"]["analysis_rate"]))
+                if identity not in seen:
+                    seen.add(identity);out.append(p);break
+            if len(out)>=budget:break
+    return out
+
+def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key):
+    known={s["chart_key"] for s in scores}
+    pbs={(s["chart_key"],rate_key(s["rate"])):s["goal"] for s in scores if s["pb"]}
+    buckets=defaultdict(list);diag=Counter();seen=set()
+    residuals=sorted(r["actual"]-r["goal"] for r in cal)
+    logs=sorted(logit(r["actual"])-logit(r["goal"]) for r in cal)
+    # Cheap tail proxy, NOT the actual probability or projected gain.
+    q=residuals[int(.9*(len(residuals)-1))];lq=logs[int(.9*(len(logs)-1))]
+    terms=a["query"].casefold().split()
+    rows,_=session_library_rows(db,key)
+    for chart,source,search,plays in rows:
+        g=grids.get(chart["chart_id"])
+        if not g or g[0][0]!=source or any(t not in search for t in terms):continue
+        linked=chart["chart_key"] in known
+        if a["played"]=="played" and not linked or a["played"]=="unplayed" and linked:continue
+        if chart["chart_key"] in equivalent:
+            if chart["chart_key"] in seen:continue
+            seen.add(chart["chart_key"])
+        for r in range(a["min_rate"],a["max_rate"]+1,5):
+            rate=r/100;values=grid_at(g[1],rate)
+            dominant=max(SKILLS[1:],key=values.__getitem__)
+            if values[dominant]<=0:diag["no_positive_dominant"]+=1;continue
+            p=dict(chart,msd=values["Overall"],msds=values,dominant=dominant,analysis_rate=rate,
+                analysis=None,plays=plays,known_chart_key=linked,msd_engine="native527",
+                msd_comparison=g[1]["comparison"],msd_source_evidence=g[1].get("source_evidence"),
+                msd_max_abs_error=g[1]["max_abs_error"])
+            est=hybrid(model,dict(p,rate=rate));goal=target(est)
+            if goal is None:
+                diag["unsupported:"+dominant]+=1;continue
+            pb=pbs.get((p["chart_key"],rate_key(rate)))
+            tail=min(1.,max(goal+q,logistic(logit(goal)+lq)))
+            # Do not remove a candidate just because the point target is below
+            # its PB. Proxy only limits the shortlist; all actual PB mass is
+            # computed from the complete candidate-specific distribution.
+            category=candidate_category(linked,pb,goal)
+            headroom=sum(max(0.,values[k]-prepared.before[k]) for k in SKILLS[1:])
+            diag["supported:"+category]+=1
+            rank=(-int(pb is None or f32(tail)>pb),-headroom,-tail,-goal,-est["maps"],p["chart_id"],rate)
+            bucket=buckets[category]
+            bucket.append({"chart":p,"estimate":est,"goal":goal,"pb":pb,"category":category,"_rank":rank})
+            if len(bucket)>budget*4:
+                bucket.sort(key=lambda x:x["_rank"]);del bucket[budget*2:]
+    return balanced_shortlist(buckets,budget),diag
+
+def pb_mass(dist,pb):
+    if pb is None:return None
+    return math.fsum(w for v,w in dist if f32(v)>pb)
+
+def choose_refinement(entries,mode,level):
+    """Fixed heuristic, no assertion that omitted candidates cannot win."""
+    previous=str(level)
+    ranked=sorted((x for x in entries if previous in x["models"][mode]["levels"]),
+                  key=lambda x:(-x["models"][mode]["levels"][previous]["expected_gain"],x["chart"]["chart_id"],x["chart"]["analysis_rate"]))
+    if not ranked:return []
+    count=max(1,(len(ranked)+1)//2) if level==5 else min(3,len(ranked))
+    threshold=ranked[count-1]["models"][mode]["levels"][previous]["expected_gain"]
+    selected=ranked[:count]
+    # Refine up to a bounded extra quota near the selection boundary or
+    # when a PB threshold is inside the central accuracy interval.
+    for x in ranked[count:]:
+        m=x["models"][mode];g=m["levels"][previous]["expected_gain"];pb=x["pb"]
+        if threshold-g<=.003 or pb is not None and m["p10"]<=pb<=m["p90"]:
+            selected.append(x)
+        if len(selected)>=count+max(1,count//2):break
+    return selected
+
+def run_level(service,root,grids,prepared,entry,mode,n,cache,checks):
+    m=entry["models"][mode];points=scenario_points(m["distribution"],n);pb=entry["pb"]
+    goals=sorted({f32(p["accuracy"]) for p in points if pb is None or f32(p["accuracy"])>pb})
+    if any(g<=f32(.8) for g in goals):raise ValueError("Sampled improving goal outside native gain domain")
+    ident=(entry["chart"]["chart_id"],rate_key(entry["chart"]["analysis_rate"]))
+    t=perf_counter()
+    if ident not in cache:
+        item,v=grids[ident[0]]
+        base,check=prepare_group(root,item,v,[(entry["chart"],.93)],session=True)
+        cache[ident]=(base[0]["rows"],check,{})
+        checks.append(check)
+    rows,check,projected=cache[ident];check()
+    missing=[g for g in goals if g not in projected]
+    if missing:
+        commands=commands_for(rows,[{"command":"ssr","rate":entry["chart"]["analysis_rate"],"goals":missing}])
+        answers=run_commands(service,commands)[0]["rows"]
+        for g,row in zip(missing,answers):
+            p,_=cached_counterfactual(prepared,entry["chart"],g,row["values"],enabled=True)
+            if p["status"]!="projected":raise ValueError("Unexpected native PB result")
+            projected[g]={"gain":p["delta"]["Overall"],"effective_goal":row["effective_goal"],"selected":p["selected"]}
+    check()
+    result=aggregate(points,[projected[f32(p["accuracy"])] if f32(p["accuracy"]) in projected else
+                      {"gain":0.,"effective_goal":None,"selected":False} for p in points])
+    result.update(new_engine_goals=len(missing),reused_goals=len(goals)-len(missing),elapsed_seconds=perf_counter()-t)
+    m["levels"][str(n)]=result
+
+def support_diagnostics(history):
+    from .native_mina_probability_backtest import split_first
+    from tracker.desktop_insights import model_rate,estimate_personal
+    out=[]
+    for a,b in ((.6,.7),(.7,.8),(.8,1.)):
+        train,test,_=split_first(history,a,b);model=build_personal_model(train)["native"];counts=Counter()
+        for p in test:
+            skill=p.get("dominant") or "unknown"
+            if target(hybrid(model,p)) is not None:counts[skill+":supported"]+=1;continue
+            pool=model.get(skill,{})
+            cells=pool.get("by_rate",{}).get(model_rate(p["rate"]),[])
+            reason="no_rate_cells" if not cells else "no_supported_difficulty"
+            if skill in model and estimate_personal(pool,p["msds"][skill],p["rate"]) is not None:reason="target_gate"
+            counts[skill+":"+reason]+=1
+        out.append({"window":[a,b],"counts":dict(counts)})
+    return out
+
+def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55):
+    start=perf_counter()
+    config,root,engine,sha=lib.config_root(dbpath);token=installed_token(root);native=cache_metadata(root)
+    scores,prepared,proof,path,token=prepare_baseline(db,root,config,native=native,inventory_token=token,
+        session_key=(str(Path(dbpath).resolve()),sha))
+    excluded,coverage_hash=exclusions(db,root,path,proof["profile_sha256"],scores,coverage)
+    snap={};use_live=a.get("gain_geometry","auto")=="auto"
+    grids,inventory,equivalent,grid_diag=current_grids(dbpath,root,config,sha,native=native,session=True,snapshot=snap,use_live_geometry=use_live)
+    history=[p for p in personal_rows(db,grids,scores) if p["score_key"] not in excluded]
+    cutoff=max(t for p in history if (t:=timestamp(p.get("date_time"))) is not None)+timedelta(microseconds=1)
+    cal,inner=calibration(history,cutoff)
+    if not support(cal,50,30):raise ValueError("Insufficient probability calibration")
+    model=build_personal_model(history)["native"]
+    entries,diag=shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]))
+    for e in entries:
+        e.pop("_rank");e["models"]={}
+        for mode in modes:
+            dist,info=forecast(e["goal"],dict(e["chart"],rate=e["chart"]["analysis_rate"]),cal,cutoff,mode)
+            e["models"][mode]={"distribution":dist,"p10":quantile(dist,.1),"p90":quantile(dist,.9),"pb_mass":pb_mass(dist,e["pb"]),
+                "unsupported_mass":math.fsum(w for v,w in dist if f32(v)<=f32(.8) and (e["pb"] is None or f32(v)>e["pb"])),
+                "support":info,"levels":{},"errors":{}}
+    checks=[];cache={};truncated=False;stage_times={}
+    with NativeMinaService(dbpath,config,engine=engine,timeout=12,evict=True) as service:
+        def stage(mode,n,pool):
+            nonlocal truncated
+            t=perf_counter()
+            for e in pool:
+                if perf_counter()-start>=seconds:
+                    truncated=True;break
+                m=e["models"][mode]
+                if str(n) in m["levels"]:continue
+                try:run_level(service,root,grids,prepared,e,mode,n,cache,checks)
+                except ValueError as exc:
+                    if "outside native gain domain" not in str(exc):raise
+                    m["errors"][str(n)]=str(exc)
+            stage_times[mode+":"+str(n)]=stage_times.get(mode+":"+str(n),0.)+perf_counter()-t
+        for mode in modes:
+            if depth=="adaptive":
+                stage(mode,5,entries);stage(mode,9,choose_refinement(entries,mode,5));stage(mode,19,choose_refinement(entries,mode,9))
+            else:stage(mode,{"quick":5,"balanced":9,"deep":19}[depth],entries)
+            for e in entries:
+                m=e["models"][mode]
+                # A later failed refinement must not silently revert to a
+                # coarser apparently successful estimate.
+                m["adaptive_level"]=max(map(int,m["levels"]),default=0) if not m["errors"] else 0
+            if reference:stage(mode,19,entries)
+        service._check()
+    for check in checks:check()
+    verify_primary_records(snap["path"],snap["ns"],snap["primary"],snap["token"])
+    if overlay.load(dbpath,root,config,sha)!=snap["recovered"] or use_live and live.load(dbpath,root,config,sha)!=snap["live"]:raise ValueError("Geometry overlay changed")
+    for cid in {e["chart"]["chart_id"] for e in entries}|{cid for members in equivalent.values() for cid in members}:
+        item,v=grids[cid];source=local_simfile(root,item[0])
+        if source is None or not lib.valid_result(root,source,item,v,strict=True):raise ValueError("Candidate source changed")
+    for x in excluded.values():
+        if file_hash(Path(x["source_identity"]["source"]))!=x["source_identity"]["source_sha256"]:raise ValueError("Excluded execution source changed")
+    if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token or file_hash(coverage)!=coverage_hash:raise ValueError("Profile, inventory or coverage changed")
+    rankings={};comparison={}
+    for mode in modes:
+        valid=[e for e in entries if e["models"][mode]["adaptive_level"] and not e["models"][mode]["errors"]]
+        def value(e,ref=False):
+            m=e["models"][mode];return m["levels"]["19" if ref else str(m["adaptive_level"])]["expected_gain"]
+        def identity(e):return [e["chart"]["chart_id"],e["chart"]["analysis_rate"]]
+        ordered=sorted(valid,key=lambda e:(-value(e),identity(e)))
+        rankings[mode]=[identity(e) for e in ordered]
+        paired=[e for e in valid if "19" in e["models"][mode]["levels"]]
+        ref_order=sorted(paired,key=lambda e:(-value(e,True),identity(e)))
+        approx_order=sorted(paired,key=lambda e:(-value(e),identity(e)))
+        errors=[abs(value(e)-value(e,True)) for e in paired]
+        comparison[mode]={"paired":len(paired),"mean_abs_error_vs_19":mean(errors) if errors else None,
+            "max_abs_error_vs_19":max(errors) if errors else None,
+            "top5_overlap_vs_19":len({tuple(identity(e)) for e in ref_order[:5]}&{tuple(identity(e)) for e in approx_order[:5]}),
+            "adaptive_levels":dict(Counter(e["models"][mode]["adaptive_level"] for e in valid))}
+    return {"kind":POLICY,"passed":any(rankings.values()),"production_rating_changed":False,"model_changed":False,
+        "profile_sha256":proof["profile_sha256"],"engine_sha256":sha,"coverage_sha256":coverage_hash,
+        "profile_guid":metadata(db,"profile").get("avatar_guid"),"created_utc":datetime.now(timezone.utc).isoformat(),
+        "history_cutoff":cutoff.isoformat(),"prior_score_keys":sorted(s["score_key"] for s in scores),
+        "baseline":prepared.before,"baseline_proof":proof,"grid_charts":len(grids),"inventory_charts":inventory,
+        "grid_diagnostics":grid_diag,"geometry_state":snap["live_state"],"modes":list(modes),"depth":depth,
+        "calibration_residuals":len(cal),"calibration_keys":len({r["chart_key"] for r in cal}),"inner":inner,
+        "excluded_execution_scores":list(excluded),"shortlist_diagnostics":dict(diag),"candidate_categories":dict(Counter(e["category"] for e in entries)),
+        "candidate_budget":budget,"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
+        "time_truncated":truncated,"elapsed_seconds":perf_counter()-start,
+        "support_diagnostics":support_diagnostics(history) if reference else None,
+        "notes":"Bounded proxy shortlist, not exhaustive. Conditional on eligible observed scores; PB mass is modeled strict threshold exceedance, not calibrated next-attempt success. Adaptive refinement is heuristic; 19 is not ground truth. Exact same goal reused only within candidate/rate; strict source checks retained."}
+
+def recommend_expected(dbpath,db,a):
+    mode=a.get("expected_distribution","logit");depth=a.get("expected_depth","adaptive")
+    coverage=coverage_path(dbpath)
+    if not coverage.is_file():raise ValueError("Expected Gain requires current execution coverage: "+str(coverage))
+    with exclusive(update_lock(dbpath)):
+        report=run_locked(dbpath,db,a,coverage,(mode,),depth,24 if a.get("gain_depth")!="deep" else 48)
+    items=[]
+    for e in report["candidates"]:
+        m=e["models"][mode];n=m["adaptive_level"]
+        if not n or m["errors"]:continue
+        v=m["levels"][str(n)]
+        if v["expected_gain"]<=0:continue
+        items.append({"chart":e["chart"],"difficulty":e["chart"]["msd"],"anchor":None,"delta":None,
+            "estimate":e["estimate"],"reason":"expected_gain","target_accuracy":e["goal"],"pb":None,
+            "rating_gain":v["expected_gain"],"rating_before":report["baseline"]["Overall"],
+            "rating_after":report["baseline"]["Overall"]+v["expected_gain"],"expected":{
+                "mode":mode,"scenarios":n,"p10":m["p10"],"p90":m["p90"],"pb_accuracy":e["pb"],"pb_mass":m["pb_mass"],
+                "positive_gain_mass":v["positive_gain_mass"],"negative_gain_mass":v["negative_gain_mass"],
+                "min_gain":v["min_sampled_gain"],"max_gain":v["max_sampled_gain"],"unsupported_mass":m["unsupported_mass"]}})
+    items.sort(key=lambda e:(-e["rating_gain"],e["chart"]["chart_id"],e["chart"]["analysis_rate"]))
+    return {"policy":POLICY,"items":items[a["offset"]:a["offset"]+a["limit"]],"total":len(items),"limit":a["limit"],"offset":a["offset"],
+        "anchor":None,"anchor_maps":0,"pool_maps":report["calibration_keys"],"as_of":report["history_cutoff"],
+        "reason":None if items else "No positive expected gain in the supported bounded shortlist.",
+        "cap":report["candidate_budget"],"capped":True,"requested_rates":list(range(a["min_rate"],a["max_rate"]+1,5)),
+        "available_rates":list(range(a["min_rate"],a["max_rate"]+1,5)) if report["grid_charts"] else [],
+        "gain_engine":"native527","gain_axis":"Overall","gain_baseline":report["baseline"]["Overall"],
+        "gain_saved":report["baseline_proof"]["saved"]["Overall"],"gain_baseline_proof":report["baseline_proof"],
+        "gain_grid_charts":report["grid_charts"],"gain_inventory_charts":report["inventory_charts"],
+        "gain_geometry_state":report["geometry_state"],"gain_grid_diagnostics":report["grid_diagnostics"],
+        "gain_candidates":sum(v for k,v in report["shortlist_diagnostics"].items() if k.startswith("supported:")),
+        "gain_evaluated":len(report["rankings"][mode]),"gain_skipped":len(report["candidates"])-len(report["rankings"][mode]),
+        "gain_truncated":True,"gain_elapsed_seconds":report["elapsed_seconds"],"gain_warning":report["notes"]+
+        (" Time budget reached." if report["time_truncated"] else ""),"gain_diagnostics":report["shortlist_diagnostics"]}
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for name in ("db","coverage","output"):p.add_argument("--"+name,type=Path,required=True)
+    p.add_argument("--budget",type=int,choices=(12,24,48),default=24)
+    p.add_argument("--played",choices=("all","played","unplayed"),default="all")
+    p.add_argument("--depth",choices=DEPTHS,default="adaptive")
+    p.add_argument("--mode",choices=(*MODES,"compare"),default="compare")
+    p.add_argument("--reference",action="store_true")
+    a=p.parse_args()
+    if a.output.exists():raise FileExistsError(a.output)
+    try:
+        options=recommend_options({"tab":"ssr_gain","mode":"native","pool":"Overall","min_rate":95,"max_rate":105,"played":a.played})
+        with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
+            db.execute("BEGIN")
+            r=run_locked(a.db,db,options,a.coverage,MODES if a.mode=="compare" else (a.mode,),a.depth,a.budget,reference=a.reference,seconds=240)
+    except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
+        r={"kind":POLICY,"passed":False,"reason":str(exc),"production_rating_changed":False}
+    write_new(a.output,json.dumps(r,indent=2,allow_nan=False).encode())
+    print(json.dumps({k:v for k,v in r.items() if k not in ("candidates","prior_score_keys")},indent=2))
+    return 0 if r["passed"] else 1
+if __name__=="__main__":raise SystemExit(main())

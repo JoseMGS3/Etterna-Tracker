@@ -48,10 +48,11 @@ jobs:
       - name: Native 527 C++ build prerequisites
         shell: pwsh
         run: |
-          $llvm = Join-Path $env:ProgramFiles "LLVM\\bin"
+          $llvm = Join-Path $env:ProgramFiles "LLVM\bin"
           if (!(Test-Path (Join-Path $llvm "libclang.dll"))) { choco install llvm --no-progress -y }
           if (!(Test-Path (Join-Path $llvm "libclang.dll"))) { throw "libclang.dll not found" }
           "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+      - run: cargo generate-lockfile --manifest-path native-engine/Cargo.toml
       - run: cargo build --release --locked --manifest-path native-engine/Cargo.toml
       - name: Test-only staged native runtime (never uploaded)
         shell: pwsh
