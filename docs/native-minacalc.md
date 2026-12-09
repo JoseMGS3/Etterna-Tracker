@@ -1502,3 +1502,4 @@ preflight for existing overlays: no write if timing binding is current,
 otherwise revalidate and require every prior record to survive. It does not
 identify the exact changed dependency from older aggregate hashes. Production
 runtime and notices remain gated.
+Independent point control requires an identical full grid fingerprint and profile. Partial-domain rows never display a full expected rating. The screening report includes candidate identity, MSD, native preliminary gain, and selection outcome.

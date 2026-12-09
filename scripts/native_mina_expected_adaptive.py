@@ -228,6 +228,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     excluded,coverage_hash=exclusions(db,root,path,proof["profile_sha256"],scores,coverage)
     snap={};use_live=a.get("gain_geometry","auto")=="auto"
     grids,inventory,equivalent,grid_diag=current_grids(dbpath,root,config,sha,native=native,session=True,snapshot=snap,use_live_geometry=use_live)
+    grid_fingerprint=digest(lib.encode(sorted((cid,v) for cid,(_,v) in grids.items()))) if reference else None
     history=[p for p in personal_rows(db,grids,scores) if p["score_key"] not in excluded]
     cutoff=max(t for p in history if (t:=timestamp(p.get("date_time"))) is not None)+timedelta(microseconds=1)
     cal_start=perf_counter()
@@ -366,11 +367,12 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         "profile_sha256":proof["profile_sha256"],"engine_sha256":sha,"coverage_sha256":coverage_hash,
         "profile_guid":metadata(db,"profile").get("avatar_guid"),"created_utc":datetime.now(timezone.utc).isoformat(),
         "history_cutoff":cutoff.isoformat(),"prior_score_keys":sorted(s["score_key"] for s in scores),
-        "baseline":prepared.before,"baseline_proof":proof,"grid_charts":len(grids),"inventory_charts":inventory,
+        "baseline":prepared.before,"baseline_proof":proof,"grid_charts":len(grids),"grid_fingerprint":grid_fingerprint,"inventory_charts":inventory,
         "grid_diagnostics":grid_diag,"geometry_state":snap["live_state"],"modes":list(modes),"depth":depth,
         "calibration_cache_hit":cal_hit,"calibration_seconds":cal_seconds,"calibration_residuals":len(cal),"calibration_keys":len({r["chart_key"] for r in cal}),"inner":inner,
         "excluded_execution_scores":list(excluded),"shortlist_diagnostics":dict(diag),"candidate_categories":dict(Counter(e["category"] for e in entries)),
-        "candidate_budget":budget,"preliminary_budget":budget*2,"preliminary_counts":dict(screen_counts),"preliminary_evaluated":len(screened),"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
+        "candidate_budget":budget,"preliminary_budget":budget*2,"preliminary_counts":dict(screen_counts),"preliminary_evaluated":len(screened),
+        "preliminary_rows":[{"chart_id":e["chart"]["chart_id"],"chart_key":e["chart"]["chart_key"],"rate":e["chart"]["analysis_rate"],"category":e["category"],"msd":e["chart"]["msd"],"gain":e["preliminary"]["expected_gain"],"selected_for_full":e in entries} for e in screened],"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
         "time_truncated":truncated,"elapsed_seconds":perf_counter()-start,
         "support_diagnostics":support_report,"cross_model_reference":cross_model,"fixed_scenario_comparison":fixed_comparison,"discovery":discovery,"frozen":frozen,
         "notes":"Rating-first bounded shortlist with optimistic native screening, not exhaustive. Expected gain is conditional on eligible observed scores; where unresolved domain mass exists the ranking uses only its known weighted contribution, not a full expectation. PB exceedance is not calibrated next-attempt success. Adaptive and preliminary selection are heuristics; 19 is not ground truth."}
@@ -390,7 +392,7 @@ def recommend_expected(dbpath,db,a):
         items.append({"chart":e["chart"],"difficulty":e["chart"]["msd"],"anchor":None,"delta":None,
             "estimate":e["estimate"],"reason":"expected_gain","target_accuracy":e["goal"],"pb":None,
             "rating_gain":v["expected_gain"],"rating_before":report["baseline"]["Overall"],
-            "rating_after":report["baseline"]["Overall"]+v["expected_gain"],"expected":{
+            "rating_after":report["baseline"]["Overall"]+v["expected_gain"] if v["complete_domain"] else None,"expected":{
                 "mode":mode,"scenarios":n,"p10":m["p10"],"p90":m["p90"],"pb_accuracy":e["pb"],"pb_mass":m["pb_mass"],
                 "positive_gain_mass":v["positive_gain_mass"],"negative_gain_mass":v["negative_gain_mass"],
                 "min_gain":v["min_sampled_gain"],"max_gain":v["max_sampled_gain"],"unsupported_mass":m["unsupported_mass"]}})
@@ -428,17 +430,17 @@ def main():
             db.execute("BEGIN")
             r=run_locked(a.db,db,options,a.coverage,MODES if a.mode=="compare" else (a.mode,),a.depth,a.budget,reference=a.reference,seconds=240,freeze=True)
         if a.point_control:
-            if a.budget<24:raise ValueError("Point control needs at least 24 candidates")
+            if a.budget<24 or not a.reference:raise ValueError("Point control needs --reference and at least 24 candidates")
             from .native_mina_desktop_gain import recommend
             with readonly(a.db,check=True) as db:
                 db.execute("BEGIN")
                 point=recommend(a.db,db,dict(options,limit=100,offset=0),candidate_budget=a.budget,multichart=True,impact_v3=True,use_live_geometry=True,audit_grids=True)
-            if point.get("gain_blocked") or point.get("gain_baseline_proof",{}).get("profile_sha256")!=r["profile_sha256"] or point.get("gain_grid_charts")!=r["grid_charts"]:
+            if point.get("gain_blocked") or point.get("gain_baseline_proof",{}).get("profile_sha256")!=r["profile_sha256"] or point.get("gain_grid_charts")!=r["grid_charts"] or point.get("gain_grid_fingerprint")!=r["grid_fingerprint"]:
                 raise ValueError("Point control unavailable or profile/grid count changed")
             r["point_control"]={"final_candidate_budget":a.budget,"evaluated":point.get("gain_evaluated"),"skipped":point.get("gain_skipped"),
                 "elapsed_seconds":point.get("gain_elapsed_seconds"),"items":point["items"],
                 "grid_fingerprint":point.get("gain_grid_fingerprint"),
-                "scope":"Same final candidate budget, different shortlist and total native work; not equal computation or realized gain"}
+                "scope":"Same final candidate budget, different shortlist, history exclusion policy and total native work; not equal computation or realized gain"}
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
         r={"kind":POLICY,"passed":False,"reason":str(exc),"production_rating_changed":False}
     write_new(a.output,json.dumps(r,indent=2,allow_nan=False).encode())
