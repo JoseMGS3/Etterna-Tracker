@@ -103,3 +103,22 @@ class PerfTests(unittest.TestCase):
         for prep in (None,prepared):
             with self.assertRaisesRegex(NotImplementedError,"Ambiguous top-two"):
                 counterfactual(scores,variants[0],"X1",1.2,.98,{k:25. for k in SKILLS},variants=variants,prepared=prep)
+
+    def test_prepared_aggregation_matches_reference_exactly(self):
+        from functools import lru_cache
+        from random import Random
+        from scripts.native_mina_perf import _aggregate_prepared,_rating_term
+        from scripts.native_mina_rating import aggregate_skill
+        rng=Random(527)
+        term=lru_cache(maxsize=32768)(_rating_term)
+        vectors=[[],[0.],[100.],[25.]*300,[0.,.00001,20.,20.,100.],
+                 [f32(rng.uniform(0,40)) for _ in range(3622)]]
+        for _ in range(80):
+            vectors.append([rng.choice([0.,18.,25.,30.,40.,f32(rng.uniform(0,100))])
+                            for _ in range(rng.randrange(1,160))])
+        for values in vectors:
+            v=tuple(sorted(map(f32,values)))
+            self.assertEqual(aggregate_skill(values),_aggregate_prepared(v,term))
+        self.assertGreater(term.cache_info().hits,0)
+        for v in ((-1.,),(101.,),(float("nan"),)):
+            with self.assertRaises(ValueError):_aggregate_prepared(v,term)
