@@ -1407,3 +1407,12 @@ proven. Interior omissions remain unresolved; no official score is changed.
 Rows not examined are explicitly labeled, not assumed complete. The desktop
 shows this evidence on discrepant replays. Sensitivity retains the original
 81-point slider, adds local 0.05 ms refinement and exact median if in bounds.
+
+Probability v2 revalidates terminal-suffix exclusion evidence from a full
+current execution audit, including profile, replay hash, saved counts and
+current geometry. Exclusions affect only experimental history, not rating
+or v3 production. The paired backtest compares unconditional historical
+accuracy, global residuals, skill shrinkage, local MSD/rate shrinkage,
+180-day half-life recency, combined local/recency, and logit residuals.
+Sparse local support falls back to global/recency. Report CRPS, Brier,
+interval coverage and grouped diagnostics; no automatic winner promotion.
