@@ -1,12 +1,30 @@
 """Read-only legacy SM recovery candidate; never edit a source or admit a grid."""
 import re
+import math
 from pathlib import Path
 from .native_mina_normalizer import sm_ssc,MAX_BYTES,MAX_ROWS,sub
 
 DISPLAY_TAGS={"TITLE","SUBTITLE","ARTIST","TITLETRANSLIT","SUBTITLETRANSLIT","ARTISTTRANSLIT","CREDIT","GENRE"}
-MEDIA_TAGS={"MUSIC","BANNER","BACKGROUND"} # Geometry only: never resolve or open repaired paths.
+MEDIA_TAGS={"MUSIC","BANNER","BACKGROUND","LYRICSPATH"} # Geometry only: never resolve or open repaired paths.
 TAG=re.compile(r"#([A-Za-z0-9_]+)\s*:\s*(.*?);",re.S)
 BAD=re.compile(r"[\udc80-\udcff]")
+
+def repair_bgchanges(value):
+    # Only the first filename of a conventional beat=file=... record
+    # may be repaired. Do not alter beat, rate, flags, effect or delimiters.
+    if any(c in value for c in ("#","\\","//")):raise ValueError("Ambiguous BGCHANGES")
+    entries=value.split(",");out=[]
+    for entry in entries:
+        if not BAD.search(entry):out.append(entry);continue
+        fields=entry.split("=")
+        if not 2<=len(fields)<=11 or not BAD.search(fields[1]) or any(BAD.search(x) for i,x in enumerate(fields) if i!=1):
+            raise ValueError("Invalid UTF-8 outside BGCHANGES filename")
+        try:beat=float(fields[0])
+        except ValueError as exc:raise ValueError("Invalid BGCHANGES beat") from exc
+        if not math.isfinite(beat) or not fields[1].strip():raise ValueError("Invalid BGCHANGES filename record")
+        fields[1]=BAD.sub("\ufffd",fields[1]);out.append("=".join(fields))
+    return ",".join(out)
+
 
 def safe_sm_text(raw):
     text=raw.decode("utf-8-sig",errors="surrogateescape")
@@ -16,6 +34,8 @@ def safe_sm_text(raw):
     def replace(m):
         k,v=m.group(1).upper(),m.group(2)
         if not BAD.search(v):return m.group(0)
+        if k=="BGCHANGES":
+            return m.group(0)[:m.start(2)-m.start()]+repair_bgchanges(v)+";"
         if k not in DISPLAY_TAGS | MEDIA_TAGS or any(c in v for c in ("#","\\","//")):
             raise ValueError("Invalid UTF-8 in structural or ambiguous SM tag: "+k)
         return m.group(0)[:m.start(2)-m.start()]+BAD.sub("\ufffd",v)+";"

@@ -46,6 +46,9 @@ def evaluate(rows,start=.8,end=1.):
         skill=p.get("dominant");actual=p["wife"]
         e1=estimate_personal(model["Overall"],p["msds"]["Overall"],p["rate"])
         e2=estimate_personal(model[skill],p["msds"][skill],p["rate"]) if skill in model else None
+        # The production candidate first applies the individual target gate.
+        e1=e1 if target(e1) is not None else None
+        e2=e2 if target(e2) is not None else None
         estimates=[e1,e2,blend(e1,e2)]
         # Match the candidate's actual target cap/floor and >80% support gate.
         goals=[target(e) for e in estimates]

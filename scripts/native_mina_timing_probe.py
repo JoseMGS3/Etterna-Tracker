@@ -16,7 +16,9 @@ from tracker.desktop_charts import LibraryResolver,local_simfile
 from tracker.charts import build_index,normalize as select_variant
 from tracker.chart_variant import variant_key
 from . import native_mina_library as lib
-from .native_mina_cache_timing import cache_timing
+from .native_mina_timing_provider import prepare as prepare_native_timing
+from .native_mina_export import f32
+from .native_mina_audit import SKILLS
 from .native_mina_desktop_gain import installed_token
 from .native_mina_normalizer_audit import ordinal
 from .native_mina_export import write_new
@@ -36,7 +38,7 @@ def stratified(groups,limit):
         queues=remaining
     return selected
 
-def run(db,mismatch_limit,osu_limit):
+def run(db,mismatch_limit,osu_limit,*,native_only=False):
     started=time.monotonic()
     with exclusive(update_lock(db)):
         config,root,engine,sha=lib.config_root(db)
@@ -82,18 +84,28 @@ def run(db,mismatch_limit,osu_limit):
                         if variant["file_sha256"]!=source_sha:raise ValueError("Variant source changed")
                         idx=variant["chart_index"]
                     row["variant_key"]=variant_key(source_sha,idx)
-                    for mode in (("simfile","native_cache") if kind=="mismatch" else ("native_cache",)):
+                    for mode in (("simfile","native_cache") if kind=="mismatch" and not native_only else ("native_cache",)):
                         try:
-                            timing=cache_timing(root,source,key,resolver) if mode=="native_cache" else None
-                            n=lib.normalize(source,idx,timing_override=timing,use_lifts=False,emulate_cache=False)
+                            if mode=="native_cache":
+                                n,evidence,verify=prepare_native_timing(root,rel,key,row["variant_key"])
+                                if evidence["source_digest"]!=proof:raise ValueError("Source snapshot differs")
+                            else:
+                                n=lib.normalize(source,idx,use_lifts=False,emulate_cache=False)
+                                evidence=None;verify=None
                         except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as exc:
                             row["modes"][mode]={"reason":str(exc)[:250]};summary[kind+":"+mode+":normalization_failed"]+=1;continue
                         if lib.source_snapshot(root,source,strict=True)[:2]!=(tokens,proof):raise ValueError("Source changed during normalization")
                         # Engine failures are fatal; they are not chart incompatibility.
                         result=service.calculate_rows(n["rows"],[{"command":"msd","rates":lib.GRID}])
                         if lib.source_snapshot(root,source,strict=True)[:2]!=(tokens,proof):raise ValueError("Source changed during calculation")
+                        if verify is not None:verify()
                         grid=lib.grid_payload(result,raw)
                         row["modes"][mode]={k:grid[k] for k in ("comparison","max_abs_error","rows_sha256","row_count")}
+                        if native_only:
+                            reference=lib.parse_msd_grid(raw)
+                            row["msd_reference_grid"]=[dict(zip(SKILLS,map(f32,r))) for r in reference] if reference is not None else None
+                            row["modes"][mode].update(geometry_evidence=evidence,computed_msd_grid=grid["grid"],
+                                                     computed_full_msd_grid=grid["full_grid"])
                         summary[kind+":"+mode+":"+grid["comparison"]]+=1
                 except (OSError,KeyError,IndexError,NotImplementedError) as exc:
                     row["reason"]=str(exc)[:250];summary[kind+":source_failed"]+=1
@@ -103,16 +115,17 @@ def run(db,mismatch_limit,osu_limit):
     return {"kind":"native527_timing_probe_v1","passed":True,"production_rating_changed":False,
             "library_cache_changed":False,"engine_cache_changed":False,"engine_sha256":sha,"namespace":ns,
             "mismatch_population":sum(map(len,mismatches.values())),"osu_failure_population":sum(map(len,failed.values())),
-            "selected":len(sample),"summary":dict(summary),"rows":output,
+            "selected":len(sample),"summary":dict(summary),"rows":output,"native_only":native_only,
             "elapsed_seconds":time.monotonic()-started,"live_parity_proven":False}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--db",type=Path,required=True)
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--mismatches",type=int,default=24);p.add_argument("--osu-failures",type=int,default=16)
+    p.add_argument("--native-only",action="store_true",help="Fixed cache timing policy, independent MSD reference and geometry evidence")
     a=p.parse_args()
     if not 0<=a.mismatches<=465 or not 0<=a.osu_failures<=239 or not (a.mismatches or a.osu_failures):p.error("Invalid sample limits")
-    try:report=run(a.db,a.mismatches,a.osu_failures)
+    try:report=run(a.db,a.mismatches,a.osu_failures,native_only=a.native_only)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,sqlite3.Error,NotImplementedError) as exc:
         report={"kind":"native527_timing_probe_v1","passed":False,"reason":str(exc),"production_rating_changed":False}
     write_new(a.output,json.dumps(report,indent=2,allow_nan=False).encode())

@@ -27,3 +27,11 @@ class LegacySMTests(unittest.TestCase):
         self.assertEqual(safe_sm_text(b"#BACKGROUND:ni\xf1o.png;#BPMS:0=120;"),
                          "#BACKGROUND:ni\ufffdo.png;#BPMS:0=120;")
         with self.assertRaises(ValueError):safe_sm_text(b"#BACKGROUND:foo#\xff.png;")
+
+    def test_lyrics_and_bgchanges_filename_only(self):
+        self.assertEqual(safe_sm_text(b"#LYRICSPATH:caf\xe9.lrc;"),"#LYRICSPATH:caf\ufffd.lrc;")
+        self.assertEqual(safe_sm_text(b"#BGCHANGES:0=caf\xe9.png=1=0=0=0,4=foo.png=1;"),
+                         "#BGCHANGES:0=caf\ufffd.png=1=0=0=0,4=foo.png=1;")
+        for raw in (b"#BGCHANGES:\xff=foo.png=1;",b"#BGCHANGES:0=foo.png=\xff;",
+                    b"#BGCHANGES:0=foo#\xff.png=1;",b"#BGCHANGES:0=foo.png=1=0=0=0=\xff;"):
+            with self.subTest(raw=raw),self.assertRaises(ValueError):safe_sm_text(raw)

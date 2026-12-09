@@ -1190,3 +1190,15 @@ three windows (60–70%, 70–80%, 80–100%), removes held-out ChartKeys from
 training within each fold, and reports actual capped/rounded target errors
 and paired comparisons by dominant skill. Folds may overlap in ChartKeys;
 no pooled independent-sample or untouched validation claim.
+
+## 6O.8.4b/c/e — Fixed timing provider and remaining metadata
+
+LYRICSPATH follows the metadata path rules; BGCHANGES recovery is confined
+to the first filename field of conventional comma-separated entries with a
+finite beat and no ambiguous delimiters. New recovery code changes only the
+isolated overlay namespace: rerun --admit, never delete the main library.
+The fixed native-cache provider snapshots source and timing dependencies,
+verifies ordinal and optional supplied native rows, and can report separate
+reference and computed MSD grids via timing_probe --native-only.
+Neither MSD equality nor cache timing identity establishes historical cache
+origin. Native timing candidates remain diagnostic; no automatic promotion.
