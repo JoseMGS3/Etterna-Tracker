@@ -249,6 +249,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     scores,prepared,proof,path,token=prepare_baseline(db,root,config,native=native,inventory_token=token,
         session_key=(str(Path(dbpath).resolve()),sha))
     mark("baseline")
+    prepared_before=prepared.metrics()
     excluded,coverage_hash=exclusions(db,root,path,proof["profile_sha256"],scores,coverage)
     mark("execution_coverage")
     snap={};use_live=a.get("gain_geometry","auto")=="auto"
@@ -399,6 +400,9 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
             "created_local":datetime.now().isoformat(),"engine_sha256":sha,
             "scope":"local_wall_clock_and_full_xml_inventory_not_independent_timestamp"}
     if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token or file_hash(coverage)!=coverage_hash:raise ValueError("Profile or evidence changed during final report")
+    prepared_after=prepared.metrics()
+    prepared_metrics={k:prepared_after.get(k,0)-prepared_before.get(k,0) for k in ("axis_hits","axis_calculations","axis_seconds","term_hits","term_misses")}
+    prepared_metrics.update(term_entries=prepared_after["term_entries"],axis_memo_entries=prepared_after["axis_memo_entries"])
     mark("ranking_and_final_report")
     return {"kind":POLICY,"passed":any(rankings.values()),"production_rating_changed":False,"model_changed":False,
         "profile_sha256":proof["profile_sha256"],"engine_sha256":sha,"coverage_sha256":coverage_hash,
@@ -411,7 +415,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         "candidate_budget":budget,"preliminary_budget":budget*2,"preliminary_counts":dict(screen_counts),"preliminary_evaluated":len(screened),
         "preliminary_rows":[{"chart_id":e["chart"]["chart_id"],"chart_key":e["chart"]["chart_key"],"rate":e["chart"]["analysis_rate"],"category":e["category"],"msd":e["chart"]["msd"],"gain":e["preliminary"]["expected_gain"],"selected_for_full":e in entries} for e in screened],"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
         "time_truncated":truncated,"elapsed_seconds":perf_counter()-start,
-        "phase_seconds":phases,"projection_metrics":dict(metrics),"engine_cache_metrics":engine_stats,
+        "phase_seconds":phases,"projection_metrics":dict(metrics),"engine_cache_metrics":engine_stats,"prepared_metrics":prepared_metrics,
         "support_diagnostics":support_report,"cross_model_reference":cross_model,"fixed_scenario_comparison":fixed_comparison,"discovery":discovery,"frozen":frozen,
         "notes":"Rating-first bounded shortlist with optimistic native screening, not exhaustive. Expected gain is conditional on eligible observed scores; where unresolved domain mass exists the ranking uses only its known weighted contribution, not a full expectation. PB exceedance is not calibrated next-attempt success. Adaptive and preliminary selection are heuristics; 19 is not ground truth."}
 
@@ -451,6 +455,7 @@ def recommend_expected(dbpath,db,a):
         (" Time budget reached." if report["time_truncated"] else ""),"gain_diagnostics":{**report["shortlist_diagnostics"],
             **{"seconds:"+k:round(v,6) for k,v in report["phase_seconds"].items()},
             **{"projection:"+k:round(v,6) for k,v in report["projection_metrics"].items()},
+            **{"prepared:"+k:round(v,6) for k,v in report["prepared_metrics"].items()},
             **{"engine_cache:"+k:round(v,6) for k,v in (report["engine_cache_metrics"] or {}).items()},
             "baseline_session_hit":int(report["baseline_proof"].get("session_hit",False)),
             "calibration_session_hit":int(report["calibration_cache_hit"])}}
@@ -471,6 +476,7 @@ def benchmark_summary(report):
     return {"passed":report["passed"],"time_truncated":report["time_truncated"],
         "elapsed_seconds":report["elapsed_seconds"],"phase_seconds":report["phase_seconds"],
         "projection_metrics":report["projection_metrics"],"engine_cache_metrics":report["engine_cache_metrics"],
+        "prepared_metrics":report.get("prepared_metrics",{}),
         "calibration_cache_hit":report["calibration_cache_hit"],
         "baseline_session_hit":report["baseline_proof"].get("session_hit",False),
         "output_sha256":digest(lib.encode([report["rankings"],outputs]))}
