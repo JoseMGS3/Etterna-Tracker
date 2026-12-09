@@ -51,7 +51,7 @@ def reuse_or_rebind(root,item,cases,exported,resolver,sha,binding,prior):
     if live.timing_binding(root)!=binding:raise ValueError("Timing binding changed")
     return dict(prior,timing_binding=binding,stat_digest=tokens),"rebound_same_rows"
 
-def audit(db,folder,*,admit=False):
+def audit(db,folder,*,admit=False,recover_if_stale=False):
     with exclusive(update_lock(db)):
         config,root,engine,sha=lib.config_root(db)
         binding=timing_binding(root);rows=lib.legacy.inventory(root);keys=Counter(i[2] for i in rows.values())
@@ -74,6 +74,15 @@ def audit(db,folder,*,admit=False):
             with closing(lib.open_db(overlay_path)) as conn:
                 conn.execute("BEGIN");old=lib.load(conn,ns)
         if len(old)>lib.MAX_CHARTS:raise ValueError("Existing overlay exceeds bound")
+        stale=sum(not live.valid_record(v,sha,binding) for v in old.values())
+        prior_bindings=sorted({v.get("timing_binding") or "" for v in old.values()})
+        if recover_if_stale:
+            if not old:raise ValueError("Automatic recovery requires previously admitted records")
+            if not stale:
+                return {"kind":"native527_live_geometry_revalidation_v1","passed":True,"recovery":"binding_current_no_write",
+                        "prior_records":len(old),"stale_records":0,"admitted":0,"production_rating_changed":False,
+                        "notes":"Binding check only; normal gain source validation still required."}
+            admit=True
         accepted={};out=[];resolver=LibraryResolver(root)
         with NativeMinaService(db,dict(config,mina527_cache=False),engine=engine,timeout=30) as service:
             for cid,cases in groups.items():
@@ -100,6 +109,7 @@ def audit(db,folder,*,admit=False):
         if admit and set(old)-set(accepted):raise ValueError("Not all previously admitted records revalidated; refusing partial replacement")
         count=publish(db,root,config,sha,accepted) if admit and accepted else 0
     return {"kind":"native527_live_geometry_revalidation_v1","verification_counts":dict(Counter(r.get("verification","blocked") for r in out)),"passed":bool(accepted),"production_rating_changed":False,
+            "prior_records":len(old),"stale_records":stale,"prior_bindings":prior_bindings,"current_binding":binding,
             "selected":len(groups),"verified":len(accepted),"blocked":len(groups)-len(accepted),
             "admitted":count,"prior_or_fresh_exact_scenarios_per_verified_chart":len(SCENARIOS),
             "verified_msd_comparisons":dict(Counter(v["comparison"] for v in accepted.values())),"rows":out}
@@ -108,9 +118,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("db","folder","output"):p.add_argument("--"+k,type=Path,required=True)
     p.add_argument("--admit",action="store_true")
+    p.add_argument("--recover-if-stale",action="store_true",help="Opt-in preflight: rebind and publish only if all prior records survive")
     a=p.parse_args()
     if a.output.exists():raise FileExistsError(a.output)
-    try:report=audit(a.db,a.folder,admit=a.admit)
+    try:report=audit(a.db,a.folder,admit=a.admit,recover_if_stale=a.recover_if_stale)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError,sqlite3.Error) as exc:
         report={"kind":"native527_live_geometry_revalidation_v1","passed":False,"reason":str(exc),"production_rating_changed":False}
     write_new(a.output,json.dumps(report,indent=2,allow_nan=False).encode())

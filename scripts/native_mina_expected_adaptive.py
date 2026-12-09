@@ -207,6 +207,19 @@ def support_diagnostics(history):
         out.append({"window":[a,b],"counts":dict(counts)})
     return out
 
+_CALIBRATION_SESSION=None
+def calibration_session(history,cutoff):
+    global _CALIBRATION_SESSION
+    # Full model inputs, not just profile date. Exclusion evidence is
+    # independently revalidated before every use.
+    if _CALIBRATION_SESSION is not None and _CALIBRATION_SESSION[0]==history and _CALIBRATION_SESSION[1]==cutoff:
+        return (*_CALIBRATION_SESSION[2],True)
+    from copy import deepcopy
+    cal,inner=calibration(history,cutoff)
+    model=build_personal_model(history)["native"]
+    _CALIBRATION_SESSION=(deepcopy(history),cutoff,(cal,inner,model))
+    return cal,inner,model,False
+
 def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55,freeze=False):
     start=perf_counter()
     config,root,engine,sha=lib.config_root(dbpath);token=installed_token(root);native=cache_metadata(root)
@@ -217,9 +230,10 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     grids,inventory,equivalent,grid_diag=current_grids(dbpath,root,config,sha,native=native,session=True,snapshot=snap,use_live_geometry=use_live)
     history=[p for p in personal_rows(db,grids,scores) if p["score_key"] not in excluded]
     cutoff=max(t for p in history if (t:=timestamp(p.get("date_time"))) is not None)+timedelta(microseconds=1)
-    cal,inner=calibration(history,cutoff)
+    cal_start=perf_counter()
+    cal,inner,model,cal_hit=calibration_session(history,cutoff)
+    cal_seconds=perf_counter()-cal_start
     if not support(cal,50,30):raise ValueError("Insufficient probability calibration")
-    model=build_personal_model(history)["native"]
     entries,diag=shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget*2,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]))
     for e in entries:
         e["models"]={}
@@ -354,7 +368,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         "history_cutoff":cutoff.isoformat(),"prior_score_keys":sorted(s["score_key"] for s in scores),
         "baseline":prepared.before,"baseline_proof":proof,"grid_charts":len(grids),"inventory_charts":inventory,
         "grid_diagnostics":grid_diag,"geometry_state":snap["live_state"],"modes":list(modes),"depth":depth,
-        "calibration_residuals":len(cal),"calibration_keys":len({r["chart_key"] for r in cal}),"inner":inner,
+        "calibration_cache_hit":cal_hit,"calibration_seconds":cal_seconds,"calibration_residuals":len(cal),"calibration_keys":len({r["chart_key"] for r in cal}),"inner":inner,
         "excluded_execution_scores":list(excluded),"shortlist_diagnostics":dict(diag),"candidate_categories":dict(Counter(e["category"] for e in entries)),
         "candidate_budget":budget,"preliminary_budget":budget*2,"preliminary_counts":dict(screen_counts),"preliminary_evaluated":len(screened),"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
         "time_truncated":truncated,"elapsed_seconds":perf_counter()-start,
@@ -405,6 +419,7 @@ def main():
     p.add_argument("--depth",choices=DEPTHS,default="adaptive")
     p.add_argument("--mode",choices=(*MODES,"compare"),default="compare")
     p.add_argument("--reference",action="store_true")
+    p.add_argument("--point-control",action="store_true",help="Independent Impact v3 with the same final candidate budget")
     a=p.parse_args()
     if a.output.exists():raise FileExistsError(a.output)
     try:
@@ -412,6 +427,18 @@ def main():
         with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
             db.execute("BEGIN")
             r=run_locked(a.db,db,options,a.coverage,MODES if a.mode=="compare" else (a.mode,),a.depth,a.budget,reference=a.reference,seconds=240,freeze=True)
+        if a.point_control:
+            if a.budget<24:raise ValueError("Point control needs at least 24 candidates")
+            from .native_mina_desktop_gain import recommend
+            with readonly(a.db,check=True) as db:
+                db.execute("BEGIN")
+                point=recommend(a.db,db,dict(options,limit=100,offset=0),candidate_budget=a.budget,multichart=True,impact_v3=True,use_live_geometry=True,audit_grids=True)
+            if point.get("gain_blocked") or point.get("gain_baseline_proof",{}).get("profile_sha256")!=r["profile_sha256"] or point.get("gain_grid_charts")!=r["grid_charts"]:
+                raise ValueError("Point control unavailable or profile/grid count changed")
+            r["point_control"]={"final_candidate_budget":a.budget,"evaluated":point.get("gain_evaluated"),"skipped":point.get("gain_skipped"),
+                "elapsed_seconds":point.get("gain_elapsed_seconds"),"items":point["items"],
+                "grid_fingerprint":point.get("gain_grid_fingerprint"),
+                "scope":"Same final candidate budget, different shortlist and total native work; not equal computation or realized gain"}
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
         r={"kind":POLICY,"passed":False,"reason":str(exc),"production_rating_changed":False}
     write_new(a.output,json.dumps(r,indent=2,allow_nan=False).encode())

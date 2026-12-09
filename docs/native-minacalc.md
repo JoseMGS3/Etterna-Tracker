@@ -1490,3 +1490,15 @@ when the full expectation is unavailable. Conditional expectation and
 scenario weights remain visible in reports. Best-rate grouping only compares
 evaluated candidates. Revalidation refuses publication if any previously
 admitted chart failed revalidation, not just if its capture case is absent.
+
+The continuous estimator is an offline experiment using a 2.5 MSD local
+kernel, minimum six distinct ChartKeys, same dominant skill and rate band,
+and no extrapolation beyond observed local difficulty. Compare paired MAE
+and newly supported cells separately before considering adoption. Expected
+Gain caches calibration only when the complete historical model inputs match.
+--point-control compares independent Impact v3 with equal final candidate
+budget, not equal native command count. --recover-if-stale is an explicit
+preflight for existing overlays: no write if timing binding is current,
+otherwise revalidate and require every prior record to survive. It does not
+identify the exact changed dependency from older aggregate hashes. Production
+runtime and notices remain gated.
