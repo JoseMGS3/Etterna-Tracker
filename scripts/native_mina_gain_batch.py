@@ -57,8 +57,12 @@ def prepare_group(root,item,v,requests,*,session=False,metrics=None):
     rows,hit=geometry_rows(root,item,v,source,proof,index,native,session=session)
     if metrics is not None:metrics["prepare_normalization"]+=perf_counter()-start
     start=perf_counter()
-    commands=[commands_for(rows,[{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]}])[0]
-              for chart,target in requests]
+    specs=[{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]} for chart,target in requests]
+    try:commands=commands_for(rows,specs)
+    except ValueError:
+        # A group may exceed the transport budget even though each command
+        # is legal. Preserve original per-command checks in that case.
+        commands=[commands_for(rows,[spec])[0] for spec in specs]
     if digest(encode(commands[0]["rows"]))!=v["rows_sha256"] or len(rows)!=v["row_count"]:
         raise ValueError("SSR geometry differs from the analyzed MSD source")
     def check():
@@ -73,9 +77,14 @@ def prepare_group(root,item,v,requests,*,session=False,metrics=None):
     return commands,check
 
 def chunks(commands):
-    group=[];size=0
+    group=[];size=0;row_sizes={}
     for c in commands:
-        n=len(encode(c))+1
+        # Canonical JSON object length is the length of its non-row fields,
+        # plus the encoded row list and the eight bytes for comma/key/colon.
+        # commands_for shares validated rows within one group.
+        key=id(c["rows"])
+        if key not in row_sizes:row_sizes[key]=len(encode(c["rows"]))
+        n=len(encode({k:v for k,v in c.items() if k!="rows"}))+row_sizes[key]+8+1
         if group and (len(group)>=MAX_COMMANDS or size+n>MAX_BATCH_BYTES):
             yield group;group=[];size=0
         group.append(c);size+=n

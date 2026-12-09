@@ -1346,3 +1346,12 @@ head totals, not independently verified NoteData::WifeTotalScoreCalc;
 report error against SSRNormPercent and centered sensitivity, never write
 score or claim bit-identical native math. Compatible rows are not used
 by the exact-only training policy.
+
+DirectoryResolver is opt-in through --ab-resolver. It shares one canonical
+parent resolution and directory enumeration per request; exact names and
+regular non-reparse files only. Other paths use legacy resolution. Parent
+identity and containment are rechecked after the scan, and every normal
+source digest / strict selected-source check remains. No directory verdict
+persists across requests. Do not enable by default before local A/B parity.
+Group commands share validated rows and chunk sizing uses exact canonical
+JSON component lengths; the engine cache still computes full command keys.

@@ -301,13 +301,17 @@ def session_results(path,ns):
     return results,hit,after
 
 
-def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="incremental",snapshot=None,use_live_geometry=False):
+def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="incremental",snapshot=None,use_live_geometry=False,resolver_mode="legacy"):
     if scan_mode not in ("legacy","incremental"):raise ValueError("Invalid source scan mode")
     stages=Counter();stage=time.perf_counter()
     def finish(name):
         nonlocal stage
         now=time.perf_counter();stages[name]+=now-stage;stage=now
-    resolver=LibraryResolver(root)
+    if resolver_mode not in ("legacy","directory"):raise ValueError("Invalid path resolver mode")
+    if resolver_mode=="directory":
+        from .native_mina_directory_resolver import DirectoryResolver
+        resolver=DirectoryResolver(root)
+    else:resolver=LibraryResolver(root)
     source_paths={}
     rows=inventory_from_metadata(root,cache_metadata(root) if native is None else native,resolver,source_paths=source_paths)
     finish("inventory_path_resolution")
@@ -363,6 +367,9 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="
     finish("group_validation_total")
     primary_path=library.db_path(dbpath,root,config)
     dbtoken=verify_primary_records(primary_path,ns,primary,dbtoken)
+    if resolver_mode=="directory":
+        resolver.finish()
+        diag.update(resolver_fast_paths=resolver.fast_paths,resolver_fallback_paths=resolver.fallback_paths,resolver_directories=len(resolver.directories))
     finish("primary_final_verification")
     if snapshot is not None:snapshot.update(path=primary_path,ns=ns,primary=primary,token=dbtoken,recovered=recovered,live=live,live_state=live_state,scan_detail=dict(stages))
     if scan_mode=="incremental":scan.finish()
@@ -564,7 +571,7 @@ def cached_counterfactual(prepared,chart,target,values,*,enabled=True):
     if len(memo)>512:memo.popitem(last=False)
     return value,False
 
-def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,impact_v3=False,scan_mode="incremental",audit_grids=False,use_live_geometry=False,projection_memo=True,legacy_interpolation=False):
+def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,impact_v3=False,scan_mode="incremental",audit_grids=False,use_live_geometry=False,projection_memo=True,legacy_interpolation=False,resolver_mode="legacy"):
     if type(candidate_budget) is not int or not SSR_GAIN_LIMIT<=candidate_budget<=192:raise ValueError("Invalid experimental candidate budget")
     if impact_v3 and (impact_v2 or a["pool"]!="Overall"):raise ValueError("Invalid experimental hybrid request")
     start=time.monotonic();axis=a["pool"];rates=list(range(a["min_rate"],a["max_rate"]+1,5))
@@ -589,11 +596,12 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             mark("baseline")
             result.update(gain_baseline=prepared.before[axis],gain_saved=proof["saved"][axis],gain_baseline_proof=proof)
             snapshot={}
-            grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha,native=native,session=True,scan_mode=scan_mode,snapshot=snapshot,use_live_geometry=use_live_geometry)
+            grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha,native=native,session=True,scan_mode=scan_mode,snapshot=snapshot,use_live_geometry=use_live_geometry,resolver_mode=resolver_mode)
             result["gain_scan_mode"]=scan_mode
             result["gain_geometry_policy"]="live_verified" if use_live_geometry else "exact"
             result["gain_geometry_state"]=snapshot["live_state"]
             result["gain_scan_detail_seconds"]=snapshot.get("scan_detail",{})
+            result["gain_resolver_mode"]=resolver_mode
             result["gain_interpolation_mode"]="legacy" if legacy_interpolation else "planned"
             if audit_grids:
                 # The A/B audit verifies every admitted record, not just the
