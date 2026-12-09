@@ -1316,3 +1316,10 @@ Replay.cpp:455–463 writes the global offset preference at InputData save
 time (seconds), not independent proof of the setting at every input event.
 The song offset is replay timing data, not player bias. Historical visual
 delay is still unknown. Centered Wife3 remains descriptive only.
+
+SSR Gain reports scan substage timings for path resolution, primary records,
+overlays, duplicate verification and stat digests (nested group timings
+are not additive). Planned interpolation uses the same exact Float32
+operation order as the existing matrix; reference grids remain preferred.
+--ab-interpolation compares planned and legacy interpolation with identical
+admitted-grid fingerprints and recommendations. No source verdict is cached.

@@ -7,6 +7,7 @@ MSD agreement is a prerequisite, not independent SSR geometry proof.
 import argparse
 from collections import Counter,defaultdict,OrderedDict
 from copy import deepcopy
+from functools import lru_cache
 from contextlib import closing
 import json
 import math
@@ -34,7 +35,7 @@ from . import native_mina_legacy_overlay as overlay
 from .native_mina_gain_scan import SourceScan
 from .native_mina_accuracy_hybrid import blend,target as hybrid_target
 from . import native_mina_live_geometry as live_geometry
-from .native_mina_matrix import GRID,msd_interpolate
+from .native_mina_matrix import GRID,msd_interpolate,add,sub,mul
 
 POLICY="native527_saved_profile_candidate_v1"
 BASELINE_TOLERANCE=.0001
@@ -302,9 +303,14 @@ def session_results(path,ns):
 
 def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="incremental",snapshot=None,use_live_geometry=False):
     if scan_mode not in ("legacy","incremental"):raise ValueError("Invalid source scan mode")
+    stages=Counter();stage=time.perf_counter()
+    def finish(name):
+        nonlocal stage
+        now=time.perf_counter();stages[name]+=now-stage;stage=now
     resolver=LibraryResolver(root)
     source_paths={}
     rows=inventory_from_metadata(root,cache_metadata(root) if native is None else native,resolver,source_paths=source_paths)
+    finish("inventory_path_resolution")
     ns=library.namespace(root,sha)
     path=library.db_path(dbpath,root,config)
     if not path.is_file():raise ValueError("Run experimental MinaCalc 527 Library Analysis first")
@@ -312,22 +318,28 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="
     else:
         dbtoken=library_token(path);hit=False
         with closing(library.open_db(path)) as conn:results=library.load(conn,ns)
+    finish("primary_records")
     primary=results
     recovered=overlay.load(dbpath,root,config,sha)
     results={**recovered,**primary} if recovered else primary
+    finish("legacy_overlay")
     live=live_geometry.load(dbpath,root,config,sha) if use_live_geometry else {}
     live_state="disabled"
     if use_live_geometry:
         live_path,_=live_geometry.namespace(dbpath,root,config,sha)
         live_state="available" if live else "stale_or_empty" if live_path.exists() else "missing"
     if live:results={**results,**{cid:v for cid,v in live.items() if results.get(cid,{}).get("comparison")!="exact_cache_match"}}
+    finish("live_overlay")
     groups=defaultdict(list);out={};equivalent={};diag=Counter()
     if session:diag["session_records_hit"]=int(hit)
     source_tokens={};scan=SourceScan(root,session)
     for cid,item in rows.items():groups[item[2]].append((cid,item))
+    finish("group_inventory")
     for key,members in groups.items():
+        check_start=time.perf_counter()
         if len(members)>1:
             admitted=equivalent_grid_group(root,members,results)
+            stages["duplicate_checks"]+=time.perf_counter()-check_start
             if admitted:
                 out.update(admitted);equivalent[key]=tuple(sorted(admitted))
                 diag["equivalent_duplicate_groups"]+=1;diag["equivalent_duplicate_variants"]+=len(admitted)
@@ -337,17 +349,22 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="
         if not v or (v.get("comparison")!="exact_cache_match" and v.get("source_evidence")!=live_geometry.EVIDENCE):continue
         path=source_paths[cid]
         if path is None or v.get("inventory_identity")!=library.identity(item):continue
+        stages["single_identity_checks"]+=time.perf_counter()-check_start
         if path not in source_tokens:
+            source_start=time.perf_counter()
             try:
                 if scan_mode=="incremental":source_tokens[path]=scan.token(path)
                 else:
                     scan.checks+=1
                     source_tokens[path]=library.source_snapshot(root,path,strict=False)[0]
             except (OSError,ValueError,NotImplementedError):source_tokens[path]=None
+            finally:stages["source_stat_digest"]+=time.perf_counter()-source_start
         if source_tokens[path] is not None and source_tokens[path]==v.get("stat_digest"):out[cid]=(item,v)
+    finish("group_validation_total")
     primary_path=library.db_path(dbpath,root,config)
     dbtoken=verify_primary_records(primary_path,ns,primary,dbtoken)
-    if snapshot is not None:snapshot.update(path=primary_path,ns=ns,primary=primary,token=dbtoken,recovered=recovered,live=live,live_state=live_state)
+    finish("primary_final_verification")
+    if snapshot is not None:snapshot.update(path=primary_path,ns=ns,primary=primary,token=dbtoken,recovered=recovered,live=live,live_state=live_state,scan_detail=dict(stages))
     if scan_mode=="incremental":scan.finish()
     diag.update(source_stat_checks=scan.checks,source_digest_session_hits=scan.hits,resolver_checks=resolver.checks,resolver_hits=resolver.hits)
     diag["legacy_sm_admitted_variants"]=sum(v.get("source_evidence")==overlay.EVIDENCE for _,v in out.values())
@@ -355,9 +372,22 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="
     if not out:raise ValueError("No current unambiguous 527 grids with exact stored MSD match; run Library Analysis")
     return out,len(rows),equivalent,dict(diag)
 
-def grid_at(v,rate):
+@lru_cache(maxsize=256)
+def interpolation_plan(rate):
+    # Same Float32 operation order as native_mina_matrix.msd_interpolate.
+    r=mul(f32(rate),10.);i=int(r)-7;prop=f32(r-int(r))
+    if not 0<=i<len(GRID):raise ValueError("Outside MSD grid")
+    return i,prop
+
+def grid_at(v,rate,*,legacy=False):
     if not f32(.7)<=rate<=2:return None
-    return msd_interpolate(rate,dict(zip(GRID,v.get("reference_grid",v["grid"]))))
+    rows=v.get("reference_grid",v["grid"])
+    if legacy:return msd_interpolate(rate,dict(zip(GRID,rows)))
+    i,prop=interpolation_plan(rate)
+    low=rows[i]
+    if prop==0:return low
+    high=rows[i+1]
+    return {k:add(mul(prop,sub(high[k],low[k])),low[k]) for k in SKILLS}
 
 def personal_rows(db,grids,scores,*,published=None):
     by_score={s["score_key"]:s for s in scores}
@@ -534,7 +564,7 @@ def cached_counterfactual(prepared,chart,target,values,*,enabled=True):
     if len(memo)>512:memo.popitem(last=False)
     return value,False
 
-def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,impact_v3=False,scan_mode="incremental",audit_grids=False,use_live_geometry=False,projection_memo=True):
+def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,impact_v3=False,scan_mode="incremental",audit_grids=False,use_live_geometry=False,projection_memo=True,legacy_interpolation=False):
     if type(candidate_budget) is not int or not SSR_GAIN_LIMIT<=candidate_budget<=192:raise ValueError("Invalid experimental candidate budget")
     if impact_v3 and (impact_v2 or a["pool"]!="Overall"):raise ValueError("Invalid experimental hybrid request")
     start=time.monotonic();axis=a["pool"];rates=list(range(a["min_rate"],a["max_rate"]+1,5))
@@ -563,6 +593,8 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             result["gain_scan_mode"]=scan_mode
             result["gain_geometry_policy"]="live_verified" if use_live_geometry else "exact"
             result["gain_geometry_state"]=snapshot["live_state"]
+            result["gain_scan_detail_seconds"]=snapshot.get("scan_detail",{})
+            result["gain_interpolation_mode"]="legacy" if legacy_interpolation else "planned"
             if audit_grids:
                 # The A/B audit verifies every admitted record, not just the
                 # displayed recommendations. Exclude this work from timing.
@@ -583,21 +615,24 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             pb={(s["chart_key"],rate_key(s["rate"])):s["goal"] for s in scores if s["pb"]}
             library_rows,library_hit=session_library_rows(db,session_key)
             result["gain_library_session_hit"]=library_hit
+            query_terms=a["query"].casefold().split()
+            rate_specs=[(r/100,rate_key(r/100)) for r in rates]
             for chart,source,search,plays in library_rows:
                 if time.monotonic()-start>BUDGET_SECONDS:result["gain_truncated"]=True;break
                 g=grids.get(chart["chart_id"])
                 if not g or g[0][0]!=source:continue
                 linked=chart["chart_key"] in known
-                if any(q not in search for q in a["query"].casefold().split()) or a["played"]=="played" and not linked or a["played"]=="unplayed" and linked:continue
+                if any(q not in search for q in query_terms) or a["played"]=="played" and not linked or a["played"]=="unplayed" and linked:continue
                 # Identical geometry means identical candidate values for this
                 # key/rate. Preserve the first matching display variant after filters.
                 if chart["chart_key"] in equivalent:
                     if chart["chart_key"] in seen_equivalent:continue
                     seen_equivalent.add(chart["chart_key"])
-                for r in rates:
-                    values=grid_at(g[1],r/100)
-                    axes={k:values[k] for k in SKILLS[1:]};dominant=max(axes,key=axes.get) if max(axes.values())>0 else None
-                    c=dict(chart,msd=values["Overall"],msds=values,dominant=dominant,analysis_rate=r/100,
+                for rate,rkey in rate_specs:
+                    values=grid_at(g[1],rate,legacy=legacy_interpolation)
+                    dominant=max(SKILLS[1:],key=values.__getitem__)
+                    if values[dominant]<=0:dominant=None
+                    c=dict(chart,msd=values["Overall"],msds=values,dominant=dominant,analysis_rate=rate,
                         analysis=None,plays=plays,known_chart_key=linked,msd_engine="native527",msd_comparison=g[1]["comparison"],
                         msd_timing="stored_etterna_cache" if g[1].get("source_evidence")==live_geometry.EVIDENCE else library.TIMING,
                         ssr_geometry_timing=g[1]["timing"],msd_max_abs_error=g[1]["max_abs_error"],msd_source_evidence=g[1].get("source_evidence"))
@@ -605,7 +640,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                     if not candidate:
                         if impact_v2 or impact_v3:diagnostics["no_supported_skill_estimate"]+=1
                         continue
-                    if f32(candidate["target_accuracy"])<=pb.get((c["chart_key"],rate_key(r/100)),-math.inf):
+                    if f32(candidate["target_accuracy"])<=pb.get((c["chart_key"],rkey),-math.inf):
                         diagnostics["not_pb_improvement"]+=1;continue
                     if impact or impact_v2 or impact_v3:candidate["_rank"]=impact_rank(candidate,prepared.before,axis)
                     result["gain_candidates"]+=1;candidates.append((candidate,g))
