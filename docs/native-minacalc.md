@@ -1323,3 +1323,13 @@ are not additive). Planned interpolation uses the same exact Float32
 operation order as the existing matrix; reference grids remain preferred.
 --ab-interpolation compares planned and legacy interpolation with identical
 admitted-grid fingerprints and recommendations. No source verdict is cached.
+
+Experimental native_mina_offset_backtest consumes a full v2 coverage report
+bound to the same profile. Lagged context uses the last five valid training
+replays, at least three, within 14 days and one recorded global-offset
+regime; compare median and dispersion within fixed 5 ms radii. The context
+is calculated before each training score and at each chronological cutoff;
+held-out replays never supply features. A locally supported hybrid estimate
+is shrunk toward v3; otherwise v3 is unchanged. Report active-only and
+all-paired errors separately. This is exploratory, not production enabled,
+and does not estimate calibrated probability of a PB.
