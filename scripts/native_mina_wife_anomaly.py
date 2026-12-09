@@ -21,10 +21,11 @@ def geometry_candidates(root,score,play,events):
     observed={(e[2],e[0]) for e in events if e[3]<=5}
     out=[]
     for entry in build_index(root).get(score.chart_key,[]):
-        path=Path(entry.path).resolve(strict=True)
-        if not path.is_relative_to(root/"Songs"):continue
+        path=Path(entry.path)
         item={"source":str(path)}
         try:
+            path=path.resolve(strict=True)
+            if not path.is_relative_to(root/"Songs"):raise ValueError("Source outside Songs")
             before=file_hash(path)
             chart=normalize(entry)
             if chart["file_sha256"]!=before:raise ValueError("Source changed")

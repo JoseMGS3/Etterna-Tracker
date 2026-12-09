@@ -1389,3 +1389,11 @@ scenarios. It is not a calibrated first-attempt or PB probability. Expected
 rating gain requires independently validated per-scenario SSR projections;
 the current backtest performs no such projections. Legacy resolver remains
 default; directory resolver is diagnostic only. Impact v3 remains unchanged.
+
+native_mina_sensitivity_audit uses the full v3 coverage report and checks
+current replay SHA-256, profile and reconstructed baseline before computing
+the same bounded grid as the UI. Default: 120 chronological stratum
+midpoints; --limit 0 examines all eligible rows. The anomalous score is
+excluded by the prior Wife3 agreement gate. Use smoke_portable.py
+--require-native527 to prevent a standard portable smoke from being mistaken
+for a staged native binary test. Runtime activation remains gated.

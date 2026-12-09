@@ -11,7 +11,7 @@ def run(cmd,env,cwd,data=None):
                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180,check=True).stdout
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("portable",type=Path);a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("portable",type=Path);p.add_argument("--require-native527",action="store_true");a=p.parse_args()
     root=(a.portable/"runtime").resolve(strict=True);app=root/"app";ref=root/"reference-mania-hub"
     python=root/"python/python.exe";node=root/"node/node.exe"
     env=dict(os.environ,ETTERNA_TRACKER_BUNDLE=str(root))
@@ -31,6 +31,7 @@ def main():
     if dan.get("error") or dan.get("upstream_revision")!="ed96e5341fa5d73d13dbccbb2556c1aedee14a68":raise ValueError("Bundled Dan engine failed")
     manifest=json.loads((root/"bundle-manifest.json").read_text(encoding="utf-8"))
     staged=manifest.get("native527_staging")
+    if a.require_native527 and staged is None:raise ValueError("Native 527 staging required; ordinary portable smoke is not enough")
     if staged is not None:
         if staged.get("runtime_enabled") is not False:raise ValueError("Unexpected native runtime staging policy")
         native=root/"engines/etterna-native-engine.exe"
@@ -39,6 +40,7 @@ def main():
               "p=Path(sys.argv[1]); assert sha(p)==sys.argv[2]; "
               "verify_info(request(p,[{'command':'info'}])[0]); assert smoke(p)['passed']")
         run([python,"-B","-c",code,native,staged["sha256"]],env,app)
+        print("Native 527 staged executable smoke passed; runtime activation remains disabled.")
     theory=root/"engines/etterna-dan-theoretical.exe"
     if theory.is_file():
         request={"osu_text":text,"expected_notes":notes,"od":8,"rate":3.0,"theoretical_rate":True}
