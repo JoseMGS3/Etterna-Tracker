@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [feat/desktop-ui]
-    paths: ['tracker/**','scripts/*.mjs','frontend/**','engine/**','dan-engine/**','scripts/build-theoretical-rate-engine.py','scripts/build_portable.py','scripts/smoke_portable.py','scripts/reference-source.mjs','tracker/bundled_runtime.py','frontend/src-tauri/src/main.rs','.github/workflows/portable-candidate.yml']
+    paths: ['tracker/**','scripts/*.mjs','frontend/**','engine/**','dan-engine/**','scripts/build-theoretical-rate-engine.py','scripts/build_portable.py','scripts/smoke_portable.py','scripts/stage_native527_smoke.py','scripts/native_mina_*.py','native-engine/**','scripts/reference-source.mjs','tracker/bundled_runtime.py','frontend/src-tauri/src/main.rs','.github/workflows/portable-candidate.yml']
 permissions:
   contents: read
 jobs:
@@ -45,3 +45,21 @@ jobs:
           path: distribution/portable/
           if-no-files-found: error
           retention-days: 14
+      - name: Native 527 C++ build prerequisites
+        shell: pwsh
+        run: |
+          $llvm = Join-Path $env:ProgramFiles "LLVM\\bin"
+          if (!(Test-Path (Join-Path $llvm "libclang.dll"))) { choco install llvm --no-progress -y }
+          if (!(Test-Path (Join-Path $llvm "libclang.dll"))) { throw "libclang.dll not found" }
+          "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+      - run: cargo build --release --locked --manifest-path native-engine/Cargo.toml
+      - name: Test-only staged native runtime (never uploaded)
+        shell: pwsh
+        run: |
+          $native = "native-engine/target/release/etterna-native-engine.exe"
+          $sha = (Get-FileHash $native -Algorithm SHA256).Hash.ToLowerInvariant()
+          $testOnly = Join-Path $env:RUNNER_TEMP "tracker-native527-test-only"
+          python scripts/stage_native527_smoke.py --base distribution/portable --output $testOnly --native $native --sha256 $sha
+          if ($LASTEXITCODE -ne 0) { throw "Native staging failed" }
+          python scripts/smoke_portable.py $testOnly --require-native527
+          if ($LASTEXITCODE -ne 0) { throw "Native portable smoke failed" }

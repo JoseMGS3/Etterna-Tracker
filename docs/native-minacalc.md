@@ -1432,3 +1432,13 @@ export hash. The UI can select this source separately from saved and
 shadow preview. Every selection/revalidation reruns live capture audit;
 new publication resets to saved. No score, official rating or global
 production engine setting is changed. Portable activation remains blocked.
+
+Windows portable CI now builds the pinned native engine and stages a
+separate test-only copy of the ordinary verified package after uploading
+the ordinary artifact. The native test copy is never uploaded or distributed;
+its manifest explicitly disables runtime and distribution. Embedded Python
+with developer PATH removed runs actual native service multi-goal SSR, MSD,
+and cold/warm exact-cache tests. The reviewed-notices production staging
+path is unchanged. Pinned wrapper Cargo manifests declare MIT, but the
+wrapper repository lacks a root LICENSE/NOTICE at the pinned revision;
+full transitive and vendored C++ notices still require review.

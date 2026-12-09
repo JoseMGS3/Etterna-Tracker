@@ -35,11 +35,7 @@ def main():
     if staged is not None:
         if staged.get("runtime_enabled") is not False:raise ValueError("Unexpected native runtime staging policy")
         native=root/"engines/etterna-native-engine.exe"
-        code=("from pathlib import Path; from scripts.native_mina_audit import smoke,verify_info,request; "
-              "from tracker.bundled_runtime import sha; import sys; "
-              "p=Path(sys.argv[1]); assert sha(p)==sys.argv[2]; "
-              "verify_info(request(p,[{'command':'info'}])[0]); assert smoke(p)['passed']")
-        run([python,"-B","-c",code,native,staged["sha256"]],env,app)
+        run([python,"-B","-m","scripts.native_mina_portable_smoke","--engine",native,"--sha256",staged["sha256"]],env,app)
         print("Native 527 staged executable smoke passed; runtime activation remains disabled.")
     theory=root/"engines/etterna-dan-theoretical.exe"
     if theory.is_file():
