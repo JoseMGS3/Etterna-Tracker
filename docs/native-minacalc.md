@@ -1368,3 +1368,14 @@ recorded-total offsets are used, not compatible-only v3 reconciliations.
 Score detail additionally displays per-lane and full-replay timing summaries
 only after matching recorded totals and a stable replay hash. It does not
 infer historical visual delay or physical hardware latency.
+
+### Replay evidence and sensitivity display
+Shared tracker.replay_evidence supports exact/compatible/unavailable judgment
+evidence independently from descriptive offsets and Wife3 agreement. The UI
+uses the same Float32 count and reconciliation policies as the offline audit.
+Reconciled events remain unchanged in the plot. Sensitivity is available only
+for Wife3 reconstruction within 0.01 pp of saved normalized accuracy; search
+-20 to +20 ms at 0.5 ms steps, with a separate median-centering result. It
+anchors a double precision curve-difference estimate to the Float32 baseline,
+keeps original misses and penalties fixed, and is not physical calibration.
+No changes to scoring, eligibility, production ratings or native namespace.

@@ -486,7 +486,7 @@ def dispatch(path,command,args):
             if command=="judgments":
                 meta=db.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
                 profile=json.loads(meta[0]) if meta else {}
-                return judgment_detail(profile.get("native_root"),profile.get("native_profile"),play)
+                return judgment_detail(profile.get("native_root"),profile.get("native_profile"),play,profile_sha256=profile.get("profile_sha256"))
             return play
         raise ValueError("Unknown command")
 

@@ -16,50 +16,12 @@ from tracker.incremental_store import file_hash
 from .native_mina_desktop_gain import prepare_baseline,installed_token,metadata
 from .native_mina_library import config_root
 from .native_mina_export import write_new
-from .native_mina_replay_evidence import rounding_evidence,mine_evidence,normalized_wife
+from tracker.replay_evidence import (rounding_evidence,mine_evidence,normalized_wife,
+    replay_counts_j4,compare_totals,safe_path,input_offsets)
 
 UPSTREAM_REV="2d706147cc4bcf95a8ceb24dc4f4129be207f803"
 def f32(value):
     return struct.unpack("<f",struct.pack("<f",value))[0]
-
-def replay_counts_j4(text):
-    # Match NormalizeJudgments Float32 multiplication. V2 serialization
-    # rounds to six decimals; flag near-window ambiguity without tolerating it.
-    counts=[0]*6
-    boundary=0
-    windows=(22.5,45.,90.,135.,180.)
-    for line in text.splitlines():
-        a=line.split()
-        if a[0]=="H" or (len(a)==4 and int(a[3]) not in (1,2,5)):continue
-        x=abs(f32(f32(float(a[1]))*1000.))
-        j=next((i for i,w in enumerate(windows) if x<=w),5)
-        counts[j]+=1
-        if any(abs(x-w)<=.0006 for w in windows):boundary+=1
-    return counts,boundary
-
-def compare_totals(native,judgments,drops,mines,*,published=None,boundary=0):
-    expected=native["normalized"]
-    reference="TNSNormalized"
-    if native["judge_scale"]==1 and any(x is None for x in expected):
-        expected=native["counts"];reference="TapNoteScores_J4"
-    holds=(native["let_go"],native["hold_missed"])
-    missing=[reference+"."+k for k,v in zip(NAMES,expected) if v is None]
-    missing += [k for k,v in zip(("LetGo","MissedHold","HitMine"),(*holds,native["mines"])) if v is None]
-    delta=[None if v is None else n-v for n,v in zip(judgments,expected)]
-    hold_delta=None if any(x is None for x in holds) else drops-sum(holds)
-    mine_delta=None if native["mines"] is None else mines-native["mines"]
-    reasons=[]
-    if missing:reasons.append("missing_native_fields")
-    if any(x not in (None,0) for x in delta):reasons.append("tap_counts_differ")
-    if hold_delta not in (None,0):reasons.append("hold_counts_differ")
-    if mine_delta not in (None,0):reasons.append("mine_counts_differ")
-    return {"complete":not reasons,"reasons":reasons,"missing_fields":missing,
-            "reference":reference,"judge_scale":native["judge_scale"],
-            "saved_raw":native["counts"],"saved_normalized":native["normalized"],
-            "reconstructed_j4":judgments,"tap_delta":delta,
-            "saved_let_go":holds[0],"saved_missed_hold":holds[1],"recorded_hold_drops":drops,"hold_delta":hold_delta,
-            "saved_mines":native["mines"],"recorded_mines":mines,"mine_delta":mine_delta,
-            "near_j4_boundary":boundary,"published_hold_missed":published.get("hold_missed") if published else None}
 
 def summarize_offsets(events):
     offsets=[e[1] for e in events if e[1] is not None and e[3]<5]
@@ -84,32 +46,6 @@ def centered_wife3(events):
     return {"recorded_curve_fraction":original/(2*len(heads)),
             "centered_curve_fraction":shifted/(2*len(heads)),
             "delta_fraction":(shifted-original)/(2*len(heads))}
-
-def safe_path(root,folder,key):
-    if not key or key in (".","..") or Path(key).name!=key or "/" in key or "\\" in key:raise ValueError("Invalid ScoreKey")
-    base=(root/"Save"/folder).resolve()
-    p=(base/key).resolve()
-    if not base.is_relative_to(root/"Save") or p.parent!=base:raise ValueError("Replay outside Save")
-    return p
-
-def input_offsets(root,s,*,raw_inputs=None):
-    identity=SimpleNamespace(score_key=s["score_key"],chart_key=s["chart_key"],rate=s["rate"])
-    values=[];errors=[]
-    for suffix,compressed in (("z",True),("",False)):
-        p=safe_path(root,"InputData",s["score_key"]+suffix)
-        if not p.is_file():continue
-        try:
-            before=file_hash(p);raw=read_text(p,compressed=compressed);parse_input(raw,identity)
-            h=raw.splitlines()[0].split()
-            if file_hash(p)!=before:raise ValueError("InputData changed")
-            values.append({"song_offset_raw":float(h[3]),"global_offset_raw":float(h[4]),"sha256":before})
-            if raw_inputs is not None:raw_inputs.append(raw)
-        except (OSError,EOFError,ValueError,OverflowError,zlib.error) as exc:errors.append(str(exc))
-    if raw_inputs is not None and errors:raw_inputs.clear()
-    if not values:return {"status":"unavailable","errors":errors}
-    if any((v["song_offset_raw"],v["global_offset_raw"])!=(values[0]["song_offset_raw"],values[0]["global_offset_raw"]) for v in values):
-        return {"status":"conflicting_headers"}
-    return {"status":"verified_header",**values[0],"global_offset_unit":"seconds","global_offset_scope":"preference_at_inputdata_write","song_offset_scope":"replay_song_timing_offset","visual_delay":None}
 
 def audit(dbpath,limit,*,reconcile=False):
     with exclusive(update_lock(dbpath)),readonly(dbpath,check=True) as db:

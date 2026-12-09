@@ -175,21 +175,24 @@ def verified_offset_summary(events):
             "by_lane":[describe(x) for x in lanes],
             "excluded_miss_or_sentinel":sum(e[3]==5 for e in events)}
 
-def detail(root,profile,play):
+def detail(root,profile,play,*,profile_sha256=None):
     # New publications carry native summary; old publications can read the
     # original XML entry on demand with score identity and saved metadata checks.
     native=play.get("native_judgments")
     if native is None or (native.get("hold_missed") is None and profile):
         if not profile:return {"native":None,"events":[],"reason":"Native profile path unavailable","complete":False}
         try:
+            from .incremental_store import file_hash
+            if profile_sha256 is not None and file_hash(Path(profile))!=profile_sha256:raise ValueError("Saved profile changed; Reload required for missing judgment fields")
             scores,_=read_profile(Path(profile))
+            if profile_sha256 is not None and file_hash(Path(profile))!=profile_sha256:raise ValueError("Profile changed during judgment read")
             score=next((s for s in scores if s.score_key==play["score_key"]),None)
             if not score or (score.chart_key,score.rate,score.date_time,score.wife_score)!=(play["chart_key"],play["rate"],play["date_time"],play.get("wife_original")):
                 raise ValueError("Saved score differs from published score")
             native=native_summary(score)
         except (OSError,ValueError,KeyError) as e:
             return {"native":None,"events":[],"reason":str(e),"complete":False}
-    out={"native":native,"events":[],"complete":False,"reason":None}
+    out={"native":native,"events":[],"complete":False,"reason":None,"evidence":{"judgments":"unavailable","offsets":"unavailable","wife3":"unavailable"}}
     try:
         key=play["score_key"]
         if not key or key in (".","..") or "/" in key or "\\" in key or Path(key).name!=key:raise ValueError("Invalid ScoreKey")
@@ -200,18 +203,36 @@ def detail(root,profile,play):
         if not path.is_relative_to(save.resolve()) or path.parent!=directory:raise ValueError("Replay outside Save")
         from .incremental_store import file_hash
         replay_sha=file_hash(path)
-        events,counts,drops,mines=parse_v2(read_text(path))
+        raw=read_text(path)
+        events,_,drops,mines=parse_v2(raw)
         if file_hash(path)!=replay_sha:raise ValueError("Replay changed during reading")
-        expected=native["normalized"]
-        if native["judge_scale"]==1 and any(x is None for x in expected):expected=native["counts"]
-        hold_counts=(native["let_go"],native["hold_missed"])
-        complete=(counts==expected and all(x is not None for x in hold_counts)
-                  and drops==sum(hold_counts) and mines==native["mines"])
-        # V2 has no identity header. Matching native totals is a coverage
-        # check, not a proof of exact chart geometry or physical input.
+        from .replay_evidence import judgment_evidence,wife_sensitivity
+        evidence=judgment_evidence(Path(root).resolve(),play,raw,native,drops,mines)
+        state=evidence["judgments"];complete=state=="exact_totals"
         out.update(events=events,complete=complete,reason=None if complete else
+                   "Replay totals reconciled; serialized events remain unchanged." if state=="compatible_totals" else
                    "Replay totals differ from saved native judgments; section values describe recorded events only.")
-        if complete:out["offset_summary"]=verified_offset_summary(events)
+        out["evidence"]["judgments"]=state
+        out["evidence"]["reconciliation"]=list(evidence["reconciliation"])
+        if state in ("exact_totals","compatible_totals"):
+            summary=verified_offset_summary(events)
+            if summary is not None:
+                summary["policy"]="matching_recorded_totals_v1" if complete else "compatible_recorded_totals_v1"
+                out["offset_summary"]=summary
+                out["evidence"]["offsets"]="descriptive_exact_totals" if complete else "descriptive_compatible_totals"
+                saved=play.get("wife")
+                # Only use an explicitly stored normalized score, never a
+                # fallback from raw WifeScore on a non-J4 score.
+                from .desktop_presentation import j4_accuracy
+                saved=j4_accuracy(play)
+                if native.get("wife_version")==3 and saved is not None and math.isfinite(saved):
+                    expected=native["normalized"] if evidence["comparison"]["reference"]=="TNSNormalized" else native["counts"]
+                    try:
+                        result=wife_sensitivity(raw,sum(expected),native["let_go"]+native["hold_missed"],native["mines"],saved,summary["overall"]["median_ms"])
+                        out["wife3_j4"]=result
+                        out["evidence"]["wife3"]=result["status"]
+                    except (ValueError,TypeError,ArithmeticError) as exc:
+                        out["evidence"]["wife3_reason"]=str(exc)[:200]
         try:
             out["manip"]=manip_detail(root,play,events)
             if file_hash(path)!=replay_sha:raise ValueError("Replay changed during MF analysis")
@@ -219,8 +240,10 @@ def detail(root,profile,play):
             out["manip"]={"policy":MF_POLICY,"samples":[],"reason":str(exc)[:300]}
         if file_hash(path)!=replay_sha:
             out.update(events=[],complete=False,reason="Replay changed during detail")
-            out.pop("offset_summary",None);out.pop("manip",None)
+            out.pop("offset_summary",None);out.pop("manip",None);out.pop("wife3_j4",None)
+            out["evidence"]={"judgments":"unavailable","offsets":"unavailable","wife3":"unavailable"}
     except (OSError,ValueError,KeyError,OverflowError) as e:
         out.update(events=[],complete=False,reason="Replay unavailable: "+str(e))
-        out.pop("offset_summary",None);out.pop("manip",None)
+        out.pop("offset_summary",None);out.pop("manip",None);out.pop("wife3_j4",None)
+        out["evidence"]={"judgments":"unavailable","offsets":"unavailable","wife3":"unavailable"}
     return out
