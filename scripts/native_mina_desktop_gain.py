@@ -16,6 +16,7 @@ import time
 from tracker.desktop_api import cache_metadata,readonly,native_summary
 from tracker.desktop_charts import LibraryResolver,local_simfile
 from tracker.desktop_insights import build_personal_model
+from tracker.desktop_charts import recommendation_difficulty
 from tracker.desktop_contributions import gain_candidate,SSR_GAIN_LIMIT
 from tracker.incremental_store import file_hash,stat_token
 from tracker.profile import read_profile,_load_xml
@@ -35,6 +36,7 @@ BASELINE_TOLERANCE=.0001
 BUDGET_SECONDS=45
 MAX_SCORES=200000
 _BASELINE_SESSION=None
+_GRID_SESSION=None
 
 def metadata(db,key):
     r=db.execute("SELECT value FROM meta WHERE key=?",(key,)).fetchone()
@@ -245,14 +247,41 @@ def inventory_from_metadata(root,native,resolver):
     return {k:v for k,v in out.items() if v is not None}
 
 
-def current_grids(dbpath,root,config,sha,*,native=None):
+def library_token(path):
+    # Ignore SHM (readers may update it); include journal and WAL content tokens.
+    paths=[path,Path(str(path)+"-wal"),Path(str(path)+"-journal")]
+    return tuple(stat_token(p) if p.exists() else None for p in paths)
+
+
+def session_results(path,ns):
+    """Reuse checksum-verified decoded records, never a stale source verdict."""
+    global _GRID_SESSION
+    before=library_token(path)
+    key=(str(path),ns,before)
+    hit=_GRID_SESSION is not None and _GRID_SESSION[0]==key
+    with closing(library.open_db(path)) as conn:
+        conn.execute("BEGIN")
+        results=_GRID_SESSION[1] if hit else library.load(conn,ns)
+    if library_token(path)!=before:
+        _GRID_SESSION=None
+        raise ValueError("Native library database changed during snapshot")
+    if not hit:_GRID_SESSION=(key,results)
+    return results,hit,before
+
+
+def current_grids(dbpath,root,config,sha,*,native=None,session=False):
     resolver=LibraryResolver(root)
     rows=inventory_from_metadata(root,cache_metadata(root) if native is None else native,resolver)
     ns=library.namespace(root,sha)
     path=library.db_path(dbpath,root,config)
     if not path.is_file():raise ValueError("Run experimental MinaCalc 527 Library Analysis first")
-    with closing(library.open_db(path)) as conn:results=library.load(conn,ns)
+    if session:results,hit,dbtoken=session_results(path,ns)
+    else:
+        dbtoken=library_token(path);hit=False
+        with closing(library.open_db(path)) as conn:results=library.load(conn,ns)
     groups=defaultdict(list);out={};equivalent={};diag=Counter()
+    if session:diag["session_records_hit"]=int(hit)
+    source_tokens={}
     for cid,item in rows.items():groups[item[2]].append((cid,item))
     for key,members in groups.items():
         if len(members)>1:
@@ -265,7 +294,12 @@ def current_grids(dbpath,root,config,sha,*,native=None):
         cid,item=members[0];v=results.get(cid)
         if not v or v.get("comparison")!="exact_cache_match":continue
         path=resolver.source(item[0])
-        if path and library.valid_result(root,path,item,v):out[cid]=(item,v)
+        if path is None or v.get("inventory_identity")!=library.identity(item):continue
+        if path not in source_tokens:
+            try:source_tokens[path]=library.source_snapshot(root,path,strict=False)[0]
+            except (OSError,ValueError,NotImplementedError):source_tokens[path]=None
+        if source_tokens[path] is not None and source_tokens[path]==v.get("stat_digest"):out[cid]=(item,v)
+    if library_token(library.db_path(dbpath,root,config))!=dbtoken:raise ValueError("Native library database changed during scan")
     if not out:raise ValueError("No current unambiguous 527 grids with exact stored MSD match; run Library Analysis")
     return out,len(rows),equivalent,dict(diag)
 
@@ -343,12 +377,12 @@ def diversified_shortlist(top,buckets,budget):
     return ordered
 
 
-def projection_groups(candidates,budget):
+def projection_groups(candidates,budget,*,per_key_limit=3):
     """Preselect with the original per-key limit, group exact chart variants."""
     per_key=Counter();groups={};count=0
     for entry in candidates[:4*budget]:
         candidate=entry[0];chart=candidate["chart"];key=chart["chart_key"]
-        if per_key[key]>=3:continue
+        if per_key[key]>=per_key_limit:continue
         per_key[key]+=1;count+=1
         groups.setdefault(chart["chart_id"],[]).append(entry)
         if count>=budget:break
@@ -363,7 +397,22 @@ def impact_rank(candidate,before,axis):
     return (-headroom,*candidate["_rank"])
 
 
-def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False):
+def impact_v2_candidate(chart,a,model):
+    """Accuracy from the dominant skill only, within the observed rate cell."""
+    axis=a["pool"];dominant=chart.get("dominant")
+    difficulty=recommendation_difficulty(chart,a)
+    if difficulty is None or dominant not in SKILLS[1:]:return None
+    pool=model["native"].get(dominant)
+    if not pool:return None
+    c=gain_candidate(chart,dict(a,pool=dominant),pool)
+    if c is None:return None
+    c.update(estimate_skill=dominant,estimate_difficulty=c["difficulty"],
+             difficulty=difficulty,anchor=model["native"][axis]["anchor"])
+    c["delta"]=None if c["anchor"] is None else difficulty-c["anchor"]
+    return c
+
+
+def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False):
     if type(candidate_budget) is not int or not SSR_GAIN_LIMIT<=candidate_budget<=192:raise ValueError("Invalid experimental candidate budget")
     start=time.monotonic();axis=a["pool"];rates=list(range(a["min_rate"],a["max_rate"]+1,5))
     timings={};stage_start=start
@@ -375,7 +424,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
         "requested_rates":rates,"available_rates":[],"gain_axis":axis,"gain_policy":POLICY,
         "gain_baseline":None,"gain_saved":None,"gain_budget":candidate_budget,"gain_evaluated":0,"gain_skipped":0,
         "gain_candidates":0,"gain_truncated":False,"gain_warning":"Saved-profile candidate; no live PB identity or live SSR parity claim.",
-        "gain_engine":"native527","gain_diagnostics":{},"gain_shortlist_policy":"impact_v1" if impact else "diverse_v1" if diverse else "original_rank", "gain_projection_batches":0,"gain_multichart":multichart}
+        "gain_engine":"native527","gain_diagnostics":{},"gain_shortlist_policy":"impact_v2" if impact_v2 else "impact_v1" if impact else "diverse_v1" if diverse else "original_rank", "gain_projection_batches":0,"gain_multichart":multichart}
     try:
         with exclusive(update_lock(dbpath)):
             config,root,engine,sha=library.config_root(dbpath)
@@ -386,7 +435,8 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             scores,prepared,proof,path,token=prepare_baseline(db,root,config,native=native,inventory_token=token,session_key=(str(Path(dbpath).resolve()),sha))
             mark("baseline")
             result.update(gain_baseline=prepared.before[axis],gain_saved=proof["saved"][axis],gain_baseline_proof=proof)
-            grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha,native=native)
+            grid_dbtoken=library_token(library.db_path(dbpath,root,config))
+            grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha,native=native,session=True)
             mark("grid_scan")
             result.update(available_rates=rates,gain_grid_charts=len(grids),gain_inventory_charts=inventory_count,
                           gain_grid_diagnostics=grid_diagnostics,gain_unique_grid_keys=len({item[2] for item,v in grids.values()}))
@@ -413,11 +463,13 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                     c=dict(chart,msd=values["Overall"],msds=values,dominant=dominant,analysis_rate=r/100,
                         analysis=None,plays=plays,known_chart_key=linked,msd_engine="native527",msd_comparison="exact_cache_match",
                         msd_timing=library.TIMING,msd_max_abs_error=0.)
-                    candidate=gain_candidate(c,a,pool)
-                    if not candidate:continue
+                    candidate=impact_v2_candidate(c,a,model) if impact_v2 else gain_candidate(c,a,pool)
+                    if not candidate:
+                        if impact_v2:diagnostics["no_supported_skill_estimate"]+=1
+                        continue
                     if f32(candidate["target_accuracy"])<=pb.get((c["chart_key"],rate_key(r/100)),-math.inf):
                         diagnostics["not_pb_improvement"]+=1;continue
-                    if impact:candidate["_rank"]=impact_rank(candidate,prepared.before,axis)
+                    if impact or impact_v2:candidate["_rank"]=impact_rank(candidate,prepared.before,axis)
                     result["gain_candidates"]+=1;candidates.append((candidate,g))
                     if diverse:
                         bucket=buckets[shortlist_bucket(candidate)];bucket.append((candidate,g))
@@ -462,7 +514,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                             result["gain_evaluated"]+=len(entries)
                             pending=[];checks=[];entries=[]
                         projection_start=time.monotonic()
-                        for group in projection_groups(candidates,candidate_budget):
+                        for group in projection_groups(candidates,candidate_budget,per_key_limit=1 if impact_v2 else 3):
                             if time.monotonic()-start>=BUDGET_SECONDS:result["gain_truncated"]=True;break
                             if len(pending)+len(group)>8:
                                 flush()
@@ -476,7 +528,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                         if pending and time.monotonic()-start<BUDGET_SECONDS:flush()
                         projection_seconds=time.monotonic()-projection_start
                     else:
-                        for group in projection_groups(candidates,candidate_budget):
+                        for group in projection_groups(candidates,candidate_budget,per_key_limit=1 if impact_v2 else 3):
                             remaining=BUDGET_SECONDS-(time.monotonic()-start)
                             if remaining<=0:result["gain_truncated"]=True;break
                             item,v=group[0][1]
@@ -514,6 +566,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             mark("projection_batch")
             result["gain_projection_calls"]=projection_calls
             result["gain_projection_seconds"]=round(projection_seconds,6)
+            if library_token(library.db_path(dbpath,root,config))!=grid_dbtoken:raise ValueError("Native library database changed during projection")
             if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token:
                 raise ValueError("Profile or native inventory changed during projection")
             # Strictly revalidate the returned source candidates after the batch.
@@ -551,6 +604,7 @@ def main():
     p.add_argument("--diverse-shortlist",action="store_true")
     p.add_argument("--multichart",action="store_true")
     p.add_argument("--impact-shortlist",action="store_true")
+    p.add_argument("--impact-v2",action="store_true")
     a=p.parse_args();report={"kind":"native527_desktop_gain_audit","production_rating_changed":False}
     from tracker.desktop_charts import recommend_options
     try:
@@ -563,7 +617,7 @@ def main():
                     report.update(passed=True,baseline=proof,engine_sha256=sha)
             else:
                 result=recommend(a.db,db,recommend_options({"tab":"ssr_gain","mode":"native","pool":a.skill,
-                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}),candidate_budget=a.candidate_budget,diverse=a.diverse_shortlist,multichart=a.multichart,impact=a.impact_shortlist)
+                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}),candidate_budget=a.candidate_budget,diverse=a.diverse_shortlist,multichart=a.multichart,impact=a.impact_shortlist,impact_v2=a.impact_v2)
                 report.update(passed=not result.get("gain_blocked",False) and bool(result["items"]),result=result)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError,sqlite3.Error) as exc:
         report.update(passed=False,reason=str(exc))

@@ -1142,3 +1142,15 @@ is reused within the same process only after profile hash, inventory token,
 installation, engine and publication checks. The library scan remains fresh.
 Desktop shortlist defaults and production rating are unchanged pending real
 benchmarks. No change to the existing library namespace.
+
+## 6O.8.4e/f/h — Session records and dominant skill accuracy
+
+Legacy SM geometry-only recovery permits MUSIC and BANNER values with the
+same delimiter restrictions; paths are never resolved or opened. Recovered
+records are not automatically admitted. The session cache retains only
+checksum-verified decoded library records under database/WAL/journal stat
+tokens and namespace; every request rebuilds current path identity and
+checks source dependencies, with strict duplicate/returned source checks.
+Impact v2 uses only the dominant-skill observed accuracy cell and allows
+one projected rate per ChartKey. No Overall fallback for sparse samples.
+This is a best-performance envelope, not a calibrated success probability.

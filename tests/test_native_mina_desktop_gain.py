@@ -259,3 +259,31 @@ class DesktopGainTests(unittest.TestCase):
             self.assertEqual(run_commands(service,commands[:2]),[{"first":1},{"second":2}])
             self.assertEqual(service._transport.call_args.args[1],[{"command":"info"}]+commands[:2])
             self.assertEqual(validate.call_count,2)
+
+    def test_impact_v2_uses_dominant_pool_without_fallback(self):
+        from unittest.mock import patch
+        from scripts.native_mina_desktop_gain import impact_v2_candidate
+        chart={"dominant":"JackSpeed","msds":{"Overall":29.,"JackSpeed":28.}}
+        a={"pool":"Overall","mode":"native"}
+        model={"native":{"Overall":{"anchor":27.},"JackSpeed":{"anchor":21.}}}
+        with patch("scripts.native_mina_desktop_gain.gain_candidate",return_value={"difficulty":28.,"target_accuracy":.91}) as mock:
+            c=impact_v2_candidate(chart,a,model)
+            self.assertEqual(mock.call_args.args[1]["pool"],"JackSpeed")
+            self.assertEqual(c["estimate_skill"],"JackSpeed")
+            self.assertEqual(c["difficulty"],29.)
+            self.assertEqual(c["estimate_difficulty"],28.)
+            mock.return_value=None
+            self.assertIsNone(impact_v2_candidate(chart,a,model))
+
+    def test_session_records_invalidated_by_token(self):
+        from unittest.mock import patch,MagicMock
+        from pathlib import Path
+        from scripts import native_mina_desktop_gain as gain
+        conn=MagicMock()
+        with patch.object(gain,"_GRID_SESSION",None),patch.object(gain.library,"open_db",return_value=conn),patch.object(gain.library,"load",return_value={"a":{}}) as load,patch.object(gain,"library_token",return_value=(1,)) as token:
+            self.assertFalse(gain.session_results(Path("a"),"ns")[1])
+            self.assertTrue(gain.session_results(Path("a"),"ns")[1])
+            self.assertEqual(load.call_count,1)
+            token.return_value=(2,)
+            self.assertFalse(gain.session_results(Path("a"),"ns")[1])
+            self.assertEqual(load.call_count,2)

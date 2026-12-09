@@ -4,6 +4,7 @@ from pathlib import Path
 from .native_mina_normalizer import sm_ssc,MAX_BYTES,MAX_ROWS,sub
 
 DISPLAY_TAGS={"TITLE","SUBTITLE","ARTIST","TITLETRANSLIT","SUBTITLETRANSLIT","ARTISTTRANSLIT","CREDIT","GENRE"}
+MEDIA_TAGS={"MUSIC","BANNER"} # Geometry only: never resolve or open repaired paths.
 TAG=re.compile(r"#([A-Za-z0-9_]+)\s*:\s*(.*?);",re.S)
 BAD=re.compile(r"[\udc80-\udcff]")
 
@@ -15,7 +16,7 @@ def safe_sm_text(raw):
     def replace(m):
         k,v=m.group(1).upper(),m.group(2)
         if not BAD.search(v):return m.group(0)
-        if k not in DISPLAY_TAGS or any(c in v for c in ("#","\\","//")):
+        if k not in DISPLAY_TAGS | MEDIA_TAGS or any(c in v for c in ("#","\\","//")):
             raise ValueError("Invalid UTF-8 in structural or ambiguous SM tag: "+k)
         return m.group(0)[:m.start(2)-m.start()]+BAD.sub("\ufffd",v)+";"
     clean=TAG.sub(replace,text)

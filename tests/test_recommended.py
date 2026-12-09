@@ -248,3 +248,10 @@ class RecommendedTests(unittest.TestCase):
         with self.assertRaises(ValueError):dan_gain_context({"dan":rows},profile,{},"rice")
         profile["final_ratings"]["rice"]["final_raw"]=11.
         with self.assertRaises(ValueError):dan_gain_context({"dan":rows},profile,variants,"rice")
+
+    def test_native_gain_depth_options(self):
+        for depth in ("quick","deep"):
+            self.assertEqual(recommend_options({"tab":"ssr_gain","gain_depth":depth})["gain_depth"],depth)
+        for a in ({"tab":"training","gain_depth":"deep"},{"tab":"ssr_gain","gain_depth":"invalid"},
+                  {"tab":"dan_gain","mode":"dan","gain_depth":"quick"}):
+            with self.assertRaises(ValueError):recommend_options(a)

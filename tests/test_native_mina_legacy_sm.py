@@ -16,3 +16,9 @@ class LegacySMTests(unittest.TestCase):
         for raw in (b"#BPMS:0=12\xff;",b"#NOTES:dance-single:Caf\xe9:Hard:9:0:1000;",
                     b"#UNKNOWN:\xff;",b"#TITLE:a\\\xff;",b"\xff#TITLE:ok;",b"#TITLE:a\x00;"):
             with self.subTest(raw=raw),self.assertRaises(ValueError):safe_sm_text(raw)
+
+    def test_media_metadata_only(self):
+        raw=b"#MUSIC:caf\xe9.ogg;#BANNER:ni\xf1o.png;#BPMS:0=120;"
+        self.assertEqual(safe_sm_text(raw),"#MUSIC:caf\ufffd.ogg;#BANNER:ni\ufff1o.png;#BPMS:0=120;")
+        for bad in (b"#MUSIC:foo\\\xff.ogg;",b"#BANNER:foo#\xff.png;",b"#MUSIC:foo//\xff;"):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):safe_sm_text(bad)

@@ -1,0 +1,51 @@
+"""Measure repeated native SSR Gain calls in one process, with fresh DB readers."""
+import argparse
+import json
+from pathlib import Path
+from statistics import median
+from tracker.desktop_api import readonly
+from tracker.desktop_charts import recommend_options
+from .native_mina_desktop_gain import recommend
+from .native_mina_export import write_new
+from .native_mina_audit import SKILLS
+
+def run(db,*,repeats,skill,min_rate,max_rate,budget,impact_v2=False):
+    a=recommend_options({"tab":"ssr_gain","mode":"native","pool":skill,
+                         "min_rate":min_rate,"max_rate":max_rate,"limit":24})
+    results=[]
+    for i in range(repeats):
+        with readonly(db,check=True) as conn:
+            conn.execute("BEGIN")
+            results.append(recommend(db,conn,a,candidate_budget=budget,multichart=True,
+                                     impact=not impact_v2,impact_v2=impact_v2))
+    first=results[0]
+    keys=("items","total","gain_baseline","gain_saved","gain_grid_charts","gain_inventory_charts",
+          "gain_unique_grid_keys","gain_candidates","gain_evaluated","gain_skipped")
+    same=all(all(r.get(k)==first.get(k) for k in keys) for r in results)
+    passed=same and all(not r.get("gain_blocked",False) and bool(r["items"]) for r in results)
+    metrics=[{"elapsed_seconds":r["gain_elapsed_seconds"],"stage_seconds":r["gain_stage_seconds"],
+              "baseline_session_hit":r.get("gain_baseline_proof",{}).get("session_hit"),
+              "grid_session_hit":r.get("gain_grid_diagnostics",{}).get("session_records_hit"),
+              "reason":r.get("reason"),"evaluated":r["gain_evaluated"]} for r in results]
+    return {"kind":"native527_gain_session_benchmark_v1","passed":passed,
+            "production_rating_changed":False,"same_results":same,
+            "cold_seconds":metrics[0]["elapsed_seconds"],
+            "warm_median_seconds":median(m["elapsed_seconds"] for m in metrics[1:]),
+            "runs":metrics,"first_result":first}
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--db",type=Path,required=True);p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--repeats",type=int,choices=range(2,6),default=3)
+    p.add_argument("--skill",choices=SKILLS,default="Overall")
+    p.add_argument("--min-rate",type=int,default=95);p.add_argument("--max-rate",type=int,default=105)
+    p.add_argument("--candidate-budget",type=int,choices=(24,96),default=24)
+    p.add_argument("--impact-v2",action="store_true")
+    a=p.parse_args()
+    report=run(a.db,repeats=a.repeats,skill=a.skill,min_rate=a.min_rate,max_rate=a.max_rate,
+               budget=a.candidate_budget,impact_v2=a.impact_v2)
+    write_new(a.output,json.dumps(report,indent=2,allow_nan=False).encode())
+    print(json.dumps({k:v for k,v in report.items() if k!="first_result"},indent=2))
+    return 0 if report["passed"] else 1
+
+if __name__=="__main__":raise SystemExit(main())

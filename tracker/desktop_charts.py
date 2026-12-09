@@ -362,7 +362,7 @@ DAN_TRAINING_POOLS=("rc","ln","speed","stamina","jack","tech","hybrid_rc","hybri
 
 def recommend_options(args):
     from .desktop_insights import SKILLS
-    allowed={"tab","mode","pool","level","rate","min_rate","max_rate","min_increase","max_increase","played","pb_mode","query","limit","offset"}
+    allowed={"tab","mode","pool","level","rate","min_rate","max_rate","min_increase","max_increase","played","pb_mode","query","limit","offset","gain_depth"}
     if set(args)-allowed:raise ValueError("Invalid recommendation options")
     mode=args.get("mode","native")
     a=dict(tab="training",mode=mode,pool="Overall" if mode=="native" else "rc",
@@ -383,6 +383,7 @@ def recommend_options(args):
         or not isinstance(a["query"],str) or len(a["query"])>300):
         raise ValueError("Invalid recommendation filter")
     if a["tab"]=="ssr_gain" and mode!="native" or a["tab"]=="dan_gain" and mode!="dan":raise ValueError("Gain category requires its own rating system")
+    if "gain_depth" in a and (a["tab"]!="ssr_gain" or a["gain_depth"] not in ("quick","deep")):raise ValueError("Invalid native gain depth")
     if a["tab"] in ("pb","dan_gain") and mode=="dan" and a["pool"].startswith("hybrid"):
         raise ValueError("Hybrid PB and gain require separate side validation")
     return a
@@ -525,7 +526,10 @@ def recommend(dbpath,db,args):
         from .bundled_runtime import bundle_root
         if bundle_root():raise ValueError("MinaCalc 527 packaging pending; no legacy fallback")
         from scripts.native_mina_desktop_gain import recommend as native_gain
-        return native_gain(dbpath,db,a)
+        depth=a.get("gain_depth")
+        if depth is None:return native_gain(dbpath,db,a)
+        return native_gain(dbpath,db,a,candidate_budget=96 if depth=="deep" else 24,multichart=True,impact=True)
+    if a.get("gain_depth")=="deep":raise ValueError("Deep Analysis requires experimental MinaCalc 527 in Settings")
     rates=tuple(range(a["min_rate"],a["max_rate"]+1,5))
     rows=[];history=defaultdict(list);key_history=defaultdict(list)
     for payload,cid in db.execute("SELECT p.payload,pc.chart_id FROM plays p JOIN play_charts pc ON p.score_key=pc.score_key"):
