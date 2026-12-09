@@ -1333,3 +1333,16 @@ held-out replays never supply features. A locally supported hybrid estimate
 is shrunk toward v3; otherwise v3 is unchanged. Report active-only and
 all-paired errors separately. This is exploratory, not production enabled,
 and does not estimate calibrated probability of a PB.
+
+### Replay evidence v3 (opt-in --reconcile)
+
+Six-decimal boundary feasibility and unique mine-coordinate agreement with
+identity-checked InputData markers are separately labeled compatible,
+not exact native totals. Incompatible rows remain excluded. The existing
+exact-only v2 audit remains the default. Wife3 J4 reconstruction follows
+HighScore::RescoreToWife3 and RageUtil.h at the pinned revision, including
+saved mine and hold penalties. The denominator is inferred from recorded
+head totals, not independently verified NoteData::WifeTotalScoreCalc;
+report error against SSRNormPercent and centered sensitivity, never write
+score or claim bit-identical native math. Compatible rows are not used
+by the exact-only training policy.

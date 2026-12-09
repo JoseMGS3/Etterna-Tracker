@@ -16,6 +16,7 @@ from tracker.incremental_store import file_hash
 from .native_mina_desktop_gain import prepare_baseline,installed_token,metadata
 from .native_mina_library import config_root
 from .native_mina_export import write_new
+from .native_mina_replay_evidence import rounding_evidence,mine_evidence,normalized_wife
 
 UPSTREAM_REV="2d706147cc4bcf95a8ceb24dc4f4129be207f803"
 def f32(value):
@@ -91,7 +92,7 @@ def safe_path(root,folder,key):
     if not base.is_relative_to(root/"Save") or p.parent!=base:raise ValueError("Replay outside Save")
     return p
 
-def input_offsets(root,s):
+def input_offsets(root,s,*,raw_inputs=None):
     identity=SimpleNamespace(score_key=s["score_key"],chart_key=s["chart_key"],rate=s["rate"])
     values=[];errors=[]
     for suffix,compressed in (("z",True),("",False)):
@@ -102,13 +103,15 @@ def input_offsets(root,s):
             h=raw.splitlines()[0].split()
             if file_hash(p)!=before:raise ValueError("InputData changed")
             values.append({"song_offset_raw":float(h[3]),"global_offset_raw":float(h[4]),"sha256":before})
+            if raw_inputs is not None:raw_inputs.append(raw)
         except (OSError,EOFError,ValueError,OverflowError,zlib.error) as exc:errors.append(str(exc))
+    if raw_inputs is not None and errors:raw_inputs.clear()
     if not values:return {"status":"unavailable","errors":errors}
     if any((v["song_offset_raw"],v["global_offset_raw"])!=(values[0]["song_offset_raw"],values[0]["global_offset_raw"]) for v in values):
         return {"status":"conflicting_headers"}
     return {"status":"verified_header",**values[0],"global_offset_unit":"seconds","global_offset_scope":"preference_at_inputdata_write","song_offset_scope":"replay_song_timing_offset","visual_delay":None}
 
-def audit(dbpath,limit):
+def audit(dbpath,limit,*,reconcile=False):
     with exclusive(update_lock(dbpath)),readonly(dbpath,check=True) as db:
         db.execute("BEGIN")
         config,root,engine,sha=config_root(dbpath)
@@ -137,15 +140,32 @@ def audit(dbpath,limit):
                 comparison=compare_totals(native,judgments,drops,mines,published=published,boundary=boundary)
                 row["judgment_comparison"]=comparison
                 for reason in comparison["reasons"]:mismatches[reason]+=1
-                if not comparison["complete"]:raise ValueError("Replay totals differ: "+", ".join(comparison["reasons"]))
-                row.update(status="complete_recorded_totals",offsets=summarize_offsets(events),replay_sha256=before)
-                if native.get("wife_version")==3 and native.get("judge_scale")==1:
+                status="complete_recorded_totals"
+                if not comparison["complete"]:
+                    reasons=set(comparison["reasons"]);proofs={}
+                    if reconcile and reasons=={"tap_counts_differ"}:
+                        expected=native["normalized"] if comparison["reference"]=="TNSNormalized" else native["counts"]
+                        proofs["rounding"]=rounding_evidence(raw,expected)
+                    elif reconcile and reasons=={"mine_counts_differ"}:
+                        inputs=[];header=input_offsets(root,s,raw_inputs=inputs)
+                        if header==row["input_offsets"] and header["status"]=="verified_header":
+                            proofs["mines"]=mine_evidence(raw,inputs,native["mines"])
+                    row["reconciliation"]=proofs
+                    if not proofs or not all(v["compatible"] for v in proofs.values()):
+                        raise ValueError("Replay totals differ: "+", ".join(comparison["reasons"]))
+                    status="compatible_recorded_totals"
+                row.update(status=status,offsets=summarize_offsets(events),replay_sha256=before)
+                if reconcile and native.get("wife_version")==3:
+                    expected=native["normalized"] if comparison["reference"]=="TNSNormalized" else native["counts"]
+                    row["wife3_j4"]=normalized_wife(raw,sum(expected),native["let_go"]+native["hold_missed"],native["mines"],s["goal"],row["offsets"]["median_ms"])
+                elif native.get("wife_version")==3 and native.get("judge_scale")==1:
                     row["wife3_sensitivity"]=centered_wife3(events)
             except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as exc:row.update(status="unavailable",reason=str(exc)[:200])
             counts[row["status"]]+=1
             rows.append(row)
         if installed_token(root)!=token or file_hash(path)!=proof["profile_sha256"]:raise ValueError("Profile or inventory changed")
-    return {"kind":"native527_offset_coverage_v2","passed":bool(rows),"usable_offset_statistics":counts["complete_recorded_totals"],
+    return {"kind":"native527_offset_coverage_v3" if reconcile else "native527_offset_coverage_v2","passed":bool(rows),"usable_offset_statistics":counts["complete_recorded_totals"],
+            "compatible_offset_statistics":counts["compatible_recorded_totals"],"reconciled_policy":"separate_from_exact_training_evidence" if reconcile else None,
             "statistics_available":bool(counts["complete_recorded_totals"]),"mismatch_counts":dict(mismatches),
             "upstream_revision":UPSTREAM_REV,"xml_recovery_warnings":issues,"production_rating_changed":False,
             "model_changed":False,"profile_sha256":proof["profile_sha256"],"eligible":len(eligible),
@@ -156,12 +176,13 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--db",type=Path,required=True);p.add_argument("--output",type=Path,required=True)
     p.add_argument("--limit",type=int,default=0,help="0 examines all eligible published scores")
+    p.add_argument("--reconcile",action="store_true",help="Report compatible rounding/mines and experimental normalized Wife3 separately")
     a=p.parse_args()
     if a.limit<0:p.error("Invalid limit")
     if a.output.exists():raise FileExistsError(a.output)
-    try:report=audit(a.db,a.limit)
+    try:report=audit(a.db,a.limit,reconcile=a.reconcile)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
-        report={"kind":"native527_offset_coverage_v2","passed":False,"reason":str(exc),"model_changed":False}
+        report={"kind":"native527_offset_coverage_v3" if a.reconcile else "native527_offset_coverage_v2","passed":False,"reason":str(exc),"model_changed":False}
     write_new(a.output,json.dumps(report,indent=2,allow_nan=False).encode())
     print(json.dumps({k:v for k,v in report.items() if k!="rows"},indent=2))
     return 0 if report["passed"] else 1
