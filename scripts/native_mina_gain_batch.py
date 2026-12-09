@@ -1,5 +1,6 @@
 """Multichart candidate transport; preserve exact per-command cache keys."""
 from collections import OrderedDict
+from time import perf_counter
 from . import native_mina_library as lib
 from .native_mina_service import commands_for,MAX_COMMANDS,MAX_BATCH_BYTES
 from .native_mina_perf import encode,validate
@@ -38,9 +39,10 @@ def geometry_rows(root,item,v,source,proof,index,native,*,session=False):
         _GEOMETRY[key]=rows
     return rows,False
 
-def prepare_group(root,item,v,requests,*,session=False):
+def prepare_group(root,item,v,requests,*,session=False,metrics=None):
     # Diagnostic/direct callers normalize afresh. Only the desktop session
     # opts in after strict source and timing dependency verification.
+    start=perf_counter()
     source=local_simfile(root,item[0])
     if source is None:raise ValueError("Stale native library source")
     tokens,proof,hashes=lib.source_snapshot(root,source,strict=True)
@@ -50,7 +52,11 @@ def prepare_group(root,item,v,requests,*,session=False):
         or (native and not live_geometry.valid_record(v,v.get("engine_sha256"),live_geometry.timing_binding(root)))):
         raise ValueError("Stale native library source")
     index=ordinal({"variant_key":v["variant_key"],"source_sha256":hashes[str(source)]})
+    if metrics is not None:metrics["prepare_source_and_identity"]+=perf_counter()-start
+    start=perf_counter()
     rows,hit=geometry_rows(root,item,v,source,proof,index,native,session=session)
+    if metrics is not None:metrics["prepare_normalization"]+=perf_counter()-start
+    start=perf_counter()
     commands=[commands_for(rows,[{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]}])[0]
               for chart,target in requests]
     if digest(encode(commands[0]["rows"]))!=v["rows_sha256"] or len(rows)!=v["row_count"]:
@@ -59,7 +65,10 @@ def prepare_group(root,item,v,requests,*,session=False):
         if native and live_geometry.timing_binding(root)!=v.get("timing_binding"):raise ValueError("Native timing binding changed")
         if local_simfile(root,item[0])!=source or lib.source_snapshot(root,source,strict=True)[:2]!=(tokens,proof):
             raise ValueError("Source timing dependencies changed")
+    if metrics is not None:metrics["prepare_commands_and_digest"]+=perf_counter()-start
+    start=perf_counter()
     check()
+    if metrics is not None:metrics["prepare_source_recheck"]+=perf_counter()-start
     check.geometry_session_hit=hit
     return commands,check
 

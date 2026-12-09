@@ -20,10 +20,16 @@ def differences(actual,expected):
 
 class Observe:
     def __init__(self,service,cases,exported):
-        self.service=service;self.cases=cases;self.exported=exported;self.scenarios=[]
+        self.service=service;self.cases=cases;self.exported=exported;self.scenarios=[];self.order_checks=[]
     def calculate_rows(self,rows,specs):
         result=self.service.calculate_rows(rows,specs)
         if all(s["command"]=="ssr" for s in specs):
+            reverse=self.service.calculate_rows(rows,list(reversed(specs)))["results"][::-1]
+            isolated=[self.service.calculate_rows(rows,[s])["results"][0] for s in specs]
+            repeat=self.service.calculate_rows(rows,specs)["results"]
+            for i,s in enumerate(specs):
+                base=result["results"][i]["rows"][0]["values"]
+                self.order_checks.append({"rate":s["rate"],"goal":s["goals"][0],**{name:differences(other[i]["rows"][0]["values"],base) for name,other in (("reverse",reverse),("isolated",isolated),("repeat",repeat))}})
             for c,a in zip(self.cases,result["results"]):
                 row=a["rows"][0]
                 self.scenarios.append({"rate":c["rate"],"goal":c["goal"],"effective_goal":row["effective_goal"],
@@ -63,6 +69,7 @@ def audit(db,folder,admission):
                 except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as exc:
                     entry.update(status="blocked",reason=str(exc))
                 entry["scenarios"]=observer.scenarios
+                entry["order_checks"]=observer.order_checks
                 out.append(entry)
         if live.timing_binding(root)!=binding or file_hash(destination)!=digest(raw):raise ValueError("Capture or timing changed")
     return {"kind":"native527_live_ssr_diagnostics_v1","passed":all(len(x["scenarios"])==2 for x in out),

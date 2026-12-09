@@ -5,7 +5,8 @@ all eight saved axes to match and reject ambiguous PB evidence. Source
 MSD agreement is a prerequisite, not independent SSR geometry proof.
 """
 import argparse
-from collections import Counter,defaultdict
+from collections import Counter,defaultdict,OrderedDict
+from copy import deepcopy
 from contextlib import closing
 import json
 import math
@@ -513,7 +514,27 @@ def impact_v3_candidate(chart,a,model):
     return c
 
 
-def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,impact_v3=False,scan_mode="incremental",audit_grids=False,use_live_geometry=False):
+_PROJECTION_SESSION=None
+def cached_counterfactual(prepared,chart,target,values,*,enabled=True):
+    """Only reuse exact results for the same validated PreparedGain object.
+    Source checks and engine response validation remain outside this cache.
+    """
+    global _PROJECTION_SESSION
+    if not enabled:
+        return counterfactual([],prepared.variants[0],chart["chart_key"],chart["analysis_rate"],target,values,prepared=prepared),False
+    if _PROJECTION_SESSION is None or _PROJECTION_SESSION[0] is not prepared:
+        _PROJECTION_SESSION=(prepared,OrderedDict())
+    memo=_PROJECTION_SESSION[1]
+    key=(chart["chart_key"],chart["analysis_rate"],target,tuple(values[k] for k in SKILLS))
+    if key in memo:
+        memo.move_to_end(key)
+        return deepcopy(memo[key]),True
+    value=counterfactual([],prepared.variants[0],chart["chart_key"],chart["analysis_rate"],target,values,prepared=prepared)
+    memo[key]=deepcopy(value)
+    if len(memo)>512:memo.popitem(last=False)
+    return value,False
+
+def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False,impact_v2=False,impact_v3=False,scan_mode="incremental",audit_grids=False,use_live_geometry=False,projection_memo=True):
     if type(candidate_budget) is not int or not SSR_GAIN_LIMIT<=candidate_budget<=192:raise ValueError("Invalid experimental candidate budget")
     if impact_v3 and (impact_v2 or a["pool"]!="Overall"):raise ValueError("Invalid experimental hybrid request")
     start=time.monotonic();axis=a["pool"];rates=list(range(a["min_rate"],a["max_rate"]+1,5))
@@ -600,7 +621,11 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             selected=[]
             mark("shortlist")
             projection_seconds=0.;projection_calls=0
-            projection_cache={}
+            projection_cache={};projection_detail=Counter()
+            def timed(name,fn,*args,**kwargs):
+                t=time.perf_counter()
+                try:return fn(*args,**kwargs)
+                finally:projection_detail[name]+=time.perf_counter()-t
             if candidates and time.monotonic()-start<BUDGET_SECONDS:
                 with NativeMinaService(dbpath,config,engine=engine,timeout=12,evict=True) as service:
                     if multichart:
@@ -608,9 +633,9 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                         def flush():
                             nonlocal pending,checks,entries,projection_calls
                             if not pending:return
-                            for check in checks:check()
+                            for check in checks:timed("source_pre_batch",check)
                             answers=[]
-                            for part in chunks(pending):
+                            for part in timed("batch_serialization",lambda:list(chunks(pending))):
                                 remaining=BUDGET_SECONDS-(time.monotonic()-start)
                                 if remaining<=0:
                                     result["gain_truncated"]=True;return
@@ -619,17 +644,19 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                                 # EngineCache already validates exact command outputs. Keep
                                 # counters separate from logical projections for benchmarks.
                                 before=dict(service.backend.stats) if service.backend is not None else {}
-                                answers.extend(run_commands(service,part))
+                                answers.extend(timed("engine_cache_and_transport",run_commands,service,part))
                                 if service.backend is not None:
                                     for k in ("hits","misses","processes","coalesced"):
                                         projection_cache[k]=projection_cache.get(k,0)+service.backend.stats[k]-before.get(k,0)
                                 else:projection_cache["processes"]=projection_cache.get("processes",0)+1
                                 projection_calls+=len(part)
-                            for check in checks:check()
+                            for check in checks:timed("source_post_batch",check)
                             for (candidate,_),answer in zip(entries,answers):
                                 chart=candidate["chart"];target=candidate["target_accuracy"]
                                 answer=answer["rows"][0]
-                                p=counterfactual([],prepared.variants[0],chart["chart_key"],chart["analysis_rate"],target,answer["values"],prepared=prepared)
+                                p,hit=timed("rating_counterfactual",cached_counterfactual,prepared,chart,target,answer["values"],enabled=projection_memo)
+                                k="rating_hits" if hit else "rating_misses"
+                                projection_cache[k]=projection_cache.get(k,0)+1
                                 if p["status"]!="projected" or not p["selected"] or p["delta"][axis]<=0:
                                     diagnostics[p["status"] if p["status"]!="projected" else "not_selected_or_no_positive_gain"]+=1;continue
                                 candidate.update(rating_gain=p["delta"][axis],rating_before=p["before"][axis],rating_after=p["after"][axis],
@@ -646,7 +673,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                                 if pending:break
                             item,v=group[0][1]
                             try:
-                                commands,check=prepare_group(root,item,v,[(c["chart"],c["target_accuracy"]) for c,_ in group],session=True)
+                                commands,check=timed("geometry_prepare",prepare_group,root,item,v,[(c["chart"],c["target_accuracy"]) for c,_ in group],session=True,metrics=projection_detail)
                             except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as exc:
                                 result["gain_skipped"]+=len(group);diagnostics[str(exc)[:160]]+=len(group);continue
                             if getattr(check,"geometry_session_hit",False):projection_cache["geometry_hits"]=projection_cache.get("geometry_hits",0)+1
@@ -692,6 +719,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                                 projection_seconds+=time.monotonic()-projection_start;projection_calls+=len(group)
             mark("projection_batch")
             result["gain_projection_cache"]=projection_cache
+            result["gain_projection_detail_seconds"]={k:round(v,6) for k,v in projection_detail.items()}
             result["gain_projection_calls"]=projection_calls
             result["gain_projection_seconds"]=round(projection_seconds,6)
             verify_primary_records(snapshot["path"],snapshot["ns"],snapshot["primary"],snapshot["token"])
