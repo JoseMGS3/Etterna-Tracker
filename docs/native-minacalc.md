@@ -1202,3 +1202,12 @@ verifies ordinal and optional supplied native rows, and can report separate
 reference and computed MSD grids via timing_probe --native-only.
 Neither MSD equality nor cache timing identity establishes historical cache
 origin. Native timing candidates remain diagnostic; no automatic promotion.
+
+## 6O.8.5 — Saved and live rating shadow
+
+The read-only rating_shadow CLI reconstructs the current saved-profile
+baseline and reports the selected score counts. An optional existing
+rating-only export is bound to the same profile/root and compared by
+ScoreKey, all eligibility fields, Float32 SSR values, and PB flags.
+Matching aggregate ratings alone are insufficient for PB identity.
+No publication or production admission is performed.
