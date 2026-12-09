@@ -19,6 +19,6 @@ class LegacySMTests(unittest.TestCase):
 
     def test_media_metadata_only(self):
         raw=b"#MUSIC:caf\xe9.ogg;#BANNER:ni\xf1o.png;#BPMS:0=120;"
-        self.assertEqual(safe_sm_text(raw),"#MUSIC:caf\ufffd.ogg;#BANNER:ni\ufff1o.png;#BPMS:0=120;")
+        self.assertEqual(safe_sm_text(raw),"#MUSIC:caf\ufffd.ogg;#BANNER:ni\ufffdo.png;#BPMS:0=120;")
         for bad in (b"#MUSIC:foo\\\xff.ogg;",b"#BANNER:foo#\xff.png;",b"#MUSIC:foo//\xff;"):
             with self.subTest(bad=bad),self.assertRaises(ValueError):safe_sm_text(bad)
