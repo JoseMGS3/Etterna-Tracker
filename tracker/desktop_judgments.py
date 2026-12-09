@@ -6,6 +6,7 @@ offsetplot.lua. No scoring/eligibility changes. Coordinates are native rows
 """
 import math
 import sqlite3
+from statistics import median,pstdev
 from pathlib import Path
 from .profile import read_profile
 from .replay_audit import read_text
@@ -163,6 +164,17 @@ def manip_detail(root,play,events):
             "source":"published_variant" if expected else "current_unique_chart",
             "reason":None if samples else "Insufficient comparable notes in either hand"}
 
+def verified_offset_summary(events):
+    # Only called for totals-matched, hash-stable replay evidence.
+    def describe(values):
+        return {"hits":len(values),"median_ms":median(values),"sd_ms":pstdev(values)} if values else None
+    lanes=[[e[1] for e in events if e[1] is not None and e[3]<5 and e[2]==i] for i in range(4)]
+    values=[x for lane in lanes for x in lane]
+    if len(values)<30:return None
+    return {"policy":"matching_recorded_totals_v1","overall":describe(values),
+            "by_lane":[describe(x) for x in lanes],
+            "excluded_miss_or_sentinel":sum(e[3]==5 for e in events)}
+
 def detail(root,profile,play):
     # New publications carry native summary; old publications can read the
     # original XML entry on demand with score identity and saved metadata checks.
@@ -189,6 +201,7 @@ def detail(root,profile,play):
         from .incremental_store import file_hash
         replay_sha=file_hash(path)
         events,counts,drops,mines=parse_v2(read_text(path))
+        if file_hash(path)!=replay_sha:raise ValueError("Replay changed during reading")
         expected=native["normalized"]
         if native["judge_scale"]==1 and any(x is None for x in expected):expected=native["counts"]
         hold_counts=(native["let_go"],native["hold_missed"])
@@ -198,11 +211,15 @@ def detail(root,profile,play):
         # check, not a proof of exact chart geometry or physical input.
         out.update(events=events,complete=complete,reason=None if complete else
                    "Replay totals differ from saved native judgments; section values describe recorded events only.")
+        if complete:out["offset_summary"]=verified_offset_summary(events)
         try:
             out["manip"]=manip_detail(root,play,events)
             if file_hash(path)!=replay_sha:raise ValueError("Replay changed during MF analysis")
         except (OSError,ValueError,KeyError,TypeError,ArithmeticError,RuntimeError,sqlite3.Error) as exc:
             out["manip"]={"policy":MF_POLICY,"samples":[],"reason":str(exc)[:300]}
+        if file_hash(path)!=replay_sha:
+            out.update(events=[],complete=False,reason="Replay changed during detail")
+            out.pop("offset_summary",None);out.pop("manip",None)
     except (OSError,ValueError,KeyError,OverflowError) as e:
         out["reason"]="Replay unavailable: "+str(e)
     return out

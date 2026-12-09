@@ -1355,3 +1355,16 @@ source digest / strict selected-source check remains. No directory verdict
 persists across requests. Do not enable by default before local A/B parity.
 Group commands share validated rows and chunk sizing uses exact canonical
 JSON component lengths; the engine cache still computes full command keys.
+
+### Residual accuracy experiment and verified timing display
+
+native_mina_residual_backtest trains regularized residual corrections on
+rolling inner held-out ChartKeys from outer training data only. Fixed
+features, scaling, ridge penalty and 1 pp cap; compare intercept-only,
+map-only, timing-only, map+timing, and map+timing+recorded global offset.
+All ablations share the same outer paired scores; fallback is v3. No
+production model change and no independent untouched test set. Only exact
+recorded-total offsets are used, not compatible-only v3 reconciliations.
+Score detail additionally displays per-lane and full-replay timing summaries
+only after matching recorded totals and a stable replay hash. It does not
+infer historical visual delay or physical hardware latency.

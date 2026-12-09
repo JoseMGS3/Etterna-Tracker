@@ -18,7 +18,8 @@ class DirectoryResolver(LibraryResolver):
         self.fallback_paths=0
 
     def directory(self,parent):
-        if parent in self.directories:return self.directories[parent]
+        key=str(parent)
+        if key in self.directories:return self.directories[key]
         canonical=parent.resolve(strict=True)
         if str(canonical)!=str(parent) or not canonical.is_relative_to(self.songs):return None
         before=directory_token(parent)
@@ -29,8 +30,8 @@ class DirectoryResolver(LibraryResolver):
                 # can change the identity string used by the library.
                 entries[e.name]=e
         if directory_token(parent)!=before:raise ValueError("Directory changed during enumeration")
-        self.directories[parent]=(before,entries)
-        return self.directories[parent]
+        self.directories[key]=(before,entries)
+        return self.directories[key]
 
     def source(self,value):
         if value in self.paths:
@@ -56,7 +57,8 @@ class DirectoryResolver(LibraryResolver):
     def finish(self):
         # Never carry directory or DirEntry data into another request.
         # Fail closed if a directory or its ancestor changed during scan.
-        for parent,(token,_) in self.directories.items():
+        for key,(token,_) in self.directories.items():
+            parent=Path(key)
             if str(parent.resolve(strict=True))!=str(parent) or directory_token(parent)!=token:
                 raise ValueError("Library directory changed during fast path scan")
         if self.songs.resolve()!=self.songs:raise ValueError("Songs root changed during fast path scan")
