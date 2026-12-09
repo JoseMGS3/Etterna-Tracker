@@ -33,7 +33,7 @@ from .native_mina_expected_gain import aggregate
 
 MODES=("global","logit","local_recent")
 DEPTHS=("quick","balanced","deep","adaptive")
-CATEGORIES=("new_chart","new_rate","point_beats_pb","tail_beats_pb")
+CATEGORIES=("new_chart","new_rate","point_beats_pb","point_at_or_below_pb")
 POLICY="native527_expected_gain_adaptive_v1"
 
 def coverage_path(dbpath):
@@ -41,7 +41,7 @@ def coverage_path(dbpath):
 
 def candidate_category(known,pb,goal):
     if pb is None:return "new_rate" if known else "new_chart"
-    return "point_beats_pb" if f32(goal)>pb else "tail_beats_pb"
+    return "point_beats_pb" if f32(goal)>pb else "point_at_or_below_pb"
 
 def balanced_shortlist(buckets,budget):
     """Round-robin the four opportunity types, then use spare capacity."""
@@ -123,19 +123,28 @@ def choose_refinement(entries,mode,level):
         if len(selected)>=count+max(1,count//2):break
     return selected
 
-def run_level(service,root,grids,prepared,entry,mode,n,cache,checks):
-    m=entry["models"][mode];points=scenario_points(m["distribution"],n);pb=entry["pb"]
+def project_points(service,root,grids,prepared,entry,points,cache,checks):
+    pb=entry["pb"]
     goals=sorted({f32(p["accuracy"]) for p in points if pb is None or f32(p["accuracy"])>pb})
     if any(g<=f32(.8) for g in goals):raise ValueError("Sampled improving goal outside native gain domain")
     ident=(entry["chart"]["chart_id"],rate_key(entry["chart"]["analysis_rate"]))
     t=perf_counter()
     if ident not in cache:
+        cache[ident]={"rows":None,"check":None,"projected":{}}
+    state=cache[ident];projected=state["projected"]
+    missing=[g for g in goals if g not in projected]
+    if state["check"] is None or missing and state["rows"] is None:
         item,v=grids[ident[0]]
         base,check=prepare_group(root,item,v,[(entry["chart"],.93)],session=True)
-        cache[ident]=(base[0]["rows"],check,{})
+        rows=base[0]["rows"]
+        # Keep exact per-goal projections even if serialized geometry is
+        # evicted; bound this second request-local geometry store.
+        for other in cache.values():
+            if other is not state and sum(len(x["rows"]) for x in cache.values() if x["rows"] is not None)+len(rows)>300000:
+                other["rows"]=None
+        state["rows"]=rows;state["check"]=check
         checks.append(check)
-    rows,check,projected=cache[ident];check()
-    missing=[g for g in goals if g not in projected]
+    rows,check=state["rows"],state["check"];check()
     if missing:
         commands=commands_for(rows,[{"command":"ssr","rate":entry["chart"]["analysis_rate"],"goals":missing}])
         answers=run_commands(service,commands)[0]["rows"]
@@ -147,7 +156,11 @@ def run_level(service,root,grids,prepared,entry,mode,n,cache,checks):
     result=aggregate(points,[projected[f32(p["accuracy"])] if f32(p["accuracy"]) in projected else
                       {"gain":0.,"effective_goal":None,"selected":False} for p in points])
     result.update(new_engine_goals=len(missing),reused_goals=len(goals)-len(missing),elapsed_seconds=perf_counter()-t)
-    m["levels"][str(n)]=result
+    return result
+
+def run_level(service,root,grids,prepared,entry,mode,n,cache,checks):
+    m=entry["models"][mode]
+    m["levels"][str(n)]=project_points(service,root,grids,prepared,entry,scenario_points(m["distribution"],n),cache,checks)
 
 def support_diagnostics(history):
     from .native_mina_probability_backtest import split_first
@@ -213,8 +226,22 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
                 # A later failed refinement must not silently revert to a
                 # coarser apparently successful estimate.
                 m["adaptive_level"]=max(map(int,m["levels"]),default=0) if not m["errors"] else 0
-            if reference:stage(mode,19,entries)
+        if reference:
+            # Adaptive decisions are frozen before computing the controls.
+            # All models first receive their requested adaptive budget.
+            for n in (5,9,19):
+                for mode in modes:stage(mode,n,entries)
+            for e in entries:
+                if perf_counter()-start>=seconds:
+                    truncated=True;break
+                try:
+                    e["point_projection"]=project_points(service,root,grids,prepared,e,
+                        [{"accuracy":e["goal"],"probability":1.}],cache,checks)
+                except ValueError as exc:
+                    if "outside native gain domain" not in str(exc):raise
+                    e["point_projection_error"]=str(exc)
         service._check()
+    support_report=support_diagnostics(history) if reference else None
     for check in checks:check()
     verify_primary_records(snap["path"],snap["ns"],snap["primary"],snap["token"])
     if overlay.load(dbpath,root,config,sha)!=snap["recovered"] or use_live and live.load(dbpath,root,config,sha)!=snap["live"]:raise ValueError("Geometry overlay changed")
@@ -224,8 +251,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     for x in excluded.values():
         if file_hash(Path(x["source_identity"]["source"]))!=x["source_identity"]["source_sha256"]:raise ValueError("Excluded execution source changed")
     if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token or file_hash(coverage)!=coverage_hash:raise ValueError("Profile, inventory or coverage changed")
-    rankings={};comparison={};cross_model={}
-    support_report=support_diagnostics(history) if reference else None
+    rankings={};comparison={};cross_model={};fixed_comparison={};discovery={}
     for mode in modes:
         valid=[e for e in entries if e["models"][mode]["adaptive_level"] and not e["models"][mode]["errors"]]
         def value(e,ref=False):
@@ -242,6 +268,20 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
             "top5_overlap_vs_19":len({tuple(identity(e)) for e in ref_order[:5]}&{tuple(identity(e)) for e in approx_order[:5]}),
             "adaptive_levels":dict(Counter(e["models"][mode]["adaptive_level"] for e in valid))}
     if reference:
+        for mode in modes:
+            paired_levels=[e for e in entries if all(str(n) in e["models"][mode]["levels"] for n in (5,9,19))]
+            def gain(e,n):return e["models"][mode]["levels"][str(n)]["expected_gain"]
+            def top(n):return {(e["chart"]["chart_id"],e["chart"]["analysis_rate"]) for e in sorted(paired_levels,key=lambda e:(-gain(e,n),e["chart"]["chart_id"],e["chart"]["analysis_rate"]))[:5]}
+            fixed_comparison[mode]={}
+            for n in (5,9,19):
+                err=[abs(gain(e,n)-gain(e,19)) for e in paired_levels]
+                fixed_comparison[mode][str(n)]={"paired":len(err),"mean_abs_error_vs_19":mean(err) if err else None,
+                    "max_abs_error_vs_19":max(err) if err else None,"top5_overlap_vs_19":len(top(n)&top(19))}
+            point_pairs=[e for e in paired_levels if "point_projection" in e]
+            discovery[mode]={"point_paired":len(point_pairs),
+                "positive_expected_nonpositive_point":[{"chart_id":e["chart"]["chart_id"],"rate":e["chart"]["analysis_rate"],
+                    "category":e["category"],"expected_gain":gain(e,19),"point_gain":e["point_projection"]["expected_gain"]}
+                    for e in point_pairs if gain(e,19)>0 and e["point_projection"]["expected_gain"]<=0]}
         paired=[e for e in entries if all("19" in e["models"][m]["levels"] and not e["models"][m]["errors"] for m in modes)]
         for mode in modes:
             cross_model[mode]={"paired_candidates":len(paired),
@@ -266,7 +306,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         "excluded_execution_scores":list(excluded),"shortlist_diagnostics":dict(diag),"candidate_categories":dict(Counter(e["category"] for e in entries)),
         "candidate_budget":budget,"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
         "time_truncated":truncated,"elapsed_seconds":perf_counter()-start,
-        "support_diagnostics":support_report,"cross_model_reference":cross_model,"frozen":frozen,
+        "support_diagnostics":support_report,"cross_model_reference":cross_model,"fixed_scenario_comparison":fixed_comparison,"discovery":discovery,"frozen":frozen,
         "notes":"Bounded proxy shortlist, not exhaustive. Conditional on eligible observed scores; PB mass is modeled strict threshold exceedance, not calibrated next-attempt success. Adaptive refinement is heuristic; 19 is not ground truth. Exact same goal reused only within candidate/rate; strict source checks retained."}
 
 def recommend_expected(dbpath,db,a):
@@ -308,13 +348,14 @@ def main():
     for name in ("db","coverage","output"):p.add_argument("--"+name,type=Path,required=True)
     p.add_argument("--budget",type=int,choices=(12,24,48),default=24)
     p.add_argument("--played",choices=("all","played","unplayed"),default="all")
+    p.add_argument("--query",default="");p.add_argument("--min-rate",type=int,default=95);p.add_argument("--max-rate",type=int,default=105)
     p.add_argument("--depth",choices=DEPTHS,default="adaptive")
     p.add_argument("--mode",choices=(*MODES,"compare"),default="compare")
     p.add_argument("--reference",action="store_true")
     a=p.parse_args()
     if a.output.exists():raise FileExistsError(a.output)
     try:
-        options=recommend_options({"tab":"ssr_gain","mode":"native","pool":"Overall","min_rate":95,"max_rate":105,"played":a.played})
+        options=recommend_options({"tab":"ssr_gain","mode":"native","pool":"Overall","min_rate":a.min_rate,"max_rate":a.max_rate,"played":a.played,"query":a.query})
         with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
             db.execute("BEGIN")
             r=run_locked(a.db,db,options,a.coverage,MODES if a.mode=="compare" else (a.mode,),a.depth,a.budget,reference=a.reference,seconds=240,freeze=True)

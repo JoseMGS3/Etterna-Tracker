@@ -1469,3 +1469,12 @@ against the frozen PB threshold, not all gameplay attempts or actual rating
 gain. Missing and ambiguous outcomes are counted. A local hash and clock
 are not independently trusted timestamps. --reference also reports paired
 19-scenario rankings across distribution models.
+The reference experiment freezes adaptive choices first, then fills the
+fixed 5/9/19 controls for all models and computes an actual native
+single-point counterfactual on the same shortlist. It reports candidates
+with positive 19-scenario expected gain but nonpositive point gain, not
+just a tail heuristic. Reference stage times include reuse and are not
+isolated cold benchmarks. The request-local row cache is bounded to
+300,000 rows while retaining verified exact-goal results; evicted rows
+are prepared again when needed. The PB category is explicitly named
+point_at_or_below_pb, even when the distribution has no positive tail.
