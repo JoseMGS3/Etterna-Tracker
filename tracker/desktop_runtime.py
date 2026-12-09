@@ -563,6 +563,13 @@ class Controller:
                 theory=root/"engines/etterna-dan-theoretical.exe" if root else None
                 return dict({k:v for k,v in settings(self.db).items() if k!="baseline"},bundled=root is not None,
                             bundled_theory=str(theory) if theory and theory.is_file() else "")
+            if action=="native_rating_verified":
+                if args:raise ValueError("Verified rating does not accept arbitrary inputs")
+                if bundle_root():raise ValueError("MinaCalc 527 packaging pending")
+                if self.busy():raise ValueError("Verified rating unavailable during another operation")
+                from scripts.native_mina_rating_admission import safe_verified_locked
+                with exclusive(update_lock(self.db)):
+                    return safe_verified_locked(self.db)
             if action=="native_rating_shadow":
                 if args:raise ValueError("Shadow diagnostics do not accept arbitrary inputs")
                 if bundle_root():raise ValueError("MinaCalc 527 packaging pending")

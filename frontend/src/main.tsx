@@ -1,6 +1,6 @@
 import React, {useEffect,useState} from "react";
 import {createRoot} from "react-dom/client";
-import {getProfile,getPlays,getScore,skills,runtimeStatus,updateProfile,setQueryPublication,invalidateQueries,nativeRatingShadow} from "./api";
+import {getProfile,getPlays,getScore,skills,runtimeStatus,updateProfile,setQueryPublication,invalidateQueries,nativeRatingShadow,nativeRatingVerified} from "./api";
 import type {RuntimeStatus,NativeRatingShadow} from "./api";
 import {SettingsPage,UpdateStrip} from "./settings";
 import type {Profile,Play,Page,Tab,Sort,Skill,Side,Chart} from "./api";
@@ -30,16 +30,16 @@ const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 const count=(n:number)=>n.toLocaleString("en-US");
 
 function RatingPanel({profile,selectSkill,selectSide}:{profile:Profile;selectSkill:(s:Skill)=>void;selectSide:(s:Side)=>void}) {
-  const [mode,setMode]=useState<"saved"|"native">("saved"),[shadow,setShadow]=useState<NativeRatingShadow|null>(null),[checking,setChecking]=useState(false),[shadowError,setShadowError]=useState("");
+  const [mode,setMode]=useState<"saved"|"native"|"verified">("saved"),[shadow,setShadow]=useState<NativeRatingShadow|null>(null),[checking,setChecking]=useState(false),[shadowError,setShadowError]=useState("");
   const identity=profile.profile_sha256;
   useEffect(()=>{setShadow(null);setShadowError("");setMode("saved")},[identity,profile.published_at]);
-  async function checkNative(){setChecking(true);setShadow(null);setShadowError("");try{setShadow(await nativeRatingShadow())}catch(e){setShadowError(String(e))}finally{setChecking(false)}}
-  const trusted=mode==="native"&&Boolean(identity&&shadow?.passed&&shadow.baseline?.profile_sha256===identity);
+  async function checkNative(next:"native"|"verified"){setChecking(true);setShadow(null);setShadowError("");try{setShadow(await (next==="verified"?nativeRatingVerified():nativeRatingShadow()))}catch(e){setShadowError(String(e))}finally{setChecking(false)}}
+  const trusted=mode!=="saved"&&Boolean(identity&&shadow?.passed&&shadow.baseline?.profile_sha256===identity&&(mode!=="verified"||shadow.verified_display&&shadow.live_pb_identity_proven));
   const shown=trusted&&shadow?.baseline?shadow.baseline.reconstructed:profile.ratings;
   const axes=skills.slice(1).map((s,i)=>({s,color:colors[i],value:shown[s]})).sort((a,b)=>(b.value??-1)-(a.value??-1));
   const best=axes[0]?.value!=null?axes[0].s:null;
   const max=Math.max(1,...axes.map(x=>x.value??0));
-  return <section className="panel insights"><h2><i/>Skill rating</h2><label>Rating source <select aria-label="Rating source" value={mode} onChange={e=>{const next=e.target.value as "saved"|"native";setMode(next);if(next==="native")void checkNative()}}><option value="saved">Saved Etterna (default)</option><option value="native">Native 527 reconstruction (preview)</option></select></label>{mode==="native"&&<><button type="button" disabled={checking} onClick={()=>void checkNative()}>{checking?"Validating…":"Revalidate native rating"}</button><p className="muted foot">{trusted?"Validated reconstructed rating for this publication.":"Showing saved rating until native reconstruction passes."} {shadowError||shadow?.reason||""}</p></>}
+  return <section className="panel insights"><h2><i/>Skill rating</h2><label>Rating source <select aria-label="Rating source" value={mode} onChange={e=>{const next=e.target.value as "saved"|"native"|"verified";setMode(next);setShadow(null);if(next!=="saved")void checkNative(next)}}><option value="saved">Saved Etterna (default)</option><option value="native">Native 527 reconstruction (preview)</option><option value="verified">Native 527 · live-verified publication</option></select></label>{mode!=="saved"&&<><button type="button" disabled={checking} onClick={()=>void checkNative(mode)}>{checking?"Validating…":"Revalidate native rating"}</button><p className="muted foot">{trusted?(mode==="verified"?"Live-verified reconstructed rating for this publication.":"Validated reconstructed rating for this publication."):"Showing saved rating until native reconstruction passes."} {shadowError||shadow?.reason||""}</p></>}
     <div className="rating-head"><div><small>Overall rating</small><strong>{fmt(shown.Overall)}</strong></div><div><small>Best skillset</small><strong className="best">{best??"—"}</strong></div></div>
     <div className="dan-grid">{(["rc","ln"] as Side[]).map(side=>{const d=profile.final_ratings[side==="rc"?"rice":"ln"];return <button key={side} className="dan-card" onClick={()=>selectSide(side)} title={side==="rc"?"Open Regular Dan rating details":"Open LN Dan plays"}><small>{side==="rc"?"Regular Dan":"LN Dan"}</small><DanBadge label={d?.final_label} side={side}/><span>{fmt(d?.final_raw)}</span></button>})}</div>
     <div className="skill-bars">{axes.map(({s,color,value})=><button className="skill-bar-row" key={s} onClick={()=>selectSkill(s)} title={s+" — "+fmt(value)}><span>{s}</span><span className="skill-track"><span style={{width:(value==null?0:Math.max(0,Math.min(100,value/max*100)))+"%",background:color}}/></span><b>{fmt(value)}</b></button>)}</div>

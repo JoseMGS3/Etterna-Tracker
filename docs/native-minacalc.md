@@ -1424,3 +1424,11 @@ candidate distributions. No below-domain mass discarded, no negative gains
 clamped, no hypothetical PB applied cumulatively. Global residuals default;
 other v2 distributions opt-in. Scope is not exhaustive search or calibrated
 attempt/PB probability; 19 scenarios are a comparison, not an exact integral.
+
+Explicit native_mina_rating_admission --admit authorizes only the current
+profile's live-verified display, bound to exact live PB inventory and
+all eight axes, current profile, executable hash, capture manifest and
+export hash. The UI can select this source separately from saved and
+shadow preview. Every selection/revalidation reruns live capture audit;
+new publication resets to saved. No score, official rating or global
+production engine setting is changed. Portable activation remains blocked.

@@ -70,8 +70,9 @@ export interface NativeMinaStatus {selected:"legacy"|"native527";effective_produ
 export interface NativeMinaProbe {passed:boolean;engine_sha256:string;info:{calc_version:number;binding_revision:string};row_count:number;cache:{hits:number;misses:number;processes:number;requests:number}|null;cache_state:{entries:number;file_bytes:number}|null;results:{mode:string;rows:{values:Record<Skill,number>}[]}[];production_enabled:false}
 export const nativeMinaStatus=()=>invoke<NativeMinaStatus>("desktop_runtime",{command:"native_mina_status",args:{}});
 export const nativeMinaProbe=()=>invoke<NativeMinaProbe>("desktop_runtime",{command:"native_mina_probe",args:{}});
-export interface NativeRatingShadow {passed:boolean;reason?:string;production_rating_changed:false;production_admission?:false;live_pb_identity_proven:boolean;selected_score_counts?:number[];baseline?:{saved:Record<Skill,number>;reconstructed:Record<Skill,number>;max_abs_error:number;tolerance:number;scores:number;selection_variants:number;profile_sha256:string}}
+export interface NativeRatingShadow {passed:boolean;reason?:string;production_rating_changed:false;production_admission?:false;display_admission?:boolean;verified_display?:boolean;live_pb_identity_proven:boolean;selected_score_counts?:number[];baseline?:{saved:Record<Skill,number>;reconstructed:Record<Skill,number>;max_abs_error:number;tolerance:number;scores:number;selection_variants:number;profile_sha256:string}}
 export const nativeRatingShadow=()=>invoke<NativeRatingShadow>("desktop_runtime",{command:"native_rating_shadow",args:{}});
+export const nativeRatingVerified=()=>invoke<NativeRatingShadow>("desktop_runtime",{command:"native_rating_verified",args:{}});
 export const nativeMinaClear=()=>invoke<{cleared:boolean;entries_removed:number}>("desktop_runtime",{command:"native_mina_clear",args:{}});
 export const discoverEtterna=(root:string)=>invoke<{roots:string[];profiles:string[]}>("desktop_runtime",{command:"discover",args:{root}});
 export const saveSettings=(args:Partial<DesktopSettings>)=>invoke<{saved:boolean;blockers:string[]}>("desktop_runtime",{command:"save",args});
