@@ -91,7 +91,7 @@ def correct(goal,x,indices,coef):
 def evaluate(rows,evidence,start,end):
     train,test,cutoff=split(rows,start,end)
     examples=[];inner=[];seen=set()
-    # Nine temporal validation windows on outer training only.
+    # Fourteen possible temporal windows on outer training only.
     for i in range(6,20):
         a=i/20;b=(i+1)/20
         try:past,held,t=split(train,a,b)

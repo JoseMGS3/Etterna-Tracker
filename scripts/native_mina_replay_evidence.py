@@ -15,6 +15,14 @@ def heads(raw):
         if a[0]!="H" and (len(a)==3 or int(a[3]) in (1,2,5)):
             yield a[1]
 
+def inward_float32(value,lower):
+    # Return the nearest representable positive Float32 inside the interval.
+    rounded=f32(value)
+    if (lower and rounded<value) or (not lower and rounded>value):
+        bits=struct.unpack("<I",struct.pack("<f",rounded))[0]
+        rounded=struct.unpack("<f",struct.pack("<I",bits+(1 if lower else -1)))[0]
+    return rounded
+
 def rounding_evidence(raw,expected):
     """Feasibility, not proof of the original unrounded values.
     Each six-decimal field represents an interval of width 1 microsecond.
@@ -25,9 +33,11 @@ def rounding_evidence(raw,expected):
         value=float(token)
         lo=hi=judge(value)
         if re.fullmatch(r"[+-]?\d+\.\d{6}",token) and value!=1.:
-            # Conservative closed interval; account for original Float32.
-            lo=judge(max(0.,abs(value)-.0000005))
-            hi=judge(abs(value)+.0000005)
+            # Closed decimal interval, restricted to representable Float32.
+            # Exact tie behavior is not recoverable; label as compatibility.
+            low=inward_float32(max(0.,abs(value)-.0000005),True)
+            high=inward_float32(abs(value)+.0000005,False)
+            if low<=high:lo,hi=judge(low),judge(high)
         if hi==lo:fixed[lo]+=1
         elif hi==lo+1:ambiguous[lo]+=1
         else:raise ValueError("Unexpected rounding interval")

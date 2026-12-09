@@ -157,7 +157,8 @@ def audit(dbpath,limit,*,reconcile=False):
                 row.update(status=status,offsets=summarize_offsets(events),replay_sha256=before)
                 if reconcile and native.get("wife_version")==3:
                     expected=native["normalized"] if comparison["reference"]=="TNSNormalized" else native["counts"]
-                    row["wife3_j4"]=normalized_wife(raw,sum(expected),native["let_go"]+native["hold_missed"],native["mines"],s["goal"],row["offsets"]["median_ms"])
+                    try:row["wife3_j4"]=normalized_wife(raw,sum(expected),native["let_go"]+native["hold_missed"],native["mines"],s["goal"],row["offsets"]["median_ms"])
+                    except (ValueError,TypeError,ArithmeticError) as exc:row["wife3_j4_unavailable"]=str(exc)[:200]
                 elif native.get("wife_version")==3 and native.get("judge_scale")==1:
                     row["wife3_sensitivity"]=centered_wife3(events)
             except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as exc:row.update(status="unavailable",reason=str(exc)[:200])

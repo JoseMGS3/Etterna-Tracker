@@ -221,5 +221,6 @@ def detail(root,profile,play):
             out.update(events=[],complete=False,reason="Replay changed during detail")
             out.pop("offset_summary",None);out.pop("manip",None)
     except (OSError,ValueError,KeyError,OverflowError) as e:
-        out["reason"]="Replay unavailable: "+str(e)
+        out.update(events=[],complete=False,reason="Replay unavailable: "+str(e))
+        out.pop("offset_summary",None);out.pop("manip",None)
     return out

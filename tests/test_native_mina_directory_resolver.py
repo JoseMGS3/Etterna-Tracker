@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,7 +21,9 @@ class DirectoryResolverTests(unittest.TestCase):
                 self.assertEqual(fast.identity(row),legacy.identity(row))
             self.assertEqual(fast.fast_paths,2)
             fast.finish()
+            before=parent.stat().st_mtime_ns
             (parent/"new.sm").write_text("new")
+            os.utime(parent,ns=(before,before+2_000_000_000))
             with self.assertRaises(ValueError):fast.finish()
     def test_chunk_length_equivalence(self):
         rows=[[1,0.],[2,1.]]
