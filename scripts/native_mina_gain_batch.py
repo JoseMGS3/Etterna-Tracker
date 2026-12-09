@@ -18,10 +18,10 @@ _GEOMETRY=OrderedDict()
 MAX_GEOMETRY_ROWS=300000
 MAX_GEOMETRY_CHARTS=128
 
-def geometry_rows(root,item,v,source,proof,index,native):
+def geometry_rows(root,item,v,source,proof,index,native,*,session=False):
     key=(str(root),str(source),v["variant_key"],proof,v.get("timing"),v.get("timing_binding"),
          v.get("source_evidence"),v["rows_sha256"],v["row_count"],v.get("engine_sha256"))
-    hit=_GEOMETRY.get(key)
+    hit=_GEOMETRY.get(key) if session else None
     if hit is not None:
         _GEOMETRY.move_to_end(key)
         return hit,True
@@ -32,13 +32,15 @@ def geometry_rows(root,item,v,source,proof,index,native):
     else:n={"rows":recover_sm(source,index)} if v.get("source_evidence")==EVIDENCE else lib.normalize(source,index,emulate_cache=True,use_lifts=False)
     rows=n["rows"]
     if digest(encode(rows))!=v["rows_sha256"] or len(rows)!=v["row_count"]:raise ValueError("SSR geometry differs from the analyzed MSD source")
-    if len(rows)<=MAX_GEOMETRY_ROWS:
+    if session and len(rows)<=MAX_GEOMETRY_ROWS:
         while _GEOMETRY and (len(_GEOMETRY)>=MAX_GEOMETRY_CHARTS or sum(len(x) for x in _GEOMETRY.values())+len(rows)>MAX_GEOMETRY_ROWS):
             _GEOMETRY.popitem(last=False)
         _GEOMETRY[key]=rows
     return rows,False
 
-def prepare_group(root,item,v,requests):
+def prepare_group(root,item,v,requests,*,session=False):
+    # Diagnostic/direct callers normalize afresh. Only the desktop session
+    # opts in after strict source and timing dependency verification.
     source=local_simfile(root,item[0])
     if source is None:raise ValueError("Stale native library source")
     tokens,proof,hashes=lib.source_snapshot(root,source,strict=True)
@@ -48,7 +50,7 @@ def prepare_group(root,item,v,requests):
         or (native and not live_geometry.valid_record(v,v.get("engine_sha256"),live_geometry.timing_binding(root)))):
         raise ValueError("Stale native library source")
     index=ordinal({"variant_key":v["variant_key"],"source_sha256":hashes[str(source)]})
-    rows,hit=geometry_rows(root,item,v,source,proof,index,native)
+    rows,hit=geometry_rows(root,item,v,source,proof,index,native,session=session)
     commands=[commands_for(rows,[{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]}])[0]
               for chart,target in requests]
     if digest(encode(commands[0]["rows"]))!=v["rows_sha256"] or len(rows)!=v["row_count"]:

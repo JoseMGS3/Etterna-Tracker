@@ -306,6 +306,31 @@ class DesktopGainTests(unittest.TestCase):
             recover.return_value=[[1,0.],[2,2.]]
             with self.assertRaises(ValueError):batch.prepare_group(Path("."),("a.sm",),v,[({"analysis_rate":1.},.93)])
 
+    def test_geometry_session_reuses_rows_but_checks_source(self):
+        from collections import OrderedDict
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts import native_mina_gain_batch as batch
+        from scripts.native_mina_legacy_overlay import EVIDENCE
+        from scripts.native_mina_export import digest
+        from scripts.native_mina_perf import encode
+        source=Path("a.sm");rows=[[1,0.],[2,1.]]
+        v={"inventory_identity":"ident","stat_digest":"token","source_digest":"proof",
+           "timing":batch.lib.TIMING,"comparison":"exact_cache_match","source_evidence":EVIDENCE,
+           "variant_key":"V1:"+"a"*64+":0","rows_sha256":digest(encode(rows)),"row_count":2}
+        args=(Path("."),("a.sm",),v,[({"analysis_rate":1.},.93)])
+        with patch.object(batch,"_GEOMETRY",OrderedDict()),patch.object(batch,"local_simfile",return_value=source),patch.object(batch.lib,"identity",return_value="ident"),patch.object(batch.lib,"source_snapshot",return_value=("token","proof",{str(source):"a"*64})) as snapshot,patch.object(batch,"recover_sm",return_value=rows) as recover:
+            first,check=batch.prepare_group(*args,session=True)
+            self.assertFalse(check.geometry_session_hit)
+            second,check=batch.prepare_group(*args,session=True)
+            self.assertTrue(check.geometry_session_hit)
+            self.assertEqual(first,second)
+            self.assertEqual(recover.call_count,1)
+            snapshot.return_value=("token","changed",{str(source):"b"*64})
+            with self.assertRaises(ValueError):check()
+            with self.assertRaises(ValueError):batch.prepare_group(*args,session=True)
+            self.assertEqual(recover.call_count,1)
+
     def test_sqlite_administrative_change_requires_same_records(self):
         from pathlib import Path
         from unittest.mock import patch

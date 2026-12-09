@@ -646,7 +646,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                                 if pending:break
                             item,v=group[0][1]
                             try:
-                                commands,check=prepare_group(root,item,v,[(c["chart"],c["target_accuracy"]) for c,_ in group])
+                                commands,check=prepare_group(root,item,v,[(c["chart"],c["target_accuracy"]) for c,_ in group],session=True)
                             except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as exc:
                                 result["gain_skipped"]+=len(group);diagnostics[str(exc)[:160]]+=len(group);continue
                             if getattr(check,"geometry_session_hit",False):projection_cache["geometry_hits"]=projection_cache.get("geometry_hits",0)+1
