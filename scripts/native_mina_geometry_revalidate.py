@@ -101,7 +101,7 @@ def audit(db,folder,*,admit=False):
         count=publish(db,root,config,sha,accepted) if admit and accepted else 0
     return {"kind":"native527_live_geometry_revalidation_v1","verification_counts":dict(Counter(r.get("verification","blocked") for r in out)),"passed":bool(accepted),"production_rating_changed":False,
             "selected":len(groups),"verified":len(accepted),"blocked":len(groups)-len(accepted),
-            "admitted":count,"exact_live_scenarios_per_verified_chart":len(SCENARIOS),
+            "admitted":count,"prior_or_fresh_exact_scenarios_per_verified_chart":len(SCENARIOS),
             "verified_msd_comparisons":dict(Counter(v["comparison"] for v in accepted.values())),"rows":out}
 
 def main():

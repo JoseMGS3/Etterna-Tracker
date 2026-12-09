@@ -1295,3 +1295,9 @@ matching judgment totals; centered Wife3 is a descriptive sensitivity
 estimate, not a replacement for SSRNormPercent. Portable smoke now checks
 the optional staged native executable under embedded Python; runtime
 activation and license review remain gated.
+
+native_mina_rating_transition compares two rating-only live captures of
+the same profile and pinned engine, with a successful prior audit and a
+fresh current audit. It requires at least one newly observed eligible
+ScoreKey and exact current live rating equality. PB changes and removed
+keys are reported; no production rating is written or admitted.
