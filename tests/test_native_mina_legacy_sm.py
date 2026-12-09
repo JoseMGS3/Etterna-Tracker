@@ -1,0 +1,18 @@
+import tempfile
+from pathlib import Path
+import unittest
+from scripts.native_mina_legacy_sm import safe_sm_text,recover_sm
+from scripts.native_mina_normalizer import normalize
+
+class LegacySMTests(unittest.TestCase):
+    def test_display_only_preserves_geometry_and_bytes(self):
+        raw=b"#TITLE:Caf\xe9;\n#BPMS:0=120;\n#NOTES:dance-single::Hard:9:0,0,0,0,0:\n1000\n0100\n0010\n0001\n;"
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"legacy.sm";p.write_bytes(raw)
+            q=Path(tmp)/"clean.sm";q.write_text(safe_sm_text(raw),encoding="utf-8")
+            self.assertEqual(recover_sm(p,0),normalize(q,0,emulate_cache=True)["rows"])
+            self.assertEqual(p.read_bytes(),raw)
+    def test_reject_structural_bytes(self):
+        for raw in (b"#BPMS:0=12\xff;",b"#NOTES:dance-single:Caf\xe9:Hard:9:0:1000;",
+                    b"#UNKNOWN:\xff;",b"#TITLE:a\\\xff;",b"\xff#TITLE:ok;",b"#TITLE:a\x00;"):
+            with self.subTest(raw=raw),self.assertRaises(ValueError):safe_sm_text(raw)

@@ -1130,3 +1130,15 @@ production migration, or automatic admission of timing discrepancies.
 Native-cache audit: 3388/3388 comparable scenarios exact; 112 unresolved.
 Raw simfile: 2723/3213 exact geometry, maximum SSR error 0.589998.
 MSD agreement alone is insufficient to select runtime timing.
+
+## 6O.8.4f/g/h — Multichart and impact candidate
+
+CLI-only --multichart shares up to eight independent SSR commands per
+transport, with exact per-variant source snapshots and individual cache
+keys. --impact-shortlist ranks by positive MSD headroom relative to the
+saved rating axes; it is a heuristic, not SSR, an upper bound or parity.
+The final ranking still uses exact-command counterfactuals. Saved baseline
+is reused within the same process only after profile hash, inventory token,
+installation, engine and publication checks. The library scan remains fresh.
+Desktop shortlist defaults and production rating are unchanged pending real
+benchmarks. No change to the existing library namespace.

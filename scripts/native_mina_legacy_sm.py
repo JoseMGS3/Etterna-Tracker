@@ -1,0 +1,39 @@
+"""Read-only legacy SM recovery candidate; never edit a source or admit a grid."""
+import re
+from pathlib import Path
+from .native_mina_normalizer import sm_ssc,MAX_BYTES,MAX_ROWS,sub
+
+DISPLAY_TAGS={"TITLE","SUBTITLE","ARTIST","TITLETRANSLIT","SUBTITLETRANSLIT","ARTISTTRANSLIT","CREDIT","GENRE"}
+TAG=re.compile(r"#([A-Za-z0-9_]+)\s*:\s*(.*?);",re.S)
+BAD=re.compile(r"[\udc80-\udcff]")
+
+def safe_sm_text(raw):
+    text=raw.decode("utf-8-sig",errors="surrogateescape")
+    if "\x00" in text:raise ValueError("NUL in legacy SM")
+    # Only repair invalid bytes within recognized display fields. Require
+    # unambiguous tag boundaries; never change notes or identity fields.
+    def replace(m):
+        k,v=m.group(1).upper(),m.group(2)
+        if not BAD.search(v):return m.group(0)
+        if k not in DISPLAY_TAGS or any(c in v for c in ("#","\\","//")):
+            raise ValueError("Invalid UTF-8 in structural or ambiguous SM tag: "+k)
+        return m.group(0)[:m.start(2)-m.start()]+BAD.sub("\ufffd",v)+";"
+    clean=TAG.sub(replace,text)
+    if BAD.search(clean):raise ValueError("Invalid UTF-8 outside display tags")
+    return clean
+
+def recover_sm(path,index):
+    path=Path(path)
+    if path.suffix.lower()!=".sm" or path.stat().st_size>MAX_BYTES:raise ValueError("Unsupported legacy source")
+    raw=path.read_bytes()
+    text=safe_sm_text(raw)
+    masks,timing=sm_ssc(text,"sm",index,emulate_cache=True)
+    rows=[r for r in sorted(masks) if timing.judgable(r)]
+    if not rows or len(rows)>MAX_ROWS:raise ValueError("Native row count out of bounds")
+    absolute=[[r,masks[r],t] for r,t in zip(rows,timing.elapsed(rows))]
+    origin=absolute[0][2]
+    serialized=[[m,sub(t,origin)] for _,m,t in absolute if m]
+    if not serialized or any(not 0<=t<=3600 for _,t in serialized) or any(b[1]<a[1] for a,b in zip(serialized,serialized[1:])):
+        raise ValueError("Invalid serialized native times")
+    if raw!=path.read_bytes():raise ValueError("Source changed during normalization")
+    return serialized

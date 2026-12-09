@@ -238,3 +238,24 @@ class DesktopGainTests(unittest.TestCase):
             self.assertEqual(gain.project_many(service,Path("."),("a.sm",),v,requests,SimpleNamespace(variants=[[]])),[("first",.93),("second",.96)])
             self.assertEqual(service.calculate_chart.call_count,1)
             self.assertEqual(service.calculate_chart.call_args.args[3],[{"command":"ssr","rate":.9,"goals":[.93]},{"command":"ssr","rate":1.,"goals":[.96]}])
+
+    def test_impact_rank_considers_all_axes(self):
+        from scripts.native_mina_desktop_gain import impact_rank
+        before={k:28. for k in SKILLS};before["JackSpeed"]=21.
+        def candidate(axis):
+            values={k:20. for k in SKILLS};values[axis]=29.
+            return {"chart":{"msds":values},"_rank":(0,)}
+        self.assertLess(impact_rank(candidate("JackSpeed"),before,"Overall"),
+                        impact_rank(candidate("Stream"),before,"Overall"))
+
+    def test_multichart_chunks_and_transport_order(self):
+        from unittest.mock import Mock,patch
+        from scripts.native_mina_gain_batch import chunks,run_commands
+        commands=[{"command":"ssr","rows":[[1,0.],[2,float(i+1)]],"rate":1.,"goals":[.93]} for i in range(9)]
+        self.assertEqual([len(c) for c in chunks(commands)],[8,1])
+        service=Mock();service.backend=None
+        service._transport.return_value=[{},{"first":1},{"second":2}]
+        with patch("scripts.native_mina_gain_batch.verify_info"),patch("scripts.native_mina_gain_batch.validate") as validate:
+            self.assertEqual(run_commands(service,commands[:2]),[{"first":1},{"second":2}])
+            self.assertEqual(service._transport.call_args.args[1],[{"command":"info"}]+commands[:2])
+            self.assertEqual(validate.call_count,2)

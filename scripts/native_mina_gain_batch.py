@@ -1,0 +1,50 @@
+"""Multichart candidate transport; preserve exact per-command cache keys."""
+from . import native_mina_library as lib
+from .native_mina_service import commands_for,MAX_COMMANDS,MAX_BATCH_BYTES
+from .native_mina_perf import encode,validate
+from .native_mina_export import digest
+from .native_mina_audit import verify_info
+from .native_mina_normalizer_audit import ordinal
+from tracker.desktop_charts import local_simfile
+
+def prepare_group(root,item,v,requests):
+    source=local_simfile(root,item[0])
+    if source is None:raise ValueError("Stale native library source")
+    tokens,proof,hashes=lib.source_snapshot(root,source,strict=True)
+    if (v.get("inventory_identity")!=lib.identity(item) or tokens!=v.get("stat_digest")
+        or proof!=v.get("source_digest") or v.get("timing")!=lib.TIMING
+        or v.get("comparison")!="exact_cache_match"):
+        raise ValueError("Stale native library source")
+    index=ordinal({"variant_key":v["variant_key"],"source_sha256":hashes[str(source)]})
+    n=lib.normalize(source,index,emulate_cache=True,use_lifts=False)
+    commands=[commands_for(n["rows"],[{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]}])[0]
+              for chart,target in requests]
+    if digest(encode(commands[0]["rows"]))!=v["rows_sha256"] or len(n["rows"])!=v["row_count"]:
+        raise ValueError("SSR geometry differs from the analyzed MSD source")
+    def check():
+        if local_simfile(root,item[0])!=source or lib.source_snapshot(root,source,strict=True)[:2]!=(tokens,proof):
+            raise ValueError("Source timing dependencies changed")
+    check()
+    return commands,check
+
+def chunks(commands):
+    group=[];size=0
+    for c in commands:
+        n=len(encode(c))+1
+        if group and (len(group)>=MAX_COMMANDS or size+n>MAX_BATCH_BYTES):
+            yield group;group=[];size=0
+        group.append(c);size+=n
+    if group:yield group
+
+def run_commands(service,commands):
+    service._check()
+    if not 1<=len(commands)<=MAX_COMMANDS:raise ValueError("Invalid multichart batch size")
+    if service.backend is not None:
+        info,*answers=service.backend.request(service.engine,[{"command":"info"}]+commands)
+    else:
+        info,*answers=service._transport(service.engine,[{"command":"info"}]+commands)
+    verify_info(info)
+    if len(answers)!=len(commands):raise ValueError("Incomplete native engine batch")
+    for c,a in zip(commands,answers):validate(c,a)
+    service._check()
+    return answers

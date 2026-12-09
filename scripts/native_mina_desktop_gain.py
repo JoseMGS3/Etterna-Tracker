@@ -27,12 +27,14 @@ from .native_mina_rating import rate_key,selection_variants
 from .native_mina_perf import PreparedGain
 from .native_mina_gain import counterfactual
 from .native_mina_service import NativeMinaService
+from .native_mina_gain_batch import prepare_group,run_commands,chunks
 from .native_mina_matrix import GRID,msd_interpolate
 
 POLICY="native527_saved_profile_candidate_v1"
 BASELINE_TOLERANCE=.0001
 BUDGET_SECONDS=45
 MAX_SCORES=200000
+_BASELINE_SESSION=None
 
 def metadata(db,key):
     r=db.execute("SELECT value FROM meta WHERE key=?",(key,)).fetchone()
@@ -160,7 +162,8 @@ def validate_published_inventory(db,scores,installed,profile,config):
         raise ValueError("Saved and published score inventories differ; unproven omissions="+str(len(missing-ignored))+", unexpected published exclusions="+str(len(ignored-missing))+"; "+detail)
     return len(missing)
 
-def prepare_baseline(db,root,config,*,native=None,inventory_token=None):
+def prepare_baseline(db,root,config,*,native=None,inventory_token=None,session_key=None):
+    global _BASELINE_SESSION
     profile=metadata(db,"profile")
     path=Path(profile.get("native_profile") or "").resolve(strict=True)
     if path!=Path(config["profile"]).resolve(strict=True) or not path.is_relative_to((root/"Save/LocalProfiles").resolve()):
@@ -169,8 +172,17 @@ def prepare_baseline(db,root,config,*,native=None,inventory_token=None):
     if file_hash(path)!=sha:raise ValueError("Saved profile changed; Reload before SSR Gain")
     token=installed_token(root) if inventory_token is None else inventory_token
     if installed_token(root)!=token:raise ValueError("Native inventory changed before baseline")
-    scores,recovery=read_baseline_scores(path)
     installed=set(cache_metadata(root) if native is None else native)
+    key=(session_key,str(root),str(path),sha,token,frozenset(installed))
+    cached=_BASELINE_SESSION
+    if session_key is not None and cached is not None and cached[0]==key:
+        scores,rows,prepared,proof=cached[1:]
+        excluded=validate_published_inventory(db,scores,installed,profile,config)
+        if proof["saved"]!=profile.get("ratings") or excluded!=proof["published_non4k_exclusions"]:
+            raise ValueError("Published saved baseline differs from cached proof")
+        if file_hash(path)!=sha or installed_token(root)!=token:raise ValueError("Profile or native inventory changed during baseline")
+        return rows,prepared,dict(proof,session_hit=True),path,token
+    scores,recovery=read_baseline_scores(path)
     excluded_non4k=validate_published_inventory(db,scores,installed,profile,config)
     rows,ties=reconstruct(scores,installed)
     defaults=[r for r in rows if r["ssr_source"]=="xml_loader_default_zero"]
@@ -189,14 +201,16 @@ def prepare_baseline(db,root,config,*,native=None,inventory_token=None):
     if any(abs(x)>BASELINE_TOLERANCE for x in errors.values()):
         raise ValueError("Native527 saved baseline mismatch (max abs %.8f); live PB evidence or profile migration required"%max(map(abs,errors.values())))
     if file_hash(path)!=sha or installed_token(root)!=token:raise ValueError("Profile or native inventory changed during baseline")
-    return rows,prepared,{"saved":saved,"reconstructed":prepared.before,"errors":errors,
+    proof={"saved":saved,"reconstructed":prepared.before,"errors":errors,
                           "max_abs_error":max(map(abs,errors.values())),"tolerance":BASELINE_TOLERANCE,
                           "scores":len(rows),"saved_scores":len(scores),"excluded_not_installed":len(scores)-len(rows),
                           "published_non4k_exclusions":excluded_non4k,"xml_default_ssrs":default_counts,
                           "pb_accuracy_field":"SSRNormPercent",
                           "selection_variants":len(variants),"equivalent_pb_ties":ties,
                           "profile_sha256":sha,"source":"saved_profile_unique_or_equivalent_pb",
-                          "live_pb_identity_proven":False,"profile_recovery_warnings":recovery},path,token
+                          "live_pb_identity_proven":False,"profile_recovery_warnings":recovery}
+    if session_key is not None:_BASELINE_SESSION=(key,scores,rows,prepared,proof)
+    return rows,prepared,dict(proof,session_hit=False),path,token
 
 def equivalent_grid_group(root,members,results):
     """All installed variants must agree in serialized inputs and both grids.
@@ -341,7 +355,15 @@ def projection_groups(candidates,budget):
     return list(groups.values())
 
 
-def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False):
+def impact_rank(candidate,before,axis):
+    # Difficulty headroom is a shortlist heuristic, not a computed gain.
+    axes=SKILLS[1:] if axis=="Overall" else (axis,)
+    values=candidate["chart"]["msds"]
+    headroom=sum(max(0.,values[k]-before[k]) for k in axes)
+    return (-headroom,*candidate["_rank"])
+
+
+def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multichart=False,impact=False):
     if type(candidate_budget) is not int or not SSR_GAIN_LIMIT<=candidate_budget<=192:raise ValueError("Invalid experimental candidate budget")
     start=time.monotonic();axis=a["pool"];rates=list(range(a["min_rate"],a["max_rate"]+1,5))
     timings={};stage_start=start
@@ -353,7 +375,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False):
         "requested_rates":rates,"available_rates":[],"gain_axis":axis,"gain_policy":POLICY,
         "gain_baseline":None,"gain_saved":None,"gain_budget":candidate_budget,"gain_evaluated":0,"gain_skipped":0,
         "gain_candidates":0,"gain_truncated":False,"gain_warning":"Saved-profile candidate; no live PB identity or live SSR parity claim.",
-        "gain_engine":"native527","gain_diagnostics":{},"gain_shortlist_policy":"diverse_v1" if diverse else "original_rank", "gain_projection_batches":0}
+        "gain_engine":"native527","gain_diagnostics":{},"gain_shortlist_policy":"impact_v1" if impact else "diverse_v1" if diverse else "original_rank", "gain_projection_batches":0,"gain_multichart":multichart}
     try:
         with exclusive(update_lock(dbpath)):
             config,root,engine,sha=library.config_root(dbpath)
@@ -361,7 +383,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False):
             token=installed_token(root);native=cache_metadata(root)
             if installed_token(root)!=token:raise ValueError("Native inventory changed during snapshot")
             mark("inventory_snapshot")
-            scores,prepared,proof,path,token=prepare_baseline(db,root,config,native=native,inventory_token=token)
+            scores,prepared,proof,path,token=prepare_baseline(db,root,config,native=native,inventory_token=token,session_key=(str(Path(dbpath).resolve()),sha))
             mark("baseline")
             result.update(gain_baseline=prepared.before[axis],gain_saved=proof["saved"][axis],gain_baseline_proof=proof)
             grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha,native=native)
@@ -395,6 +417,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False):
                     if not candidate:continue
                     if f32(candidate["target_accuracy"])<=pb.get((c["chart_key"],rate_key(r/100)),-math.inf):
                         diagnostics["not_pb_improvement"]+=1;continue
+                    if impact:candidate["_rank"]=impact_rank(candidate,prepared.before,axis)
                     result["gain_candidates"]+=1;candidates.append((candidate,g))
                     if diverse:
                         bucket=buckets[shortlist_bucket(candidate)];bucket.append((candidate,g))
@@ -410,41 +433,84 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False):
             projection_seconds=0.;projection_calls=0
             if candidates and time.monotonic()-start<BUDGET_SECONDS:
                 with NativeMinaService(dbpath,config,engine=engine,timeout=12,evict=True) as service:
-                    for group in projection_groups(candidates,candidate_budget):
-                        remaining=BUDGET_SECONDS-(time.monotonic()-start)
-                        if remaining<=0:result["gain_truncated"]=True;break
-                        item,v=group[0][1]
-                        requests=[(c["chart"],c["target_accuracy"]) for c,_ in group]
-                        service.timeout=min(12,remaining)
-                        result["gain_evaluated"]+=len(group)
-                        projection_start=time.monotonic()
-                        try:
-                            try:
+                    if multichart:
+                        pending=[];checks=[];entries=[]
+                        def flush():
+                            nonlocal pending,checks,entries,projection_calls
+                            if not pending:return
+                            for check in checks:check()
+                            answers=[]
+                            for part in chunks(pending):
+                                remaining=BUDGET_SECONDS-(time.monotonic()-start)
+                                if remaining<=0:
+                                    result["gain_truncated"]=True;return
+                                service.timeout=min(12,remaining)
                                 result["gain_projection_batches"]+=1
-                                answers=project_many(service,root,item,v,requests,prepared)
-                            except ValueError as exc:
-                                # A large source can exceed the multi-command byte bound.
-                                # Preserve the single-command behavior in that case only.
-                                if len(group)==1 or "batch exceeds byte budget" not in str(exc):raise
-                                answers=[]
-                                for chart,target in requests:
-                                    remaining=BUDGET_SECONDS-(time.monotonic()-start)
-                                    if remaining<=0:raise ValueError("Projection budget exhausted")
-                                    service.timeout=min(12,remaining)
-                                    result["gain_projection_batches"]+=1
-                                    answers.append(project(service,root,item,v,chart,target,prepared))
-                            for (candidate,_),(p,effective) in zip(group,answers):
+                                answers.extend(run_commands(service,part))
+                                projection_calls+=len(part)
+                            for check in checks:check()
+                            for (candidate,_),answer in zip(entries,answers):
+                                chart=candidate["chart"];target=candidate["target_accuracy"]
+                                answer=answer["rows"][0]
+                                p=counterfactual([],prepared.variants[0],chart["chart_key"],chart["analysis_rate"],target,answer["values"],prepared=prepared)
                                 if p["status"]!="projected" or not p["selected"] or p["delta"][axis]<=0:
                                     diagnostics[p["status"] if p["status"]!="projected" else "not_selected_or_no_positive_gain"]+=1;continue
                                 candidate.update(rating_gain=p["delta"][axis],rating_before=p["before"][axis],rating_after=p["after"][axis],
                                     potential=p["ssr"][axis],gain_axes=p["delta"],rating_before_axes=p["before"],rating_after_axes=p["after"],
-                                    potential_ssrs=p["ssr"],effective_goal=effective,previous_goal=p["previous_goal"])
+                                    potential_ssrs=p["ssr"],effective_goal=answer["effective_goal"],previous_goal=p["previous_goal"])
                                 candidate.pop("_rank",None);selected.append(candidate)
-                        except (OSError,ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
-                            result["gain_skipped"]+=len(group);diagnostics[str(exc)[:160]]+=len(group)
-                            if "engine" in str(exc).lower() or "cache" in str(exc).lower():raise
-                        finally:
-                            projection_seconds+=time.monotonic()-projection_start;projection_calls+=len(group)
+                            result["gain_evaluated"]+=len(entries)
+                            pending=[];checks=[];entries=[]
+                        projection_start=time.monotonic()
+                        for group in projection_groups(candidates,candidate_budget):
+                            if time.monotonic()-start>=BUDGET_SECONDS:result["gain_truncated"]=True;break
+                            if len(pending)+len(group)>8:
+                                flush()
+                                if pending:break
+                            item,v=group[0][1]
+                            try:
+                                commands,check=prepare_group(root,item,v,[(c["chart"],c["target_accuracy"]) for c,_ in group])
+                            except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as exc:
+                                result["gain_skipped"]+=len(group);diagnostics[str(exc)[:160]]+=len(group);continue
+                            pending.extend(commands);checks.append(check);entries.extend(group)
+                        if pending and time.monotonic()-start<BUDGET_SECONDS:flush()
+                        projection_seconds=time.monotonic()-projection_start
+                    else:
+                        for group in projection_groups(candidates,candidate_budget):
+                            remaining=BUDGET_SECONDS-(time.monotonic()-start)
+                            if remaining<=0:result["gain_truncated"]=True;break
+                            item,v=group[0][1]
+                            requests=[(c["chart"],c["target_accuracy"]) for c,_ in group]
+                            service.timeout=min(12,remaining)
+                            result["gain_evaluated"]+=len(group)
+                            projection_start=time.monotonic()
+                            try:
+                                try:
+                                    result["gain_projection_batches"]+=1
+                                    answers=project_many(service,root,item,v,requests,prepared)
+                                except ValueError as exc:
+                                    # A large source can exceed the multi-command byte bound.
+                                    # Preserve the single-command behavior in that case only.
+                                    if len(group)==1 or "batch exceeds byte budget" not in str(exc):raise
+                                    answers=[]
+                                    for chart,target in requests:
+                                        remaining=BUDGET_SECONDS-(time.monotonic()-start)
+                                        if remaining<=0:raise ValueError("Projection budget exhausted")
+                                        service.timeout=min(12,remaining)
+                                        result["gain_projection_batches"]+=1
+                                        answers.append(project(service,root,item,v,chart,target,prepared))
+                                for (candidate,_),(p,effective) in zip(group,answers):
+                                    if p["status"]!="projected" or not p["selected"] or p["delta"][axis]<=0:
+                                        diagnostics[p["status"] if p["status"]!="projected" else "not_selected_or_no_positive_gain"]+=1;continue
+                                    candidate.update(rating_gain=p["delta"][axis],rating_before=p["before"][axis],rating_after=p["after"][axis],
+                                        potential=p["ssr"][axis],gain_axes=p["delta"],rating_before_axes=p["before"],rating_after_axes=p["after"],
+                                        potential_ssrs=p["ssr"],effective_goal=effective,previous_goal=p["previous_goal"])
+                                    candidate.pop("_rank",None);selected.append(candidate)
+                            except (OSError,ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
+                                result["gain_skipped"]+=len(group);diagnostics[str(exc)[:160]]+=len(group)
+                                if "engine" in str(exc).lower() or "cache" in str(exc).lower():raise
+                            finally:
+                                projection_seconds+=time.monotonic()-projection_start;projection_calls+=len(group)
             mark("projection_batch")
             result["gain_projection_calls"]=projection_calls
             result["gain_projection_seconds"]=round(projection_seconds,6)
@@ -483,6 +549,8 @@ def main():
     p.add_argument("--baseline-only",action="store_true")
     p.add_argument("--candidate-budget",type=int,default=SSR_GAIN_LIMIT)
     p.add_argument("--diverse-shortlist",action="store_true")
+    p.add_argument("--multichart",action="store_true")
+    p.add_argument("--impact-shortlist",action="store_true")
     a=p.parse_args();report={"kind":"native527_desktop_gain_audit","production_rating_changed":False}
     from tracker.desktop_charts import recommend_options
     try:
@@ -495,7 +563,7 @@ def main():
                     report.update(passed=True,baseline=proof,engine_sha256=sha)
             else:
                 result=recommend(a.db,db,recommend_options({"tab":"ssr_gain","mode":"native","pool":a.skill,
-                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}),candidate_budget=a.candidate_budget,diverse=a.diverse_shortlist)
+                    "min_rate":a.min_rate,"max_rate":a.max_rate,"limit":24}),candidate_budget=a.candidate_budget,diverse=a.diverse_shortlist,multichart=a.multichart,impact=a.impact_shortlist)
                 report.update(passed=not result.get("gain_blocked",False) and bool(result["items"]),result=result)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError,sqlite3.Error) as exc:
         report.update(passed=False,reason=str(exc))
