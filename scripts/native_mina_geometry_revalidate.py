@@ -97,7 +97,7 @@ def audit(db,folder,*,admit=False):
         for cid,v in accepted.items():
             item=rows[cid];source=local_simfile(root,item[0])
             if source is None or not lib.valid_result(root,source,item,v,strict=True):raise ValueError("Accepted source changed")
-        if admit and set(old)-set(groups):raise ValueError("Capture does not cover existing overlay; refusing replacement")
+        if admit and set(old)-set(accepted):raise ValueError("Not all previously admitted records revalidated; refusing partial replacement")
         count=publish(db,root,config,sha,accepted) if admit and accepted else 0
     return {"kind":"native527_live_geometry_revalidation_v1","verification_counts":dict(Counter(r.get("verification","blocked") for r in out)),"passed":bool(accepted),"production_rating_changed":False,
             "selected":len(groups),"verified":len(accepted),"blocked":len(groups)-len(accepted),

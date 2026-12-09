@@ -1478,3 +1478,15 @@ isolated cold benchmarks. The request-local row cache is bounded to
 300,000 rows while retaining verified exact-goal results; evicted rows
 are prepared again when needed. The PB category is explicitly named
 point_at_or_below_pb, even when the distribution has no positive tail.
+
+### Rating-first Expected Gain screening
+Prioritize skill difficulty headroom before PB-tail proxy. Screen up to twice
+the final budget using one real native projection at the highest represented
+accuracy. Positive screens get priority; up to a quarter of the final budget
+is reserved for nonpositive controls. This is not a monotone upper bound or
+exhaustive search. Domain partition preserves exact no-PB-improvement zeros,
+reports unresolved low-goal mass, and ranks by known weighted contribution
+when the full expectation is unavailable. Conditional expectation and
+scenario weights remain visible in reports. Best-rate grouping only compares
+evaluated candidates. Revalidation refuses publication if any previously
+admitted chart failed revalidation, not just if its capture case is absent.

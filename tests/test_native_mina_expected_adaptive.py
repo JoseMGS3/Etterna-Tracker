@@ -24,3 +24,13 @@ class AdaptiveExpectedTests(unittest.TestCase):
         self.assertTrue(r["exceeded_frozen_pb"])
         self.assertAlmostEqual(r["crps_pp"],1.75)
         self.assertIsNone(evaluate_distribution([(.9,1.)],.9,None)["pb_brier"])
+
+    def test_domain_partition_and_grouping(self):
+        from scripts.native_mina_expected_adaptive import domain_partition,best_rate
+        dist=[(.75,.2),(.9,.3),(.98,.5)]
+        kept,unknown=domain_partition(dist,None)
+        self.assertAlmostEqual(unknown,.2)
+        self.assertAlmostEqual(sum(w for _,w in kept),1.)
+        self.assertAlmostEqual(domain_partition(dist,.85)[1],0.)
+        items=[{"chart":{"chart_key":"a","analysis_rate":1.}},{"chart":{"chart_key":"a","analysis_rate":.95}},{"chart":{"chart_key":"b","analysis_rate":1.}}]
+        self.assertEqual(best_rate(items),[items[0],items[2]])

@@ -362,7 +362,7 @@ DAN_TRAINING_POOLS=("rc","ln","speed","stamina","jack","tech","hybrid_rc","hybri
 
 def recommend_options(args):
     from .desktop_insights import SKILLS
-    allowed={"tab","mode","pool","level","rate","min_rate","max_rate","min_increase","max_increase","played","pb_mode","query","limit","offset","gain_depth","gain_model","gain_geometry","expected_distribution","expected_depth"}
+    allowed={"tab","mode","pool","level","rate","min_rate","max_rate","min_increase","max_increase","played","pb_mode","query","limit","offset","gain_depth","gain_model","gain_geometry","expected_distribution","expected_depth","expected_group"}
     if set(args)-allowed:raise ValueError("Invalid recommendation options")
     mode=args.get("mode","native")
     a=dict(tab="training",mode=mode,pool="Overall" if mode=="native" else "rc",
@@ -387,6 +387,7 @@ def recommend_options(args):
     if "gain_model" in a and (a["tab"]!="ssr_gain" or a["gain_model"] not in ("dominant","selected","hybrid","expected")):raise ValueError("Invalid native gain model")
     if "gain_geometry" in a and (a["tab"]!="ssr_gain" or a["gain_geometry"] not in ("auto","exact")):raise ValueError("Invalid native gain geometry policy")
     if a.get("gain_model") in ("hybrid","expected") and a["pool"]!="Overall":raise ValueError("Hybrid and Expected Gain support Overall only")
+    if "expected_group" in a and (a.get("gain_model")!="expected" or type(a["expected_group"]) is not bool):raise ValueError("Invalid Expected Gain grouping")
     if "expected_distribution" in a or "expected_depth" in a:
         if a.get("gain_model")!="expected" or a.get("expected_distribution","logit") not in ("global","logit","local_recent") or a.get("expected_depth","adaptive") not in ("quick","balanced","deep","adaptive"):
             raise ValueError("Invalid Expected Gain options")

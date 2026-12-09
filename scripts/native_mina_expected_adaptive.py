@@ -94,7 +94,7 @@ def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key)
             category=candidate_category(linked,pb,goal)
             headroom=sum(max(0.,values[k]-prepared.before[k]) for k in SKILLS[1:])
             diag["supported:"+category]+=1
-            rank=(-int(pb is None or f32(tail)>pb),-headroom,-tail,-goal,-est["maps"],p["chart_id"],rate)
+            rank=(-headroom,-int(pb is None or f32(tail)>pb),-values[dominant],-tail,-goal,-est["maps"],p["chart_id"],rate)
             bucket=buckets[category]
             bucket.append({"chart":p,"estimate":est,"goal":goal,"pb":pb,"category":category,"_rank":rank})
             if len(bucket)>budget*4:
@@ -158,9 +158,37 @@ def project_points(service,root,grids,prepared,entry,points,cache,checks):
     result.update(new_engine_goals=len(missing),reused_goals=len(goals)-len(missing),elapsed_seconds=perf_counter()-t)
     return result
 
+def domain_partition(dist,pb):
+    """Keep mass with a known zero (not a PB), or a supported projection."""
+    kept=[(v,w) for v,w in dist if (pb is not None and f32(v)<=pb) or f32(v)>f32(.8)]
+    mass=math.fsum(w for _,w in kept)
+    return ([(v,w/mass) for v,w in kept] if mass>0 else []),max(0.,1.-mass)
+
 def run_level(service,root,grids,prepared,entry,mode,n,cache,checks):
     m=entry["models"][mode]
-    m["levels"][str(n)]=project_points(service,root,grids,prepared,entry,scenario_points(m["distribution"],n),cache,checks)
+    dist,unknown=domain_partition(m["distribution"],entry["pb"])
+    if not dist:raise ValueError("All mass outside native gain domain")
+    result=project_points(service,root,grids,prepared,entry,scenario_points(dist,n),cache,checks)
+    # Estimate only the known contribution to the expectation. Never label
+    # omitted outcomes as zero rating changes. Preserve their probability.
+    result["conditional_expected_gain"]=result["expected_gain"]
+    result["unresolved_mass"]=unknown
+    for k in ("expected_gain","positive_gain_mass","negative_gain_mass"):
+        result[k]*=1-unknown
+    for p in result["scenarios"]:p["probability"]*=1-unknown
+    result["complete_domain"]=unknown<1e-12
+    m["levels"][str(n)]=result
+
+def screen_rank(entry):
+    return (-entry["preliminary"]["expected_gain"],*entry["_rank"])
+
+def best_rate(items):
+    """Input must already be ordered by descending ranking score."""
+    seen=set();out=[]
+    for item in items:
+        k=item["chart"]["chart_key"]
+        if k not in seen:seen.add(k);out.append(item)
+    return out
 
 def support_diagnostics(history):
     from .native_mina_probability_backtest import split_first
@@ -192,9 +220,9 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     cal,inner=calibration(history,cutoff)
     if not support(cal,50,30):raise ValueError("Insufficient probability calibration")
     model=build_personal_model(history)["native"]
-    entries,diag=shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]))
+    entries,diag=shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget*2,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]))
     for e in entries:
-        e.pop("_rank");e["models"]={}
+        e["models"]={}
         _,v=grids[e["chart"]["chart_id"]]
         e["geometry"]={k:v.get(k) for k in ("variant_key","source_digest","rows_sha256","row_count","timing","source_evidence")}
         for mode in modes:
@@ -202,8 +230,32 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
             e["models"][mode]={"distribution":dist,"p10":quantile(dist,.1),"p90":quantile(dist,.9),"pb_mass":pb_mass(dist,e["pb"]),
                 "unsupported_mass":math.fsum(w for v,w in dist if f32(v)<=f32(.8) and (e["pb"] is None or f32(v)>e["pb"])),
                 "support":info,"levels":{},"errors":{}}
-    checks=[];cache={};truncated=False;stage_times={}
+    checks=[];cache={};truncated=False;stage_times={};screened=[];screen_counts=Counter()
     with NativeMinaService(dbpath,config,engine=engine,timeout=12,evict=True) as service:
+        t=perf_counter()
+        for e in entries:
+            if perf_counter()-start>=seconds:
+                truncated=True;break
+            # One optimistic native projection at the highest represented
+            # accuracy. This is a screening heuristic, not an upper bound.
+            upper=max(max(v for v,w in m["distribution"] if w>0) for m in e["models"].values())
+            if e["pb"] is not None and f32(upper)<=e["pb"]:
+                screen_counts["no_pb_tail"]+=1;continue
+            if f32(upper)<=f32(.8):
+                screen_counts["outside_domain"]+=1;continue
+            e["preliminary"]=project_points(service,root,grids,prepared,e,[{"accuracy":upper,"probability":1.}],cache,checks)
+            screen_counts["positive" if e["preliminary"]["expected_gain"]>0 else "nonpositive"]+=1
+            screened.append(e)
+        stage_times["preliminary"]=perf_counter()-t
+        # Use positive screens first, then reserve up to a quarter for
+        # nonpositive controls (selection changes need not be monotonic).
+        positive=sorted((e for e in screened if e["preliminary"]["expected_gain"]>0),key=screen_rank)
+        other=sorted((e for e in screened if e["preliminary"]["expected_gain"]<=0),key=screen_rank)
+        reserve=min(budget//4,len(other))
+        entries=positive[:budget-reserve]+other[:reserve]
+        used={id(e) for e in entries}
+        entries+=( [e for e in positive+other if id(e) not in used][:budget-len(entries)] )
+        for e in screened:e.pop("_rank",None)
         def stage(mode,n,pool):
             nonlocal truncated
             t=perf_counter()
@@ -245,7 +297,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     for check in checks:check()
     verify_primary_records(snap["path"],snap["ns"],snap["primary"],snap["token"])
     if overlay.load(dbpath,root,config,sha)!=snap["recovered"] or use_live and live.load(dbpath,root,config,sha)!=snap["live"]:raise ValueError("Geometry overlay changed")
-    for cid in {e["chart"]["chart_id"] for e in entries}|{cid for members in equivalent.values() for cid in members}:
+    for cid in {e["chart"]["chart_id"] for e in screened}|{cid for members in equivalent.values() for cid in members}:
         item,v=grids[cid];source=local_simfile(root,item[0])
         if source is None or not lib.valid_result(root,source,item,v,strict=True):raise ValueError("Candidate source changed")
     for x in excluded.values():
@@ -304,10 +356,10 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         "grid_diagnostics":grid_diag,"geometry_state":snap["live_state"],"modes":list(modes),"depth":depth,
         "calibration_residuals":len(cal),"calibration_keys":len({r["chart_key"] for r in cal}),"inner":inner,
         "excluded_execution_scores":list(excluded),"shortlist_diagnostics":dict(diag),"candidate_categories":dict(Counter(e["category"] for e in entries)),
-        "candidate_budget":budget,"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
+        "candidate_budget":budget,"preliminary_budget":budget*2,"preliminary_counts":dict(screen_counts),"preliminary_evaluated":len(screened),"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
         "time_truncated":truncated,"elapsed_seconds":perf_counter()-start,
         "support_diagnostics":support_report,"cross_model_reference":cross_model,"fixed_scenario_comparison":fixed_comparison,"discovery":discovery,"frozen":frozen,
-        "notes":"Bounded proxy shortlist, not exhaustive. Conditional on eligible observed scores; PB mass is modeled strict threshold exceedance, not calibrated next-attempt success. Adaptive refinement is heuristic; 19 is not ground truth. Exact same goal reused only within candidate/rate; strict source checks retained."}
+        "notes":"Rating-first bounded shortlist with optimistic native screening, not exhaustive. Expected gain is conditional on eligible observed scores; where unresolved domain mass exists the ranking uses only its known weighted contribution, not a full expectation. PB exceedance is not calibrated next-attempt success. Adaptive and preliminary selection are heuristics; 19 is not ground truth."}
 
 def recommend_expected(dbpath,db,a):
     mode=a.get("expected_distribution","logit");depth=a.get("expected_depth","adaptive")
@@ -329,6 +381,7 @@ def recommend_expected(dbpath,db,a):
                 "positive_gain_mass":v["positive_gain_mass"],"negative_gain_mass":v["negative_gain_mass"],
                 "min_gain":v["min_sampled_gain"],"max_gain":v["max_sampled_gain"],"unsupported_mass":m["unsupported_mass"]}})
     items.sort(key=lambda e:(-e["rating_gain"],e["chart"]["chart_id"],e["chart"]["analysis_rate"]))
+    if a.get("expected_group",False):items=best_rate(items)
     return {"policy":POLICY,"items":items[a["offset"]:a["offset"]+a["limit"]],"total":len(items),"limit":a["limit"],"offset":a["offset"],
         "anchor":None,"anchor_maps":0,"pool_maps":report["calibration_keys"],"as_of":report["history_cutoff"],
         "reason":None if items else "No positive expected gain in the supported bounded shortlist.",
@@ -340,13 +393,13 @@ def recommend_expected(dbpath,db,a):
         "gain_geometry_state":report["geometry_state"],"gain_grid_diagnostics":report["grid_diagnostics"],
         "gain_candidates":sum(v for k,v in report["shortlist_diagnostics"].items() if k.startswith("supported:")),
         "gain_evaluated":len(report["rankings"][mode]),"gain_skipped":len(report["candidates"])-len(report["rankings"][mode]),
-        "gain_truncated":True,"gain_elapsed_seconds":report["elapsed_seconds"],"gain_warning":report["notes"]+
+        "gain_truncated":True,"gain_time_truncated":report["time_truncated"],"gain_preliminary_evaluated":report["preliminary_evaluated"],"gain_elapsed_seconds":report["elapsed_seconds"],"gain_warning":report["notes"]+
         (" Time budget reached." if report["time_truncated"] else ""),"gain_diagnostics":report["shortlist_diagnostics"]}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("db","coverage","output"):p.add_argument("--"+name,type=Path,required=True)
-    p.add_argument("--budget",type=int,choices=(12,24,48),default=24)
+    p.add_argument("--budget",type=int,choices=(12,24,48,96),default=24)
     p.add_argument("--played",choices=("all","played","unplayed"),default="all")
     p.add_argument("--query",default="");p.add_argument("--min-rate",type=int,default=95);p.add_argument("--max-rate",type=int,default=105)
     p.add_argument("--depth",choices=DEPTHS,default="adaptive")
