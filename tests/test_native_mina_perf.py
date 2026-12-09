@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 from scripts.native_mina_export import SKILLS,f32,DEFAULT_ENGINE
 from scripts.native_mina_audit import REV,SCHEMA
-from scripts.native_mina_perf import EngineCache,PreparedGain
+from scripts.native_mina_perf import EngineCache
+from scripts.native_mina_prepared_rating import PreparedGain
 from scripts.native_mina_rating import selection_variants
 from scripts.native_mina_gain import counterfactual
 
@@ -107,7 +108,7 @@ class PerfTests(unittest.TestCase):
     def test_prepared_aggregation_matches_reference_exactly(self):
         from functools import lru_cache
         from random import Random
-        from scripts.native_mina_perf import _aggregate_prepared,_rating_term
+        from scripts.native_mina_prepared_rating import _aggregate_prepared,_rating_term
         from scripts.native_mina_rating import aggregate_skill
         rng=Random(527)
         term=lru_cache(maxsize=32768)(_rating_term)
