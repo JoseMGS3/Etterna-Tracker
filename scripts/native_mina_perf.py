@@ -3,7 +3,8 @@
 No normalizer/profile/production DB caching. Exact serialized inputs are
 the cache identity; verify source geometry before calling this layer.
 """
-from bisect import bisect_left,insort
+from bisect import bisect_left,bisect_right,insort
+from functools import lru_cache
 from collections import Counter,OrderedDict,defaultdict
 import json
 import math
@@ -15,11 +16,11 @@ from pathlib import Path
 
 if __package__:
     from .native_mina_export import digest,f32,request,verify_info,numbers,SCHEMA
-    from .native_mina_normalizer import POLICY,add,div
+    from .native_mina_normalizer import POLICY,add,sub,mul,div
     from .native_mina_rating import AXES,aggregate_skill
 else:
     from native_mina_export import digest,f32,request,verify_info,numbers,SCHEMA
-    from native_mina_normalizer import POLICY,add,div
+    from native_mina_normalizer import POLICY,add,sub,mul,div
     from native_mina_rating import AXES,aggregate_skill
 
 CACHE_POLICY="native-527-exact-command-cache-v1"
@@ -167,6 +168,33 @@ class EngineCache:
         return {**{k:self.stats[k] for k in ("requests","hits","misses","coalesced","processes","engine_commands","engine_seconds")},
                 "entries":n,"payload_bytes":b,"file_bytes":self.path.stat().st_size}
 
+def _rating_term(value,rating):
+    den=math.erfc(.1*sub(value,rating))
+    return max(0.,2./den-2.) if den else math.inf
+
+
+def _aggregate_prepared(vector,term):
+    """Same search and ordered double addition as aggregate_skill.
+
+    PreparedGain owns sorted Float32 tuples. Skip only the prefix that
+    the reference would skip, and reuse exact individual summands.
+    Never group equal terms or replace sequential addition with fsum.
+    """
+    if any(not 0<=v<=100 for v in vector):
+        raise ValueError("Rating input outside bounded native range")
+    rating=0.;resolution=f32(10.24)
+    for _ in range(11):
+        for step in range(100000):
+            rating=add(rating,resolution)
+            total=0.
+            for v in vector[bisect_right(vector,rating):]:
+                total+=term(v,rating)
+            if math.pow(2.,rating*.1)>=total:break
+        else:raise ValueError("Rating search did not converge")
+        rating=sub(rating,resolution);resolution=div(resolution,2.)
+    return min(100.,max(0.,mul(add(rating,mul(resolution,2.)),f32(1.05))))
+
+
 class PreparedGain:
     """Snapshot-scoped exact rating optimization. No persisted player data."""
     def __init__(self,scores,variants):
@@ -178,6 +206,7 @@ class PreparedGain:
             raise ValueError("Prepared rating pool exceeds bounds")
         self.variants=variants;self.vectors=[];self.memo=OrderedDict();self.memo_values=0
         self.stats=Counter()
+        self._term=lru_cache(maxsize=32768)(_rating_term)
         for v in variants:
             pool=[s for group in v.values() for s in group]
             self.vectors.append({k:tuple(sorted(f32(s["values"][k]) for s in pool)) for k in AXES})
@@ -193,13 +222,18 @@ class PreparedGain:
             self.stats["axis_hits"]+=1;self.memo.move_to_end(vector);return self.memo[vector]
         self.stats["axis_calculations"]+=1
         start=time.perf_counter()
-        value=aggregate_skill(vector)
+        value=_aggregate_prepared(vector,self._term)
         self.stats["axis_seconds"]+=time.perf_counter()-start
         if len(vector)<=500000:
             while self.memo and (self.memo_values+len(vector)>500000 or len(self.memo)>=256):
                 old,_=self.memo.popitem(last=False);self.memo_values-=len(old)
             self.memo[vector]=value;self.memo_values+=len(vector)
         return value
+
+    def metrics(self):
+        cache=self._term.cache_info()
+        return {**self.stats,"term_hits":cache.hits,"term_misses":cache.misses,
+                "term_entries":cache.currsize,"axis_memo_entries":len(self.memo)}
 
     def _ratings(self,vectors):
         v={k:self._axis(vectors[k]) for k in AXES}
