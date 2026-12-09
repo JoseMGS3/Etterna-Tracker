@@ -47,7 +47,7 @@ def centered_wife3(events):
             "centered_curve_fraction":shifted/(2*len(heads)),
             "delta_fraction":(shifted-original)/(2*len(heads))}
 
-def audit(dbpath,limit,*,reconcile=False):
+def audit(dbpath,limit,*,reconcile=False,execution=False):
     with exclusive(update_lock(dbpath)),readonly(dbpath,check=True) as db:
         db.execute("BEGIN")
         config,root,engine,sha=config_root(dbpath)
@@ -56,7 +56,7 @@ def audit(dbpath,limit,*,reconcile=False):
         # Re-read the hash-bound XML; older publications need not be rebuilt.
         xml_scores,issues=read_profile(path)
         xml_by_key={s.score_key:s for s in xml_scores}
-        rows=[];counts=Counter();mismatches=Counter()
+        rows=[];counts=Counter();mismatches=Counter();execution_counts=Counter();index=None
         for key,payload in db.execute("SELECT score_key,payload FROM plays ORDER BY score_key"):
             if key not in eligible:continue
             if limit and len(rows)>=limit:break
@@ -95,9 +95,18 @@ def audit(dbpath,limit,*,reconcile=False):
                     expected=native["normalized"] if comparison["reference"]=="TNSNormalized" else native["counts"]
                     try:row["wife3_j4"]=normalized_wife(raw,sum(expected),native["let_go"]+native["hold_missed"],native["mines"],s["goal"],row["offsets"]["median_ms"])
                     except (ValueError,TypeError,ArithmeticError) as exc:row["wife3_j4_unavailable"]=str(exc)[:200]
+                    if execution and row.get("wife3_j4",{}).get("within_0_01_pp") is False:
+                        from tracker.charts import build_index
+                        from tracker.replay_execution import inspect_execution
+                        if index is None:index=build_index(root)
+                        row["execution"]=inspect_execution(root,play,events,row["wife3_j4"],index=index)
+                        execution_counts[row["execution"]["state"]]+=1
                 elif native.get("wife_version")==3 and native.get("judge_scale")==1:
                     row["wife3_sensitivity"]=centered_wife3(events)
             except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as exc:row.update(status="unavailable",reason=str(exc)[:200])
+            if execution and "execution" not in row:
+                row["execution"]={"state":"not_examined" if row["status"]!="unavailable" else "judgment_or_offset_evidence_unavailable"}
+                execution_counts[row["execution"]["state"]]+=1
             counts[row["status"]]+=1
             rows.append(row)
         if installed_token(root)!=token or file_hash(path)!=proof["profile_sha256"]:raise ValueError("Profile or inventory changed")
@@ -107,17 +116,19 @@ def audit(dbpath,limit,*,reconcile=False):
             "upstream_revision":UPSTREAM_REV,"xml_recovery_warnings":issues,"production_rating_changed":False,
             "model_changed":False,"profile_sha256":proof["profile_sha256"],"eligible":len(eligible),
             "sampled":len(rows),"counts":dict(counts),"visual_delay_historical_available":False,
-            "rows":rows}
+            "execution_policy":"discrepant_wife3_current_source_only" if execution else None,"execution_counts":dict(execution_counts),"rows":rows}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--db",type=Path,required=True);p.add_argument("--output",type=Path,required=True)
     p.add_argument("--limit",type=int,default=0,help="0 examines all eligible published scores")
     p.add_argument("--reconcile",action="store_true",help="Report compatible rounding/mines and experimental normalized Wife3 separately")
+    p.add_argument("--execution",action="store_true",help="Inspect current geometry for Wife3 discrepancies (requires --reconcile)")
     a=p.parse_args()
+    if a.execution and not a.reconcile:p.error("--execution requires --reconcile")
     if a.limit<0:p.error("Invalid limit")
     if a.output.exists():raise FileExistsError(a.output)
-    try:report=audit(a.db,a.limit,reconcile=a.reconcile)
+    try:report=audit(a.db,a.limit,reconcile=a.reconcile,execution=a.execution)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
         report={"kind":"native527_offset_coverage_v3" if a.reconcile else "native527_offset_coverage_v2","passed":False,"reason":str(exc),"model_changed":False}
     write_new(a.output,json.dumps(report,indent=2,allow_nan=False).encode())

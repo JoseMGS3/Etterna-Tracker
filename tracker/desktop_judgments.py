@@ -233,6 +233,12 @@ def detail(root,profile,play,*,profile_sha256=None):
                         result=wife_sensitivity(raw,sum(expected),native["let_go"]+native["hold_missed"],native["mines"],saved,summary["overall"]["median_ms"])
                         out["wife3_j4"]=result
                         out["evidence"]["wife3"]=result["status"]
+                        if result["status"]=="discrepant":
+                            from .replay_execution import inspect_execution
+                            execution=inspect_execution(root,play,events,result)
+                            out["execution"]=execution
+                            if execution["state"]=="incomplete_execution_compatible":
+                                out["evidence"]["wife3"]="current_denominator_compatible"
                     except (ValueError,TypeError,ArithmeticError) as exc:
                         out["evidence"]["wife3_reason"]=str(exc)[:200]
         try:
@@ -242,10 +248,10 @@ def detail(root,profile,play,*,profile_sha256=None):
             out["manip"]={"policy":MF_POLICY,"samples":[],"reason":str(exc)[:300]}
         if file_hash(path)!=replay_sha:
             out.update(events=[],complete=False,reason="Replay changed during detail")
-            out.pop("offset_summary",None);out.pop("manip",None);out.pop("wife3_j4",None)
+            out.pop("offset_summary",None);out.pop("manip",None);out.pop("wife3_j4",None);out.pop("execution",None)
             out["evidence"]={"judgments":"unavailable","offsets":"unavailable","wife3":"unavailable"}
     except (OSError,ValueError,KeyError,OverflowError) as e:
         out.update(events=[],complete=False,reason="Replay unavailable: "+str(e))
-        out.pop("offset_summary",None);out.pop("manip",None);out.pop("wife3_j4",None)
+        out.pop("offset_summary",None);out.pop("manip",None);out.pop("wife3_j4",None);out.pop("execution",None)
         out["evidence"]={"judgments":"unavailable","offsets":"unavailable","wife3":"unavailable"}
     return out

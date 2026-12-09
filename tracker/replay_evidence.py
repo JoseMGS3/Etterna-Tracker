@@ -231,8 +231,15 @@ def wife_sensitivity(raw,expected_heads,holds,mines,saved,center_ms):
         delta=(math.fsum(curve(x+shift)*n for x,n in hits.items())-original)/(2*expected_heads)
         return {"shift_ms":shift,"accuracy":result["reconstructed_j4"]+delta,"delta_pp":100*delta}
     points=[point(i/2) for i in range(-40,41)]
-    best=max(points,key=lambda p:(p["accuracy"],-abs(p["shift_ms"]),-p["shift_ms"]))
+    rank=lambda p:(p["accuracy"],-abs(p["shift_ms"]),-p["shift_ms"])
+    best=max(points,key=rank)
+    center=point(-center_ms)
+    # Preserve old grid for slider. Refine locally at 0.05 ms.
+    refined=[point(round(best["shift_ms"]+i/20,8)) for i in range(-10,11)
+             if -20<=best["shift_ms"]+i/20<=20]
+    if abs(center_ms)<=20:refined.append(center)
+    optimal=max([best,*refined],key=rank)
     result.update(sensitivity={"policy":"fixed_recorded_hits_approximate_curve_grid_v1",
-                  "points":points,"best_grid":best,"median_center":point(-center_ms),
-                  "at_search_boundary":abs(best["shift_ms"])==20.})
+                  "points":points,"best_grid":best,"best_refined":optimal,"median_center":center,
+                  "at_search_boundary":abs(optimal["shift_ms"])==20.})
     return result

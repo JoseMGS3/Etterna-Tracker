@@ -46,7 +46,7 @@ def audit(dbpath,coverage,limit):
                 if file_hash(p)!=before or result["reconstructed_j4"]!=w["reconstructed_j4"]:raise ValueError("Replay or reconstruction changed")
                 if "sensitivity" not in result:raise ValueError(result.get("sensitivity_unavailable","Wife3 discrepancy"))
                 q=result["sensitivity"]
-                item.update(status="sampled_grid",best=q["best_grid"],median_center=q["median_center"],
+                item.update(status="sampled_grid",best=q["best_grid"],refined=q["best_refined"],median_center=q["median_center"],
                             at_search_boundary=q["at_search_boundary"],saved_ssr_norm_percent=s["goal"])
             except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as exc:item.update(status="unavailable",reason=str(exc)[:200])
             counts[item["status"]]+=1;out.append(item)
@@ -56,6 +56,7 @@ def audit(dbpath,coverage,limit):
     return {"kind":"native527_sensitivity_grid_v1","passed":bool(valid) and len(valid)==len(chosen),
             "production_rating_changed":False,"profile_sha256":proof["profile_sha256"],"coverage_sha256":sha_report,
             "eligible":len(candidates),"sampled":len(chosen),"counts":dict(counts),
+            "mean_refined_delta_pp":mean(r["refined"]["delta_pp"] for r in valid) if valid else None,
             "mean_best_delta_pp":mean(best) if best else None,"median_best_delta_pp":median(best) if best else None,
             "mean_center_delta_pp":mean(center) if center else None,"median_center_delta_pp":median(center) if center else None,
             "boundary_optima":sum(r["at_search_boundary"] for r in valid),"rows":out,

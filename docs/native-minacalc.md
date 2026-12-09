@@ -1397,3 +1397,13 @@ midpoints; --limit 0 examines all eligible rows. The anomalous score is
 excluded by the prior Wife3 agreement gate. Use smoke_portable.py
 --require-native527 to prevent a standard portable smoke from being mistaken
 for a staged native binary test. Runtime activation remains gated.
+
+### Execution evidence and refined sensitivity
+Opt-in offset coverage --reconcile --execution examines Wife3-discrepant
+rows only. A unique current untransformed source, matching replay coordinates,
+a strictly terminal missing suffix and compatible full-chart denominator
+support incomplete execution. Historical cause and source identity are not
+proven. Interior omissions remain unresolved; no official score is changed.
+Rows not examined are explicitly labeled, not assumed complete. The desktop
+shows this evidence on discrepant replays. Sensitivity retains the original
+81-point slider, adds local 0.05 ms refinement and exact median if in bounds.
