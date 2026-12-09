@@ -1,4 +1,5 @@
 """Multichart candidate transport; preserve exact per-command cache keys."""
+from collections import OrderedDict
 from . import native_mina_library as lib
 from .native_mina_service import commands_for,MAX_COMMANDS,MAX_BATCH_BYTES
 from .native_mina_perf import encode,validate
@@ -11,6 +12,32 @@ from .native_mina_legacy_overlay import EVIDENCE
 from . import native_mina_live_geometry as live_geometry
 from .native_mina_timing_provider import prepare as native_prepare
 
+# Bounded in-process cache of geometry only, not source verdicts. Every
+# hit still requires strict current source bytes, identity and timing binding.
+_GEOMETRY=OrderedDict()
+MAX_GEOMETRY_ROWS=300000
+MAX_GEOMETRY_CHARTS=128
+
+def geometry_rows(root,item,v,source,proof,index,native):
+    key=(str(root),str(source),v["variant_key"],proof,v.get("timing"),v.get("timing_binding"),
+         v.get("source_evidence"),v["rows_sha256"],v["row_count"],v.get("engine_sha256"))
+    hit=_GEOMETRY.get(key)
+    if hit is not None:
+        _GEOMETRY.move_to_end(key)
+        return hit,True
+    if native:
+        n,evidence,verify=native_prepare(root,item[0],item[2],v["variant_key"])
+        if evidence["source_digest"]!=proof:raise ValueError("Native source snapshot changed")
+        verify()
+    else:n={"rows":recover_sm(source,index)} if v.get("source_evidence")==EVIDENCE else lib.normalize(source,index,emulate_cache=True,use_lifts=False)
+    rows=n["rows"]
+    if digest(encode(rows))!=v["rows_sha256"] or len(rows)!=v["row_count"]:raise ValueError("SSR geometry differs from the analyzed MSD source")
+    if len(rows)<=MAX_GEOMETRY_ROWS:
+        while _GEOMETRY and (len(_GEOMETRY)>=MAX_GEOMETRY_CHARTS or sum(len(x) for x in _GEOMETRY.values())+len(rows)>MAX_GEOMETRY_ROWS):
+            _GEOMETRY.popitem(last=False)
+        _GEOMETRY[key]=rows
+    return rows,False
+
 def prepare_group(root,item,v,requests):
     source=local_simfile(root,item[0])
     if source is None:raise ValueError("Stale native library source")
@@ -21,20 +48,17 @@ def prepare_group(root,item,v,requests):
         or (native and not live_geometry.valid_record(v,v.get("engine_sha256"),live_geometry.timing_binding(root)))):
         raise ValueError("Stale native library source")
     index=ordinal({"variant_key":v["variant_key"],"source_sha256":hashes[str(source)]})
-    verify=None
-    if native:
-        n,evidence,verify=native_prepare(root,item[0],item[2],v["variant_key"])
-        if evidence["source_digest"]!=proof:raise ValueError("Native source snapshot changed")
-    else:n={"rows":recover_sm(source,index)} if v.get("source_evidence")==EVIDENCE else lib.normalize(source,index,emulate_cache=True,use_lifts=False)
-    commands=[commands_for(n["rows"],[{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]}])[0]
+    rows,hit=geometry_rows(root,item,v,source,proof,index,native)
+    commands=[commands_for(rows,[{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]}])[0]
               for chart,target in requests]
-    if digest(encode(commands[0]["rows"]))!=v["rows_sha256"] or len(n["rows"])!=v["row_count"]:
+    if digest(encode(commands[0]["rows"]))!=v["rows_sha256"] or len(rows)!=v["row_count"]:
         raise ValueError("SSR geometry differs from the analyzed MSD source")
     def check():
-        if verify is not None:verify()
+        if native and live_geometry.timing_binding(root)!=v.get("timing_binding"):raise ValueError("Native timing binding changed")
         if local_simfile(root,item[0])!=source or lib.source_snapshot(root,source,strict=True)[:2]!=(tokens,proof):
             raise ValueError("Source timing dependencies changed")
     check()
+    check.geometry_session_hit=hit
     return commands,check
 
 def chunks(commands):

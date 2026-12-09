@@ -238,7 +238,7 @@ def equivalent_grid_group(root,members,results):
         accepted[cid]=(item,v)
     return accepted if len(accepted)>1 else None
 
-def inventory_from_metadata(root,native,resolver):
+def inventory_from_metadata(root,native,resolver,*,source_paths=None):
     # Same identity/collision rules as legacy.inventory; share its read snapshot.
     out={}
     for group in native.values():
@@ -248,6 +248,7 @@ def inventory_from_metadata(root,native,resolver):
                 cid,rel=ident
                 item=(rel,row.get("msd"),row["key"],row.get("name"),row.get("description"))
                 out[cid]=None if cid in out and out[cid]!=item else item
+                if source_paths is not None:source_paths[cid]=resolver.source(row.get("path"))
     return {k:v for k,v in out.items() if v is not None}
 
 
@@ -301,7 +302,8 @@ def session_results(path,ns):
 def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="incremental",snapshot=None,use_live_geometry=False):
     if scan_mode not in ("legacy","incremental"):raise ValueError("Invalid source scan mode")
     resolver=LibraryResolver(root)
-    rows=inventory_from_metadata(root,cache_metadata(root) if native is None else native,resolver)
+    source_paths={}
+    rows=inventory_from_metadata(root,cache_metadata(root) if native is None else native,resolver,source_paths=source_paths)
     ns=library.namespace(root,sha)
     path=library.db_path(dbpath,root,config)
     if not path.is_file():raise ValueError("Run experimental MinaCalc 527 Library Analysis first")
@@ -332,7 +334,7 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="
             continue
         cid,item=members[0];v=results.get(cid)
         if not v or (v.get("comparison")!="exact_cache_match" and v.get("source_evidence")!=live_geometry.EVIDENCE):continue
-        path=resolver.source(item[0])
+        path=source_paths[cid]
         if path is None or v.get("inventory_identity")!=library.identity(item):continue
         if path not in source_tokens:
             try:
@@ -346,7 +348,7 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False,scan_mode="
     dbtoken=verify_primary_records(primary_path,ns,primary,dbtoken)
     if snapshot is not None:snapshot.update(path=primary_path,ns=ns,primary=primary,token=dbtoken,recovered=recovered,live=live,live_state=live_state)
     if scan_mode=="incremental":scan.finish()
-    diag.update(source_stat_checks=scan.checks,source_digest_session_hits=scan.hits)
+    diag.update(source_stat_checks=scan.checks,source_digest_session_hits=scan.hits,resolver_checks=resolver.checks,resolver_hits=resolver.hits)
     diag["legacy_sm_admitted_variants"]=sum(v.get("source_evidence")==overlay.EVIDENCE for _,v in out.values())
     diag["live_geometry_admitted_variants"]=sum(v.get("source_evidence")==live_geometry.EVIDENCE for _,v in out.values())
     if not out:raise ValueError("No current unambiguous 527 grids with exact stored MSD match; run Library Analysis")
@@ -647,6 +649,8 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                                 commands,check=prepare_group(root,item,v,[(c["chart"],c["target_accuracy"]) for c,_ in group])
                             except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,NotImplementedError) as exc:
                                 result["gain_skipped"]+=len(group);diagnostics[str(exc)[:160]]+=len(group);continue
+                            if getattr(check,"geometry_session_hit",False):projection_cache["geometry_hits"]=projection_cache.get("geometry_hits",0)+1
+                            else:projection_cache["geometry_misses"]=projection_cache.get("geometry_misses",0)+1
                             pending.extend(commands);checks.append(check);entries.extend(group)
                         if pending and time.monotonic()-start<BUDGET_SECONDS:flush()
                         projection_seconds=time.monotonic()-projection_start

@@ -58,6 +58,15 @@ def build(args):
     output=args.output.resolve()
     if output.exists():raise ValueError("Output directory must be new")
     inputs=[args.desktop,args.dan,args.ssr,args.upstream]+([args.theory] if args.theory else [])
+    if bool(args.mina527)!=bool(args.mina527_sha256) or bool(args.mina527)!=bool(args.mina527_notices):
+        raise ValueError("Native staging requires executable, pinned SHA-256 and reviewed notices")
+    native_info=None
+    if args.mina527:
+        from scripts.native_mina_audit import request,verify_info
+        native=args.mina527.resolve(strict=True)
+        if sha(native)!=args.mina527_sha256.lower():raise ValueError("Native 527 executable hash differs")
+        native_info=request(native,[{"command":"info"}])[0];verify_info(native_info)
+        inputs.extend([native,args.mina527_notices])
     if any(p.resolve().is_relative_to(output) for p in inputs):raise ValueError("Output overlaps input")
     output.mkdir(parents=True);runtime=output/"runtime";runtime.mkdir()
     with tempfile.TemporaryDirectory(prefix="tracker-build-") as tmp:
@@ -89,6 +98,12 @@ def build(args):
     engines=runtime/"engines";engines.mkdir()
     for source,name in ((args.dan,"etterna-dan-engine.exe"),(args.ssr,"etterna-ssr-engine.exe")):
         shutil.copy2(source,engines/name)
+    if args.mina527:
+        target=engines/"etterna-native-engine.exe"
+        shutil.copy2(args.mina527,target)
+        if sha(target)!=args.mina527_sha256.lower():raise ValueError("Native executable changed during staging")
+        for source in (REPO/"scripts").glob("native_mina_*"):
+            if source.suffix in (".py",".lua"):shutil.copy2(source,runtime/"app/scripts"/source.name)
     if args.theory:
         name="etterna-dan-theoretical.exe"
         shutil.copy2(args.theory,engines/name)
@@ -98,6 +113,11 @@ def build(args):
             raise ValueError("Theoretical engine provenance differs")
     notices=runtime/"notices";notices.mkdir()
     shutil.copy2(REPO/"LICENSE",notices/"Tracker-LICENSE")
+    if args.mina527:
+        # Caller supplies reviewed dependency license and notice files; no
+        # distribution enablement until provenance and portable smoke pass.
+        if not args.mina527_notices.is_dir() or not any(args.mina527_notices.iterdir()):raise ValueError("Missing native dependency notices")
+        shutil.copytree(args.mina527_notices,notices/"native527")
     for p in (REPO/"engine").glob("LICENSE*"):shutil.copy2(p,notices/p.name)
     for folder in ("engine","dan-engine","frontend/src-tauri"):
         lock=REPO/folder/"Cargo.lock"
@@ -110,6 +130,7 @@ def build(args):
               "python":PYTHON_VERSION,"node":NODE_VERSION,"pillow":PILLOW_VERSION,
               "downloads":{"python_sha256":pyhash,"node_sha256":nodehash,"pillow_wheel_sha256":wheelhash},
               "desktop_sha256":sha(output/"Etterna-Tracker.exe"),"files":files}
+    if args.mina527:manifest["native527_staging"]={"sha256":args.mina527_sha256.lower(),"info":native_info,"runtime_enabled":False}
     (runtime/"bundle-manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
     print("Portable candidate staged:",output)
 
@@ -117,5 +138,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("output","desktop","dan","ssr","upstream"):p.add_argument("--"+name,type=Path,required=True)
     p.add_argument("--theory",type=Path)
+    p.add_argument("--mina527",type=Path,help="Stage verified native binary; runtime remains disabled")
+    p.add_argument("--mina527-sha256")
+    p.add_argument("--mina527-notices",type=Path)
     build(p.parse_args())
 if __name__=="__main__":main()

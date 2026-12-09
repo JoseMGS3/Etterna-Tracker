@@ -1260,3 +1260,13 @@ The profile rating selector is a read-only preview: the saved rating remains
 default and is the explicit fallback for failed or mismatched publication
 validation. No production admission is implied. Benchmark accepts
 --live-geometry and --ab-rounds, reporting engine cache hits and processes.
+
+Geometry preparation now reuses request-local resolved paths and bounded
+normalized rows, but checks source bytes, geometry digest and current timing
+binding on every projection. SSR diagnostic module
+native_mina_live_ssr_diagnostics replays only blocked charts and reports
+per-scenario per-axis deltas and Float32 ULP distances, without admission.
+Optional portable builder flags --mina527, --mina527-sha256 and
+--mina527-notices stage pinned binary, scripts and reviewed license notices
+for a candidate. Packaged execution remains disabled pending smoke and
+runtime migration; existing portable build path is unchanged.
