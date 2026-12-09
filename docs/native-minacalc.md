@@ -1416,3 +1416,11 @@ accuracy, global residuals, skill shrinkage, local MSD/rate shrinkage,
 180-day half-life recency, combined local/recency, and logit residuals.
 Sparse local support falls back to global/recency. Report CRPS, Brier,
 interval coverage and grouped diagnostics; no automatic winner promotion.
+
+Experimental Expected Gain CLI reranks a fixed positive Impact v3 shortlist
+using real validated MinaCalc 527 multi-goal commands and independent PB
+counterfactuals. Compare 5, 9 and 19 equal-mass strata with identical
+candidate distributions. No below-domain mass discarded, no negative gains
+clamped, no hypothetical PB applied cumulatively. Global residuals default;
+other v2 distributions opt-in. Scope is not exhaustive search or calibrated
+attempt/PB probability; 19 scenarios are a comparison, not an exact integral.
