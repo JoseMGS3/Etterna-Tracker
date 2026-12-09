@@ -1,10 +1,18 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from tracker.desktop_judgments import parse_v2,wife3,detail,manip_samples,mean_interval
+from tracker.desktop_judgments import parse_v2,wife3,detail,manip_samples,mean_interval,native_summary
+from types import SimpleNamespace
 from unittest.mock import patch
 
 class JudgmentTests(unittest.TestCase):
+    def test_native_missed_hold_xml_name(self):
+        s=SimpleNamespace(tap_scores={},normalized_tap_scores={},hold_scores={"MissedHold":3,"LetGo":1},wife_score=.95,wife_version=3,judge_scale=1.)
+        self.assertEqual(native_summary(s)["hold_missed"],3)
+        s.hold_scores["Missed"]=2
+        self.assertIsNone(native_summary(s)["hold_missed"])
+        s.hold_scores={}
+        self.assertIsNone(native_summary(s)["hold_missed"])
     def test_native_offsets_and_penalties(self):
         events,counts,drops,mines=parse_v2("0 0.001 0\n48 -0.03 1\n96 1.000000 2 2\nH 120 2\n144 0 3 4\n")
         self.assertEqual(counts,[1,1,0,0,0,1])

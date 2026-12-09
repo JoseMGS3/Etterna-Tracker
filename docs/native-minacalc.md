@@ -1301,3 +1301,18 @@ the same profile and pinned engine, with a successful prior audit and a
 fresh current audit. It requires at least one newly observed eligible
 ScoreKey and exact current live rating equality. PB changes and removed
 keys are reported; no production rating is written or admitted.
+
+## 6O.8.4i — Replay evidence correction
+
+At pinned upstream 2d706147cc4bcf95a8ceb24dc4f4129be207f803,
+GameConstantsAndTypes.cpp:147–153 serializes HNS_Missed as MissedHold;
+HighScore.cpp:195–214 writes that enum string in HoldNoteScores.
+The old reader looked for Missed. Offset coverage v2 re-reads the
+hash-bound XML to avoid relying on an old publication summary, reports
+per-category mismatches and keeps the complete-totals gate. J4 classification
+matches the Float32 multiplication in NormalizeJudgments (1385–1485);
+near-boundary text rounding is reported, not silently tolerated.
+Replay.cpp:455–463 writes the global offset preference at InputData save
+time (seconds), not independent proof of the setting at every input event.
+The song offset is replay timing data, not player bias. Historical visual
+delay is still unknown. Centered Wife3 remains descriptive only.

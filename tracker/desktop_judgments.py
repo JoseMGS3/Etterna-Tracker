@@ -17,10 +17,14 @@ def native_summary(score):
     def count(d,k):
         v=d.get(k)
         return v if type(v) is int and v>=0 else None
+    # HNS_Missed is serialized as MissedHold by Etterna.
+    holds=score.hold_scores
+    missed=count(holds,"MissedHold") if "MissedHold" in holds else count(holds,"Missed")
+    if "MissedHold" in holds and "Missed" in holds and count(holds,"Missed")!=missed:missed=None
     return {"counts":[count(score.tap_scores,k) for k in NAMES],
             "normalized":[count(score.normalized_tap_scores,k) for k in NAMES],
             "held":count(score.hold_scores,"Held"),"let_go":count(score.hold_scores,"LetGo"),
-            "hold_missed":count(score.hold_scores,"Missed"),"mines":count(score.tap_scores,"HitMine"),
+            "hold_missed":missed,"mines":count(score.tap_scores,"HitMine"),
             "wife":score.wife_score,"wife_version":score.wife_version,"judge_scale":score.judge_scale}
 
 def wife3(ms):
@@ -163,7 +167,7 @@ def detail(root,profile,play):
     # New publications carry native summary; old publications can read the
     # original XML entry on demand with score identity and saved metadata checks.
     native=play.get("native_judgments")
-    if native is None:
+    if native is None or (native.get("hold_missed") is None and profile):
         if not profile:return {"native":None,"events":[],"reason":"Native profile path unavailable","complete":False}
         try:
             scores,_=read_profile(Path(profile))
