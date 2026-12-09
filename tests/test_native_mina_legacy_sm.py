@@ -22,3 +22,8 @@ class LegacySMTests(unittest.TestCase):
         self.assertEqual(safe_sm_text(raw),"#MUSIC:caf\ufffd.ogg;#BANNER:ni\ufffdo.png;#BPMS:0=120;")
         for bad in (b"#MUSIC:foo\\\xff.ogg;",b"#BANNER:foo#\xff.png;",b"#MUSIC:foo//\xff;"):
             with self.subTest(bad=bad),self.assertRaises(ValueError):safe_sm_text(bad)
+
+    def test_background_path_only(self):
+        self.assertEqual(safe_sm_text(b"#BACKGROUND:ni\xf1o.png;#BPMS:0=120;"),
+                         "#BACKGROUND:ni\ufffdo.png;#BPMS:0=120;")
+        with self.assertRaises(ValueError):safe_sm_text(b"#BACKGROUND:foo#\xff.png;")

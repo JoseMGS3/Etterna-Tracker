@@ -4,7 +4,7 @@ from pathlib import Path
 from .native_mina_normalizer import sm_ssc,MAX_BYTES,MAX_ROWS,sub
 
 DISPLAY_TAGS={"TITLE","SUBTITLE","ARTIST","TITLETRANSLIT","SUBTITLETRANSLIT","ARTISTTRANSLIT","CREDIT","GENRE"}
-MEDIA_TAGS={"MUSIC","BANNER"} # Geometry only: never resolve or open repaired paths.
+MEDIA_TAGS={"MUSIC","BANNER","BACKGROUND"} # Geometry only: never resolve or open repaired paths.
 TAG=re.compile(r"#([A-Za-z0-9_]+)\s*:\s*(.*?);",re.S)
 BAD=re.compile(r"[\udc80-\udcff]")
 

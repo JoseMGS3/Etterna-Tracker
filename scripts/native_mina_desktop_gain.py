@@ -29,6 +29,7 @@ from .native_mina_perf import PreparedGain
 from .native_mina_gain import counterfactual
 from .native_mina_service import NativeMinaService
 from .native_mina_gain_batch import prepare_group,run_commands,chunks
+from . import native_mina_legacy_overlay as overlay
 from .native_mina_matrix import GRID,msd_interpolate
 
 POLICY="native527_saved_profile_candidate_v1"
@@ -279,6 +280,8 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False):
     else:
         dbtoken=library_token(path);hit=False
         with closing(library.open_db(path)) as conn:results=library.load(conn,ns)
+    recovered=overlay.load(dbpath,root,config,sha)
+    results={**recovered,**results} if recovered else results
     groups=defaultdict(list);out={};equivalent={};diag=Counter()
     if session:diag["session_records_hit"]=int(hit)
     source_tokens={}
@@ -300,6 +303,7 @@ def current_grids(dbpath,root,config,sha,*,native=None,session=False):
             except (OSError,ValueError,NotImplementedError):source_tokens[path]=None
         if source_tokens[path] is not None and source_tokens[path]==v.get("stat_digest"):out[cid]=(item,v)
     if library_token(library.db_path(dbpath,root,config))!=dbtoken:raise ValueError("Native library database changed during scan")
+    diag["legacy_sm_admitted_variants"]=sum(v.get("source_evidence")==overlay.EVIDENCE for _,v in out.values())
     if not out:raise ValueError("No current unambiguous 527 grids with exact stored MSD match; run Library Analysis")
     return out,len(rows),equivalent,dict(diag)
 
@@ -328,7 +332,13 @@ def project_many(service,root,item,v,requests,prepared):
     source=local_simfile(root,item[0])
     if source is None or not library.valid_result(root,source,item,v,strict=True):raise ValueError("Stale native library source")
     specs=[{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]} for chart,target in requests]
-    result=service.calculate_chart(root,item[0],v["variant_key"],specs,timing=library.TIMING)
+    if v.get("source_evidence")==overlay.EVIDENCE:
+        commands,check=prepare_group(root,item,v,requests)
+        responses=[]
+        for part in chunks(commands):responses.extend(run_commands(service,part))
+        check()
+        result={"rows_sha256":v["rows_sha256"],"timing_dependencies_sha256":v["source_digest"],"results":responses}
+    else:result=service.calculate_chart(root,item[0],v["variant_key"],specs,timing=library.TIMING)
     if (result["rows_sha256"]!=v["rows_sha256"] or result["timing_dependencies_sha256"]!=v["source_digest"]
         or not library.valid_result(root,source,item,v,strict=True)):
         raise ValueError("SSR geometry differs from the analyzed MSD source")
@@ -436,6 +446,8 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             mark("baseline")
             result.update(gain_baseline=prepared.before[axis],gain_saved=proof["saved"][axis],gain_baseline_proof=proof)
             grid_dbtoken=library_token(library.db_path(dbpath,root,config))
+            overlay_path,_=overlay.path_namespace(dbpath,root,config,sha)
+            overlay_token=library_token(overlay_path)
             grids,inventory_count,equivalent,grid_diagnostics=current_grids(dbpath,root,config,sha,native=native,session=True)
             mark("grid_scan")
             result.update(available_rates=rates,gain_grid_charts=len(grids),gain_inventory_charts=inventory_count,
@@ -462,7 +474,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
                     axes={k:values[k] for k in SKILLS[1:]};dominant=max(axes,key=axes.get) if max(axes.values())>0 else None
                     c=dict(chart,msd=values["Overall"],msds=values,dominant=dominant,analysis_rate=r/100,
                         analysis=None,plays=plays,known_chart_key=linked,msd_engine="native527",msd_comparison="exact_cache_match",
-                        msd_timing=library.TIMING,msd_max_abs_error=0.)
+                        msd_timing=library.TIMING,msd_max_abs_error=0.,msd_source_evidence=g[1].get("source_evidence"))
                     candidate=impact_v2_candidate(c,a,model) if impact_v2 else gain_candidate(c,a,pool)
                     if not candidate:
                         if impact_v2:diagnostics["no_supported_skill_estimate"]+=1
@@ -566,7 +578,7 @@ def recommend(dbpath,db,a,*,candidate_budget=SSR_GAIN_LIMIT,diverse=False,multic
             mark("projection_batch")
             result["gain_projection_calls"]=projection_calls
             result["gain_projection_seconds"]=round(projection_seconds,6)
-            if library_token(library.db_path(dbpath,root,config))!=grid_dbtoken:raise ValueError("Native library database changed during projection")
+            if library_token(library.db_path(dbpath,root,config))!=grid_dbtoken or library_token(overlay_path)!=overlay_token:raise ValueError("Native library database changed during projection")
             if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token:
                 raise ValueError("Profile or native inventory changed during projection")
             # Strictly revalidate the returned source candidates after the batch.

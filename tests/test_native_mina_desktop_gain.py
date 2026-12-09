@@ -287,3 +287,21 @@ class DesktopGainTests(unittest.TestCase):
             token.return_value=(2,)
             self.assertFalse(gain.session_results(Path("a"),"ns")[1])
             self.assertEqual(load.call_count,2)
+
+    def test_recovered_source_requires_same_geometry(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts import native_mina_gain_batch as batch
+        from scripts.native_mina_legacy_overlay import EVIDENCE
+        from scripts.native_mina_export import digest
+        from scripts.native_mina_perf import encode
+        source=Path("a.sm");rows=[[1,0.],[2,1.]]
+        v={"inventory_identity":"ident","stat_digest":"token","source_digest":"proof",
+           "timing":batch.lib.TIMING,"comparison":"exact_cache_match","source_evidence":EVIDENCE,
+           "variant_key":"V1:"+"a"*64+":0","rows_sha256":digest(encode(rows)),"row_count":2}
+        with patch.object(batch,"local_simfile",return_value=source),patch.object(batch.lib,"identity",return_value="ident"),patch.object(batch.lib,"source_snapshot",return_value=("token","proof",{str(source):"a"*64})),patch.object(batch,"recover_sm",return_value=rows) as recover:
+            commands,check=batch.prepare_group(Path("."),("a.sm",),v,[({"analysis_rate":1.},.93)])
+            check()
+            self.assertEqual(commands[0]["rows"],rows)
+            recover.return_value=[[1,0.],[2,2.]]
+            with self.assertRaises(ValueError):batch.prepare_group(Path("."),("a.sm",),v,[({"analysis_rate":1.},.93)])

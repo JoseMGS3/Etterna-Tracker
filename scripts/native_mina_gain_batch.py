@@ -6,6 +6,8 @@ from .native_mina_export import digest
 from .native_mina_audit import verify_info
 from .native_mina_normalizer_audit import ordinal
 from tracker.desktop_charts import local_simfile
+from .native_mina_legacy_sm import recover_sm
+from .native_mina_legacy_overlay import EVIDENCE
 
 def prepare_group(root,item,v,requests):
     source=local_simfile(root,item[0])
@@ -16,7 +18,7 @@ def prepare_group(root,item,v,requests):
         or v.get("comparison")!="exact_cache_match"):
         raise ValueError("Stale native library source")
     index=ordinal({"variant_key":v["variant_key"],"source_sha256":hashes[str(source)]})
-    n=lib.normalize(source,index,emulate_cache=True,use_lifts=False)
+    n={"rows":recover_sm(source,index)} if v.get("source_evidence")==EVIDENCE else lib.normalize(source,index,emulate_cache=True,use_lifts=False)
     commands=[commands_for(n["rows"],[{"command":"ssr","rate":chart["analysis_rate"],"goals":[target]}])[0]
               for chart,target in requests]
     if digest(encode(commands[0]["rows"]))!=v["rows_sha256"] or len(n["rows"])!=v["row_count"]:
