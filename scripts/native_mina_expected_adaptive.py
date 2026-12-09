@@ -123,19 +123,23 @@ def choose_refinement(entries,mode,level):
         if len(selected)>=count+max(1,count//2):break
     return selected
 
-def project_points(service,root,grids,prepared,entry,points,cache,checks):
+def project_points(service,root,grids,prepared,entry,points,cache,checks,metrics=None):
     pb=entry["pb"]
     goals=sorted({f32(p["accuracy"]) for p in points if pb is None or f32(p["accuracy"])>pb})
     if any(g<=f32(.8) for g in goals):raise ValueError("Sampled improving goal outside native gain domain")
     ident=(entry["chart"]["chart_id"],rate_key(entry["chart"]["analysis_rate"]))
     t=perf_counter()
+    if metrics is None:metrics=Counter()
+    metrics["projection_requests"]+=1
     if ident not in cache:
         cache[ident]={"rows":None,"check":None,"projected":{}}
     state=cache[ident];projected=state["projected"]
     missing=[g for g in goals if g not in projected]
     if state["check"] is None or missing and state["rows"] is None:
         item,v=grids[ident[0]]
-        base,check=prepare_group(root,item,v,[(entry["chart"],.93)],session=True)
+        base,check=prepare_group(root,item,v,[(entry["chart"],.93)],session=True,metrics=metrics)
+        metrics["geometry_preparations"]+=1
+        metrics["geometry_session_hits"]+=int(check.geometry_session_hit)
         rows=base[0]["rows"]
         # Keep exact per-goal projections even if serialized geometry is
         # evicted; bound this second request-local geometry store.
@@ -144,17 +148,32 @@ def project_points(service,root,grids,prepared,entry,points,cache,checks):
                 other["rows"]=None
         state["rows"]=rows;state["check"]=check
         checks.append(check)
-    rows,check=state["rows"],state["check"];check()
+    rows,check=state["rows"],state["check"]
+    tick=perf_counter();check();metrics["projection_source_checks_seconds"]+=perf_counter()-tick
+    metrics["new_request_goals"]+=len(missing)
+    metrics["reused_request_goals"]+=len(goals)-len(missing)
     if missing:
+        tick=perf_counter()
         commands=commands_for(rows,[{"command":"ssr","rate":entry["chart"]["analysis_rate"],"goals":missing}])
+        metrics["projection_commands_seconds"]+=perf_counter()-tick
+        tick=perf_counter()
         answers=run_commands(service,commands)[0]["rows"]
+        metrics["projection_transport_seconds"]+=perf_counter()-tick
+        metrics["projection_batches"]+=1
+        if len(answers)!=len(missing):raise ValueError("Incomplete native SSR goals")
+        tick=perf_counter()
         for g,row in zip(missing,answers):
-            p,_=cached_counterfactual(prepared,entry["chart"],g,row["values"],enabled=True)
+            p,hit=cached_counterfactual(prepared,entry["chart"],g,row["values"],enabled=True)
+            metrics["counterfactual_requests"]+=1
+            metrics["counterfactual_hits"]+=int(hit)
             if p["status"]!="projected":raise ValueError("Unexpected native PB result")
             projected[g]={"gain":p["delta"]["Overall"],"effective_goal":row["effective_goal"],"selected":p["selected"]}
-    check()
+        metrics["counterfactual_seconds"]+=perf_counter()-tick
+    tick=perf_counter();check();metrics["projection_source_checks_seconds"]+=perf_counter()-tick
+    tick=perf_counter()
     result=aggregate(points,[projected[f32(p["accuracy"])] if f32(p["accuracy"]) in projected else
                       {"gain":0.,"effective_goal":None,"selected":False} for p in points])
+    metrics["aggregation_seconds"]+=perf_counter()-tick
     result.update(new_engine_goals=len(missing),reused_goals=len(goals)-len(missing),elapsed_seconds=perf_counter()-t)
     return result
 
@@ -164,11 +183,11 @@ def domain_partition(dist,pb):
     mass=math.fsum(w for _,w in kept)
     return ([(v,w/mass) for v,w in kept] if mass>0 else []),max(0.,1.-mass)
 
-def run_level(service,root,grids,prepared,entry,mode,n,cache,checks):
+def run_level(service,root,grids,prepared,entry,mode,n,cache,checks,metrics=None):
     m=entry["models"][mode]
     dist,unknown=domain_partition(m["distribution"],entry["pb"])
     if not dist:raise ValueError("All mass outside native gain domain")
-    result=project_points(service,root,grids,prepared,entry,scenario_points(dist,n),cache,checks)
+    result=project_points(service,root,grids,prepared,entry,scenario_points(dist,n),cache,checks,metrics)
     # Estimate only the known contribution to the expectation. Never label
     # omitted outcomes as zero rating changes. Preserve their probability.
     result["conditional_expected_gain"]=result["expected_gain"]
@@ -221,21 +240,31 @@ def calibration_session(history,cutoff):
     return cal,inner,model,False
 
 def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55,freeze=False):
-    start=perf_counter()
+    start=perf_counter();phase_start=start;phases={};metrics=Counter()
+    def mark(name):
+        nonlocal phase_start
+        now=perf_counter();phases[name]=now-phase_start;phase_start=now
     config,root,engine,sha=lib.config_root(dbpath);token=installed_token(root);native=cache_metadata(root)
+    mark("configuration_inventory")
     scores,prepared,proof,path,token=prepare_baseline(db,root,config,native=native,inventory_token=token,
         session_key=(str(Path(dbpath).resolve()),sha))
+    mark("baseline")
     excluded,coverage_hash=exclusions(db,root,path,proof["profile_sha256"],scores,coverage)
+    mark("execution_coverage")
     snap={};use_live=a.get("gain_geometry","auto")=="auto"
     grids,inventory,equivalent,grid_diag=current_grids(dbpath,root,config,sha,native=native,session=True,snapshot=snap,use_live_geometry=use_live)
     grid_fingerprint=digest(lib.encode(sorted((cid,v) for cid,(_,v) in grids.items()))) if reference else None
+    mark("grids")
     history=[p for p in personal_rows(db,grids,scores) if p["score_key"] not in excluded]
     cutoff=max(t for p in history if (t:=timestamp(p.get("date_time"))) is not None)+timedelta(microseconds=1)
+    mark("history")
     cal_start=perf_counter()
     cal,inner,model,cal_hit=calibration_session(history,cutoff)
     cal_seconds=perf_counter()-cal_start
+    mark("calibration")
     if not support(cal,50,30):raise ValueError("Insufficient probability calibration")
     entries,diag=shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget*2,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]))
+    mark("shortlist")
     for e in entries:
         e["models"]={}
         _,v=grids[e["chart"]["chart_id"]]
@@ -245,8 +274,10 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
             e["models"][mode]={"distribution":dist,"p10":quantile(dist,.1),"p90":quantile(dist,.9),"pb_mass":pb_mass(dist,e["pb"]),
                 "unsupported_mass":math.fsum(w for v,w in dist if f32(v)<=f32(.8) and (e["pb"] is None or f32(v)>e["pb"])),
                 "support":info,"levels":{},"errors":{}}
+    mark("forecast")
     checks=[];cache={};truncated=False;stage_times={};screened=[];screen_counts=Counter()
     with NativeMinaService(dbpath,config,engine=engine,timeout=12,evict=True) as service:
+        mark("service_open")
         t=perf_counter()
         for e in entries:
             if perf_counter()-start>=seconds:
@@ -258,7 +289,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
                 screen_counts["no_pb_tail"]+=1;continue
             if f32(upper)<=f32(.8):
                 screen_counts["outside_domain"]+=1;continue
-            e["preliminary"]=project_points(service,root,grids,prepared,e,[{"accuracy":upper,"probability":1.}],cache,checks)
+            e["preliminary"]=project_points(service,root,grids,prepared,e,[{"accuracy":upper,"probability":1.}],cache,checks,metrics)
             screen_counts["positive" if e["preliminary"]["expected_gain"]>0 else "nonpositive"]+=1
             screened.append(e)
         stage_times["preliminary"]=perf_counter()-t
@@ -279,7 +310,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
                     truncated=True;break
                 m=e["models"][mode]
                 if str(n) in m["levels"]:continue
-                try:run_level(service,root,grids,prepared,e,mode,n,cache,checks)
+                try:run_level(service,root,grids,prepared,e,mode,n,cache,checks,metrics)
                 except ValueError as exc:
                     if "outside native gain domain" not in str(exc):raise
                     m["errors"][str(n)]=str(exc)
@@ -303,12 +334,16 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
                     truncated=True;break
                 try:
                     e["point_projection"]=project_points(service,root,grids,prepared,e,
-                        [{"accuracy":e["goal"],"probability":1.}],cache,checks)
+                        [{"accuracy":e["goal"],"probability":1.}],cache,checks,metrics)
                 except ValueError as exc:
                     if "outside native gain domain" not in str(exc):raise
                     e["point_projection_error"]=str(exc)
         service._check()
+        mark("native_evaluation")
+        engine_stats=service.backend.summary() if service.backend is not None else None
+    mark("service_close_and_metrics")
     support_report=support_diagnostics(history) if reference else None
+    mark("reference_support_diagnostics")
     for check in checks:check()
     verify_primary_records(snap["path"],snap["ns"],snap["primary"],snap["token"])
     if overlay.load(dbpath,root,config,sha)!=snap["recovered"] or use_live and live.load(dbpath,root,config,sha)!=snap["live"]:raise ValueError("Geometry overlay changed")
@@ -318,6 +353,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     for x in excluded.values():
         if file_hash(Path(x["source_identity"]["source"]))!=x["source_identity"]["source_sha256"]:raise ValueError("Excluded execution source changed")
     if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token or file_hash(coverage)!=coverage_hash:raise ValueError("Profile, inventory or coverage changed")
+    mark("evidence_revalidation")
     rankings={};comparison={};cross_model={};fixed_comparison={};discovery={}
     for mode in modes:
         valid=[e for e in entries if e["models"][mode]["adaptive_level"] and not e["models"][mode]["errors"]]
@@ -363,6 +399,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
             "created_local":datetime.now().isoformat(),"engine_sha256":sha,
             "scope":"local_wall_clock_and_full_xml_inventory_not_independent_timestamp"}
     if file_hash(path)!=proof["profile_sha256"] or installed_token(root)!=token or file_hash(coverage)!=coverage_hash:raise ValueError("Profile or evidence changed during final report")
+    mark("ranking_and_final_report")
     return {"kind":POLICY,"passed":any(rankings.values()),"production_rating_changed":False,"model_changed":False,
         "profile_sha256":proof["profile_sha256"],"engine_sha256":sha,"coverage_sha256":coverage_hash,
         "profile_guid":metadata(db,"profile").get("avatar_guid"),"created_utc":datetime.now(timezone.utc).isoformat(),
@@ -374,6 +411,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         "candidate_budget":budget,"preliminary_budget":budget*2,"preliminary_counts":dict(screen_counts),"preliminary_evaluated":len(screened),
         "preliminary_rows":[{"chart_id":e["chart"]["chart_id"],"chart_key":e["chart"]["chart_key"],"rate":e["chart"]["analysis_rate"],"category":e["category"],"msd":e["chart"]["msd"],"gain":e["preliminary"]["expected_gain"],"selected_for_full":e in entries} for e in screened],"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
         "time_truncated":truncated,"elapsed_seconds":perf_counter()-start,
+        "phase_seconds":phases,"projection_metrics":dict(metrics),"engine_cache_metrics":engine_stats,
         "support_diagnostics":support_report,"cross_model_reference":cross_model,"fixed_scenario_comparison":fixed_comparison,"discovery":discovery,"frozen":frozen,
         "notes":"Rating-first bounded shortlist with optimistic native screening, not exhaustive. Expected gain is conditional on eligible observed scores; where unresolved domain mass exists the ranking uses only its known weighted contribution, not a full expectation. PB exceedance is not calibrated next-attempt success. Adaptive and preliminary selection are heuristics; 19 is not ground truth."}
 
@@ -410,7 +448,32 @@ def recommend_expected(dbpath,db,a):
         "gain_candidates":sum(v for k,v in report["shortlist_diagnostics"].items() if k.startswith("supported:")),
         "gain_evaluated":len(report["rankings"][mode]),"gain_skipped":len(report["candidates"])-len(report["rankings"][mode]),
         "gain_truncated":True,"gain_time_truncated":report["time_truncated"],"gain_preliminary_evaluated":report["preliminary_evaluated"],"gain_elapsed_seconds":report["elapsed_seconds"],"gain_warning":report["notes"]+
-        (" Time budget reached." if report["time_truncated"] else ""),"gain_diagnostics":report["shortlist_diagnostics"]}
+        (" Time budget reached." if report["time_truncated"] else ""),"gain_diagnostics":{**report["shortlist_diagnostics"],
+            **{"seconds:"+k:round(v,6) for k,v in report["phase_seconds"].items()},
+            **{"projection:"+k:round(v,6) for k,v in report["projection_metrics"].items()},
+            **{"engine_cache:"+k:round(v,6) for k,v in (report["engine_cache_metrics"] or {}).items()},
+            "baseline_session_hit":report["baseline_proof"].get("session_hit",False),
+            "calibration_session_hit":report["calibration_cache_hit"]}}
+
+def benchmark_summary(report):
+    # Compare exact outputs, not times, cache hits or timestamps. The
+    # fingerprint covers ordered identities, distributions and sampled gains.
+    outputs=[]
+    for e in report["candidates"]:
+        modes={}
+        for mode,m in e["models"].items():
+            n=m["adaptive_level"]
+            v=m["levels"].get(str(n),{})
+            modes[mode]={"level":n,"distribution":m["distribution"],"errors":m["errors"],
+                "gain":v.get("expected_gain"),"mass":v.get("unresolved_mass"),
+                "scenarios":v.get("scenarios")}
+        outputs.append([e["chart"]["chart_id"],e["chart"]["analysis_rate"],modes])
+    return {"passed":report["passed"],"time_truncated":report["time_truncated"],
+        "elapsed_seconds":report["elapsed_seconds"],"phase_seconds":report["phase_seconds"],
+        "projection_metrics":report["projection_metrics"],"engine_cache_metrics":report["engine_cache_metrics"],
+        "calibration_cache_hit":report["calibration_cache_hit"],
+        "baseline_session_hit":report["baseline_proof"].get("session_hit",False),
+        "output_sha256":digest(lib.encode([report["rankings"],outputs]))}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -422,13 +485,26 @@ def main():
     p.add_argument("--mode",choices=(*MODES,"compare"),default="compare")
     p.add_argument("--reference",action="store_true")
     p.add_argument("--point-control",action="store_true",help="Independent Impact v3 with the same final candidate budget")
+    p.add_argument("--repeat",type=int,choices=(1,2,3,4,5),default=1,help="Same-process latency benchmark; one distribution, no reference or point control")
     a=p.parse_args()
+    if a.repeat>1 and (a.reference or a.point_control or a.mode=="compare"):
+        p.error("--repeat requires a single distribution and no reference or point control")
     if a.output.exists():raise FileExistsError(a.output)
     try:
         options=recommend_options({"tab":"ssr_gain","mode":"native","pool":"Overall","min_rate":a.min_rate,"max_rate":a.max_rate,"played":a.played,"query":a.query})
         with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
             db.execute("BEGIN")
             r=run_locked(a.db,db,options,a.coverage,MODES if a.mode=="compare" else (a.mode,),a.depth,a.budget,reference=a.reference,seconds=240,freeze=True)
+            if a.repeat>1:
+                runs=[benchmark_summary(r)]
+                for _ in range(a.repeat-1):
+                    next_run=run_locked(a.db,db,options,a.coverage,(a.mode,),a.depth,a.budget,seconds=240)
+                    if any(next_run[k]!=r[k] for k in ("profile_sha256","engine_sha256","coverage_sha256","baseline")):
+                        raise ValueError("Benchmark evidence changed")
+                    runs.append(benchmark_summary(next_run))
+                r["repeat_benchmark"]={"runs":runs,"exact_output_match":len({v["output_sha256"] for v in runs})==1,
+                    "all_complete":all(v["passed"] and not v["time_truncated"] for v in runs),
+                    "scope":"Same process; first run may already have a persistent engine cache; not cold-cache or frontend wall time"}
         if a.point_control:
             if a.budget<24 or not a.reference:raise ValueError("Point control needs --reference and at least 24 candidates")
             from .native_mina_desktop_gain import recommend
