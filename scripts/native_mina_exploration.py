@@ -78,6 +78,28 @@ def factorial_summary(expected,impact,mode,budget):
             "scope":"Same filtered history and point target; Impact rank with one rate per ChartKey and PB gate on shared Expected-supported domain. Rating-first uses preliminary screens and may evaluate multiple rates per ChartKey. Equal final budget, not equal native work. All union entries receive both point and 19-scenario scores. Top lists grouped by ChartKey. Known contribution only where domain mass unresolved; not realized gain."}
 
 
+def adaptive_reference(entries,mode):
+    """Replay the existing selection heuristic on already computed levels."""
+    from .native_mina_expected_adaptive import choose_refinement
+    if not entries or any(e["models"][mode]["errors"] or
+            not all(str(n) in e["models"][mode]["levels"] for n in (5,9,19)) for e in entries):
+        return None
+    nine=choose_refinement(entries,mode,5)
+    nineteen=choose_refinement(nine,mode,9)
+    n9={identity(e) for e in nine};n19={identity(e) for e in nineteen}
+    def gain(e,n):return e["models"][mode]["levels"][str(n)]["expected_gain"]
+    levels={identity(e):19 if identity(e) in n19 else 9 if identity(e) in n9 else 5 for e in entries}
+    def summary(method):
+        vals={identity(e):gain(e,levels[identity(e)] if method=="adaptive" else method) for e in entries}
+        truth={identity(e):gain(e,19) for e in entries}
+        err=[abs(vals[k]-truth[k]) for k in vals]
+        top=lambda d:set(sorted(d,key=lambda k:(-d[k],k))[:5])
+        return {"mean_abs_error":mean(err),"max_abs_error":max(err),"top5_overlap":len(top(vals)&top(truth))}
+    return {"paired":len(entries),"adaptive_levels":{str(n):sum(v==n for v in levels.values()) for n in (5,9,19)},
+            "adaptive":summary("adaptive"),"fixed5":summary(5),"fixed9":summary(9),
+            "scope":"Offline replay of existing refinement decisions with frozen 5/9/19 scores; not independent forecast validation or measured adaptive runtime."}
+
+
 def case_summary(report,mode,budget):
     entries=report["candidates"]
     valid=[e for e in entries if complete(e,mode)]
@@ -98,7 +120,8 @@ def case_summary(report,mode,budget):
             "rows":ranked(rows,"known_gain"),"top10_grouped":ranked(rows,"known_gain",True)[:10],
             "preliminary_rows":report["preliminary_rows"],
             "factorial":report.get("factorial"),
-            "fixed_scenario_comparison":report["fixed_scenario_comparison"]}
+            "fixed_scenario_comparison":report["fixed_scenario_comparison"],
+            "adaptive_reference":adaptive_reference(entries,mode) if report["fixed_scenario_comparison"] else None}
 
 
 def compare(smaller,larger):
