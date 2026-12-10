@@ -446,21 +446,31 @@ def dispatch(path,command,args):
             return result
         if command=="recommended":
             from .desktop_charts import recommend
-            if "expected_accuracy" not in args:return recommend(path,db,args)
-            # Experimental query option only; do not change Dan library policy.
+            experimental={"expected_accuracy","expected_playability","expected_max_msd","expected_max_jack"}
+            if not experimental.intersection(args):return recommend(path,db,args)
             from .desktop_charts import recommend_options
             from .desktop_library_analysis import config_root
             from .bundled_runtime import bundle_root
-            accuracy=args["expected_accuracy"]
-            a=recommend_options({k:v for k,v in args.items() if k!="expected_accuracy"})
-            if (accuracy not in ("v3","continuous") or a["tab"]!="ssr_gain" or a.get("gain_model")!="expected"
-                or accuracy=="continuous" and a.get("expected_distribution","logit")!="logit"):
-                raise ValueError("Invalid Expected Gain accuracy policy (Continuous requires Logit)")
-            if accuracy=="v3":return recommend(path,db,{k:v for k,v in args.items() if k!="expected_accuracy"})
+            accuracy=args.get("expected_accuracy","v3")
+            policy=args.get("expected_playability","unrestricted")
+            a=recommend_options({k:v for k,v in args.items() if k not in experimental})
+            if (accuracy not in ("v3","continuous") or policy not in ("unrestricted","comfort","balanced","challenge")
+                or a["tab"]!="ssr_gain" or a.get("gain_model")!="expected"
+                or (accuracy=="continuous" or policy!="unrestricted") and a.get("expected_distribution","logit")!="logit"):
+                raise ValueError("Invalid Expected Gain accuracy or playability policy (experimental modes require Logit)")
+            limits={}
+            for k in ("expected_max_msd","expected_max_jack"):
+                if k not in args:continue
+                v=args[k]
+                if type(v) not in (int,float) or not 1<=v<=100:
+                    raise ValueError("Invalid Expected Gain MSD limit")
+                limits[k]=v
+            if accuracy=="v3" and policy=="unrestricted" and not limits:
+                return recommend(path,db,{k:v for k,v in args.items() if k not in experimental})
             config,_=config_root(path)
-            if config.get("mina_engine")!="native527" or bundle_root():raise ValueError("Continuous Fallback requires development MinaCalc 527")
+            if config.get("mina_engine")!="native527" or bundle_root():raise ValueError("Experimental Expected Gain requires development MinaCalc 527")
             from scripts.native_mina_expected_adaptive import recommend_expected
-            return recommend_expected(path,db,dict(a,expected_accuracy=accuracy))
+            return recommend_expected(path,db,dict(a,expected_accuracy=accuracy,expected_playability=policy,**limits))
         if command=="personal_model":
             from .desktop_insights import personal_model_query
             return personal_model_query(db,args)
