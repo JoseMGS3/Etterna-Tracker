@@ -446,7 +446,21 @@ def dispatch(path,command,args):
             return result
         if command=="recommended":
             from .desktop_charts import recommend
-            return recommend(path,db,args)
+            if "expected_accuracy" not in args:return recommend(path,db,args)
+            # Experimental query option only; do not change Dan library policy.
+            from .desktop_charts import recommend_options
+            from .desktop_library_analysis import config_root
+            from .bundled_runtime import bundle_root
+            accuracy=args["expected_accuracy"]
+            a=recommend_options({k:v for k,v in args.items() if k!="expected_accuracy"})
+            if (accuracy not in ("v3","continuous") or a["tab"]!="ssr_gain" or a.get("gain_model")!="expected"
+                or accuracy=="continuous" and a.get("expected_distribution","logit")!="logit"):
+                raise ValueError("Invalid Expected Gain accuracy policy (Continuous requires Logit)")
+            if accuracy=="v3":return recommend(path,db,{k:v for k,v in args.items() if k!="expected_accuracy"})
+            config,_=config_root(path)
+            if config.get("mina_engine")!="native527" or bundle_root():raise ValueError("Continuous Fallback requires development MinaCalc 527")
+            from scripts.native_mina_expected_adaptive import recommend_expected
+            return recommend_expected(path,db,dict(a,expected_accuracy=accuracy))
         if command=="personal_model":
             from .desktop_insights import personal_model_query
             return personal_model_query(db,args)
