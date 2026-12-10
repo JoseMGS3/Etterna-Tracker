@@ -13,7 +13,7 @@ from tracker.incremental_store import file_hash
 from . import native_mina_library as lib
 from . import native_mina_live_geometry as live
 from . import native_mina_legacy_overlay as overlay
-from .native_mina_desktop_gain import prepare_baseline,current_grids,personal_rows,installed_token,verify_primary_records,session_library_rows
+from .native_mina_desktop_gain import prepare_baseline,current_grids,personal_rows,installed_token,verify_primary_records,session_library_rows,grid_at
 from .native_mina_execution_filter import exclusions
 from .native_mina_low_accuracy import probe
 from .native_mina_gain_batch import prepare_group
@@ -100,7 +100,47 @@ def scenarios(db,grids,prepared,history,key):
             break
     return out
 
-def audit(dbpath,coverage):
+def effective_scenarios(db,grids,prepared,key,limit=8):
+    """Bounded heuristic search for nonzero changes and actual top-two displacement."""
+    rows,_=session_library_rows(db,key);pools={"effective_new_chart":[],"effective_top_two":[]}
+    for c,source,_,_ in rows:
+        g=grids.get(c["chart_id"]);ck=c["chart_key"]
+        if not g or g[0][0]!=source:continue
+        group=prepared.groups.get(ck,[])
+        if not group:label="effective_new_chart"
+        elif all(len(v.get(ck,[]))==2 for v in prepared.variants):label="effective_top_two"
+        else:continue
+        used={rate_key(s["rate"]) for s in group}
+        floor=max((min(s["values"]["Overall"] for s in v[ck]) for v in prepared.variants),default=0.) if group else 0.
+        for rate in (1.,1.25,1.5,1.75,2.):
+            if rate_key(rate) in used:continue
+            v=grid_at(g[1],rate)
+            if not v:continue
+            # MSD at the chosen rate is only a proxy, not the low-goal SSR.
+            head=sum(max(0.,v[k]-prepared.before[k]) for k in SKILLS[1:])
+            rank=(-head,-(v["Overall"]-floor),c["chart_id"],rate)
+            pools[label].append((rank,c,rate))
+    out=[]
+    for label,pool in pools.items():
+        seen=set()
+        for _,c,rate in sorted(pool,key=lambda x:x[0]):
+            if c["chart_key"] in seen:continue
+            seen.add(c["chart_key"])
+            out.extend((label,c,rate,g) for g in (.79,.8,.8001))
+            if len(seen)>=limit:break
+    return out
+
+def effective_summary(results):
+    low=[r for r in results if r["passed"] and r["goal"]<f32(.8)]
+    nonzero=[r for r in low if any(r["delta"].values())]
+    displaced=[r for r in low if r["case"]=="effective_top_two" and r["local"]["selected"]
+               and all(len(set(b)-set(a))>0 for b,a in zip(r["before_selected"],r["reference"]["selected_keys"]))]
+    return {"strictly_below_80_passed":len(low),"nonzero_any_axis":len(nonzero),
+            "nonzero_overall":sum(r["delta"]["Overall"]!=0 for r in low),
+            "top_two_displacement":len(displaced),"nonzero_displacement":sum(any(r["delta"].values()) for r in displaced),
+            "coverage_ok":bool(nonzero) and bool(displaced)}
+
+def audit(dbpath,coverage,*,effective=False):
     before=file_hash(dbpath);results=[]
     with exclusive(update_lock(dbpath)),readonly(dbpath,check=True) as db:
         db.execute("BEGIN")
@@ -111,6 +151,7 @@ def audit(dbpath,coverage):
         snap={};grids,inventory,_,_=current_grids(dbpath,root,config,sha,native=native,snapshot=snap,use_live_geometry=True)
         history=[p for p in personal_rows(db,grids,scores) if p["score_key"] not in excluded]
         cases=scenarios(db,grids,prepared,history,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]))
+        if effective:cases+=effective_scenarios(db,grids,prepared,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]))
         checks=[];cache={}
         with NativeMinaService(dbpath,dict(config,mina527_cache=False),engine=engine,timeout=30) as service:
             for label,c,rate,goal in cases:
@@ -138,7 +179,9 @@ def audit(dbpath,coverage):
         fingerprint=digest(lib.encode(sorted((cid,v) for cid,(_,v) in grids.items())))
     counts=Counter(r["case"] for r in results if r["passed"])
     coverage_ok=all(counts[k]>0 for k in ("new_chart","low_pb","two_selected_new_rate")) and any(r["passed"] and r["case"]=="low_pb" and r["local"]["status"]=="not_pb_improvement" for r in results) and any(r["passed"] and r["case"]=="low_pb" and r["goal"]<=f32(.8) and r["local"]["status"]=="projected" for r in results)
-    return {"kind":"native527_low_counterfactual_v1","passed":bool(results) and coverage_ok and all(r["passed"] for r in results),
+    effective_report=effective_summary(results) if effective else None
+    return {"kind":"native527_low_counterfactual_v1","passed":bool(results) and coverage_ok and all(r["passed"] for r in results) and (not effective or effective_report["coverage_ok"]),
+        "effective":effective_report,
         "coverage_ok":coverage_ok,"cases_passed":dict(counts),"profile_sha256":proof["profile_sha256"],"coverage_sha256":h,
         "engine_sha256":sha,"grid_fingerprint":fingerprint,"baseline":prepared.before,"rows":results,
         "gain_gate_changed":False,"production_rating_changed":False,"live_publication_parity_proven":False,
@@ -147,9 +190,10 @@ def audit(dbpath,coverage):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("db","coverage","output"):p.add_argument("--"+k,type=Path,required=True)
+    p.add_argument("--effective",action="store_true",help="Search for actual nonzero low-domain changes and top-two displacement")
     a=p.parse_args()
     if a.output.exists():raise FileExistsError(a.output)
-    try:r=audit(a.db,a.coverage)
+    try:r=audit(a.db,a.coverage,effective=a.effective)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError) as e:r={"kind":"native527_low_counterfactual_v1","passed":False,"reason":str(e),"gain_gate_changed":False}
     write_new(a.output,json.dumps(r,indent=2,allow_nan=False).encode())
     print("Audit passed:",r["passed"])
