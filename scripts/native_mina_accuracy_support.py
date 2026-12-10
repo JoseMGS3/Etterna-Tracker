@@ -26,7 +26,7 @@ from .native_mina_probability_v2 import forecast,measure,summary,support
 from .native_mina_offset_backtest import hybrid
 from .native_mina_accuracy_hybrid import target
 from .native_mina_continuous_accuracy import training as continuous_training,estimate as continuous_estimate
-from .native_mina_export import SKILLS,digest,write_new
+from .native_mina_export import SKILLS,digest,write_new,f32
 
 AXES=SKILLS[1:]
 RADIUS=2.5
@@ -130,7 +130,7 @@ def ready(rows):
 def probability(goal,p,cal,cutoff):
     if not ready(cal):return None
     dist,_=forecast(goal,p,cal,cutoff,"logit")
-    return dict(measure(dist,p["wife"],goal),mass_at_or_below_80=math.fsum(w for v,w in dist if v<=.8))
+    return dict(measure(dist,p["wife"],goal),mass_at_or_below_80=math.fsum(w for v,w in dist if f32(v)<=f32(.8)))
 
 
 def metric(rows,k):
@@ -234,6 +234,11 @@ def audit(dbpath,coverage,min_rate,max_rate):
         models=train_models(rows);cal,inner=calibration(rows,cut)
         print("Library support scan",flush=True)
         library=library_support(db,grids,equivalent,models,cal,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]),min_rate,max_rate)
+        # Re-scan current sources, not just the cached record count.
+        fingerprint=digest(lib.encode(sorted((cid,v) for cid,(_,v) in grids.items())))
+        end_grids,end_inventory,_,_=current_grids(dbpath,root,config,sha,native=native,use_live_geometry=True)
+        if end_inventory!=inventory or digest(lib.encode(sorted((cid,v) for cid,(_,v) in end_grids.items())))!=fingerprint:
+            raise ValueError("Current grid identity changed during accuracy audit")
         verify_primary_records(snap["path"],snap["ns"],snap["primary"],snap["token"])
         if overlay.load(dbpath,root,config,sha)!=snap["recovered"] or live.load(dbpath,root,config,sha)!=snap["live"]:raise ValueError("Geometry evidence changed")
         for x in excluded.values():
@@ -241,10 +246,10 @@ def audit(dbpath,coverage,min_rate,max_rate):
         if installed_token(root)!=token or file_hash(path)!=proof["profile_sha256"] or file_hash(coverage)!=h or file_hash(dbpath)!=before:raise ValueError("Profile or evidence changed")
         groups=defaultdict(list)
         for r in all_rows:groups[r["skill"] or "unknown"].append(r)
-        return {"kind":"native527_accuracy_support_v1","passed":True,"model_changed":False,
+        return {"kind":"native527_accuracy_support_v1","passed":bool(all_rows),"model_changed":False,
             "production_rating_changed":False,"profile_sha256":proof["profile_sha256"],
             "engine_sha256":sha,"coverage_sha256":h,"grid_charts":len(grids),"inventory_charts":inventory,
-            "grid_fingerprint":digest(lib.encode(sorted((cid,v) for cid,(_,v) in grids.items()))),
+            "grid_fingerprint":fingerprint,
             "parameters":{"radius":RADIUS,"max_axis_gap":MAX_AXIS_GAP,"min_keys":MIN_NEIGHBORS,
                 "min_effective_keys":MIN_EFFECTIVE,"calibration_min_rows":MIN_RESIDUALS,"calibration_min_keys":MIN_KEYS},
             "folds":folds,"summary":summarize(all_rows),"groups":{k:summarize(v) for k,v in groups.items()},
