@@ -6,6 +6,7 @@ Session-wide saved rating change is reported separately, never attributed to a c
 import argparse
 from collections import defaultdict
 import json
+from time import perf_counter
 from pathlib import Path
 from statistics import mean
 from tracker.desktop_api import readonly,cache_metadata
@@ -22,7 +23,7 @@ from .native_mina_low_counterfactual import compare
 from .native_mina_export import SKILLS,f32,write_new
 
 def freeze(dbpath,coverage,policy,budget):
-    before=file_hash(dbpath)
+    start=perf_counter();before=file_hash(dbpath)
     a=recommend_options({"tab":"ssr_gain","mode":"native","pool":"Overall","min_rate":95,"max_rate":105,"played":"all","gain_model":"expected"})
     with exclusive(update_lock(dbpath)),readonly(dbpath,check=True) as db:
         db.execute("BEGIN")
@@ -36,6 +37,7 @@ def freeze(dbpath,coverage,policy,budget):
                 or file_hash(dbpath)!=before):raise ValueError("Freeze evidence changed")
         r["prospective_gain"]={"version":1,"accuracy_policy":policy,"scores":scores,"saved_rating":proof["saved"],
                                "db_sha256":before,"scope":"Frozen installed rating inventory; local SHA-256, not independent timestamp"}
+        r["prospective_gain"]["freeze_seconds"]=perf_counter()-start
         return r
 
 def unchanged_prior(old,current):
@@ -65,7 +67,9 @@ def marginal(scores,prepared,s,e):
                 signed_error=None if out["predicted_complete_gain"] is None else out["predicted_complete_gain"]-actual)
 
 def evaluate(dbpath,forecast_path,expected_hash,coverage):
+    start=perf_counter()
     a=accuracy_audit(dbpath,forecast_path,expected_hash,coverage)
+    if file_hash(forecast_path)!=expected_hash.lower():raise ValueError("Frozen forecast changed")
     report=json.loads(forecast_path.read_text(encoding="utf-8"));f=report["prospective_gain"]
     if f["version"]!=1:raise ValueError("Unsupported prospective snapshot")
     old=f["scores"];prepared=PreparedGain(old,selection_variants(old))
@@ -96,7 +100,7 @@ def evaluate(dbpath,forecast_path,expected_hash,coverage):
                 "mean_predicted_gain_complete":mean(r["predicted_complete_gain"] for r in complete) if complete else None,
                 "mean_realized_gain_complete":mean(r["actual_isolated_gain"] for r in complete) if complete else None,
                 "gain_mae_complete":mean(abs(r["signed_error"]) for r in complete) if complete else None}
-    return dict(a,kind="native527_prospective_gain_v1",summary=stats(a["rows"]),by_source={k:stats(v) for k,v in groups.items()},
+    return dict(a,kind="native527_prospective_gain_v1",elapsed_seconds=perf_counter()-start,summary=stats(a["rows"]),by_source={k:stats(v) for k,v in groups.items()},
                 session_saved_rating_delta={k:proof["saved"][k]-f["saved_rating"][k] for k in SKILLS},
                 session_reconstructed_delta={k:now.before[k]-prepared.before[k] for k in SKILLS},
                 notes="First eligible linked recorded score per exact cell; local freeze, self-selected outcomes. Actual isolated gain uses saved SSR precision on frozen inventory, not cumulative or causal gain. Incomplete expectations are not compared as full predictions. Session delta includes all intervening scores. No production promotion.")
