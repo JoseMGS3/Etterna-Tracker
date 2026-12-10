@@ -7,6 +7,7 @@ import argparse
 from collections import Counter
 from pathlib import Path
 import json
+from time import perf_counter
 from tracker.desktop_api import readonly,cache_metadata
 from tracker.desktop_runtime import exclusive,update_lock
 from tracker.incremental_store import file_hash
@@ -138,10 +139,10 @@ def effective_summary(results):
     return {"strictly_below_80_passed":len(low),"nonzero_any_axis":len(nonzero),
             "nonzero_overall":sum(r["delta"]["Overall"]!=0 for r in low),
             "top_two_displacement":len(displaced),"nonzero_displacement":sum(any(r["delta"].values()) for r in displaced),
-            "coverage_ok":bool(nonzero) and bool(displaced)}
+            "coverage_ok":any(r["delta"]["Overall"]!=0 for r in nonzero) and bool(displaced)}
 
 def audit(dbpath,coverage,*,effective=False):
-    before=file_hash(dbpath);results=[]
+    start=perf_counter();before=file_hash(dbpath);results=[]
     with exclusive(update_lock(dbpath)),readonly(dbpath,check=True) as db:
         db.execute("BEGIN")
         config,root,engine,sha=lib.config_root(dbpath);token=installed_token(root);native=cache_metadata(root)
@@ -181,7 +182,7 @@ def audit(dbpath,coverage,*,effective=False):
     coverage_ok=all(counts[k]>0 for k in ("new_chart","low_pb","two_selected_new_rate")) and any(r["passed"] and r["case"]=="low_pb" and r["local"]["status"]=="not_pb_improvement" for r in results) and any(r["passed"] and r["case"]=="low_pb" and r["goal"]<=f32(.8) and r["local"]["status"]=="projected" for r in results)
     effective_report=effective_summary(results) if effective else None
     return {"kind":"native527_low_counterfactual_v1","passed":bool(results) and coverage_ok and all(r["passed"] for r in results) and (not effective or effective_report["coverage_ok"]),
-        "effective":effective_report,
+        "effective":effective_report,"elapsed_seconds":perf_counter()-start,
         "coverage_ok":coverage_ok,"cases_passed":dict(counts),"profile_sha256":proof["profile_sha256"],"coverage_sha256":h,
         "engine_sha256":sha,"grid_fingerprint":fingerprint,"baseline":prepared.before,"rows":results,
         "gain_gate_changed":False,"production_rating_changed":False,"live_publication_parity_proven":False,
