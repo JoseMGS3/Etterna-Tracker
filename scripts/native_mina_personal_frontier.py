@@ -13,7 +13,7 @@ from .native_mina_probability_v2 import normalize_weights,quantile
 
 SHRINK=10.
 FRONTIER_MARGIN=.5
-RESEARCH=("proxy","local","frontier")
+RESEARCH=("proxy","local","frontier","frontier_base")
 
 def train(history):
     return training(history),{p["score_key"]:p for p in history}
