@@ -1,6 +1,6 @@
 import unittest
 from scripts.native_mina_export import SKILLS
-from scripts.native_mina_playability import assess,diverse,training
+from scripts.native_mina_playability import assess,diverse,training,rate_band
 
 def candidate(msd=26.,jack=20.,ck="target",rate=1.):
     x=dict.fromkeys(SKILLS,25.)
@@ -40,3 +40,36 @@ class PlayabilityTests(unittest.TestCase):
         self.assertEqual([e["chart"]["chart_key"] for e in diverse(a,3,lambda e:e["rank"])],["a","c","b"])
         self.assertEqual(len(diverse(a,4,lambda e:e["rank"])),4)
         self.assertEqual(diverse(a,0,lambda e:e["rank"]),[])
+
+    def test_nominal_rate_band(self):
+        from scripts.native_mina_export import f32
+        self.assertEqual(rate_band(f32(.95)),rate_band(.95))
+        self.assertEqual(rate_band(f32(1.05)),rate_band(1.05))
+        self.assertEqual(rate_band(.9),"slow")
+        self.assertEqual(rate_band(1.1),"fast")
+
+class RoutingTests(unittest.TestCase):
+    def test_opt_in_filters_and_default_routing(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch,MagicMock
+        from tracker.desktop_api import dispatch
+        a={"tab":"ssr_gain","mode":"native","pool":"Overall","gain_model":"expected"}
+        db=MagicMock()
+        with patch("tracker.desktop_api.readonly",return_value=nullcontext(db)), \
+             patch("tracker.desktop_charts.recommend",return_value={"policy":"usual"}) as usual, \
+             patch("tracker.desktop_library_analysis.config_root",return_value=({"mina_engine":"native527"},None)), \
+             patch("tracker.bundled_runtime.bundle_root",return_value=None), \
+             patch("scripts.native_mina_expected_adaptive.recommend_expected",return_value={"policy":"experimental"}) as experimental:
+            self.assertEqual(dispatch("db","recommended",a),{"policy":"usual"})
+            self.assertEqual(dispatch("db","recommended",dict(a,expected_playability="unrestricted")),{"policy":"usual"})
+            usual.assert_called_with("db",db,a)
+            experimental.assert_not_called()
+            self.assertEqual(dispatch("db","recommended",dict(a,expected_playability="balanced",expected_max_msd=27.,expected_max_jack=22.)),{"policy":"experimental"})
+            opts=experimental.call_args.args[2]
+            self.assertEqual(opts["expected_playability"],"balanced")
+            self.assertEqual(opts["expected_max_msd"],27.)
+            self.assertEqual(opts["expected_max_jack"],22.)
+            for bad in (dict(a,expected_playability="unknown"),dict(a,expected_max_msd=True),
+                        dict(a,expected_max_jack=0),dict(a,expected_playability="comfort",expected_distribution="global"),
+                        dict(a,gain_model="hybrid",expected_playability="balanced")):
+                with self.assertRaises(ValueError):dispatch("db","recommended",bad)
