@@ -57,7 +57,7 @@ def balanced_shortlist(buckets,budget):
             if len(out)>=budget:break
     return out
 
-def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,*,impact_audit=None):
+def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,*,impact_audit=None,continuous=None,continuous_cal=None,fallback_only=False):
     known={s["chart_key"] for s in scores}
     pbs={(s["chart_key"],rate_key(s["rate"])):s["goal"] for s in scores if s["pb"]}
     buckets=defaultdict(list);diag=Counter();seen=set()
@@ -65,6 +65,12 @@ def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,
     logs=sorted(logit(r["actual"])-logit(r["goal"]) for r in cal)
     # Cheap tail proxy, NOT the actual probability or projected gain.
     q=residuals[int(.9*(len(residuals)-1))];lq=logs[int(.9*(len(logs)-1))]
+    if continuous is not None:
+        from .native_mina_continuous_accuracy import estimate_details
+        if not support(continuous_cal,50,30):raise ValueError("Insufficient independent Continuous calibration")
+        cq=sorted(r["actual"]-r["goal"] for r in continuous_cal)
+        clq=sorted(logit(r["actual"])-logit(r["goal"]) for r in continuous_cal)
+        cq=cq[int(.9*(len(cq)-1))];clq=clq[int(.9*(len(clq)-1))]
     terms=a["query"].casefold().split()
     rows,_=session_library_rows(db,key)
     for chart,source,search,plays in rows:
@@ -84,8 +90,16 @@ def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,
                 msd_comparison=g[1]["comparison"],msd_source_evidence=g[1].get("source_evidence"),
                 msd_max_abs_error=g[1]["max_abs_error"])
             est=hybrid(model,dict(p,rate=rate));goal=target(est)
+            source_model="v3"
+            if goal is None and continuous is not None:
+                details=estimate_details(continuous,dict(p,rate=rate))
+                if details is not None:
+                    goal=details["goal"];est={"maps":details["maps"],"median":goal}
+                    source_model="continuous"
             if goal is None:
                 diag["unsupported:"+dominant]+=1;continue
+            if continuous is not None:diag["accuracy_source:"+source_model]+=1
+            if fallback_only and source_model!="continuous":continue
             pb=pbs.get((p["chart_key"],rate_key(rate)))
             if impact_audit is not None:
                 from .native_mina_desktop_gain import impact_v3_candidate,impact_rank
@@ -96,7 +110,7 @@ def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,
                     impact_audit.append((impact_rank(control,prepared.before,a["pool"]),
                         {"chart":p,"estimate":est,"goal":goal,"pb":pb,
                          "category":candidate_category(linked,pb,goal)}))
-            tail=min(1.,max(goal+q,logistic(logit(goal)+lq)))
+            tail=min(1.,max(goal+(cq if source_model=="continuous" else q),logistic(logit(goal)+(clq if source_model=="continuous" else lq))))
             # Do not remove a candidate just because the point target is below
             # its PB. Proxy only limits the shortlist; all actual PB mass is
             # computed from the complete candidate-specific distribution.
@@ -105,7 +119,7 @@ def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,
             diag["supported:"+category]+=1
             rank=(-headroom,-int(pb is None or f32(tail)>pb),-values[dominant],-tail,-goal,-est["maps"],p["chart_id"],rate)
             bucket=buckets[category]
-            bucket.append({"chart":p,"estimate":est,"goal":goal,"pb":pb,"category":category,"_rank":rank})
+            bucket.append({"chart":p,"estimate":est,"goal":goal,"pb":pb,"category":category,"_rank":rank,**({"accuracy_source":source_model} if continuous is not None else {})})
             if len(bucket)>budget*4:
                 bucket.sort(key=lambda x:x["_rank"]);del bucket[budget*2:]
     return balanced_shortlist(buckets,budget),diag
@@ -248,7 +262,10 @@ def calibration_session(history,cutoff):
     _CALIBRATION_SESSION=(deepcopy(history),cutoff,(cal,inner,model))
     return cal,inner,model,False
 
-def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55,freeze=False,audit_grid_identity=False,audit_factorial=False):
+def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55,freeze=False,audit_grid_identity=False,audit_factorial=False,fallback_only=False):
+    fallback=a.get("expected_accuracy","v3")=="continuous"
+    if fallback and (tuple(modes)!=("logit",) or audit_factorial):raise ValueError("Continuous Fallback is experimental and Logit-only; factorial unavailable")
+    if fallback_only and not fallback:raise ValueError("Fallback-only audit requires Continuous Fallback")
     if audit_factorial and (len(modes)!=1 or depth!="deep"):raise ValueError("Factorial needs one distribution and fixed 19 scenarios")
     start=perf_counter();phase_start=start;phases={};metrics=Counter()
     def mark(name):
@@ -271,11 +288,19 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     mark("history")
     cal_start=perf_counter()
     cal,inner,model,cal_hit=calibration_session(history,cutoff)
+    continuous=None;continuous_cal=None;continuous_inner=[]
+    if fallback:
+        from .native_mina_accuracy_support import calibration as source_calibration
+        from .native_mina_continuous_accuracy import training
+        pools,continuous_inner=source_calibration(history,cutoff)
+        continuous_cal=pools["continuous"]
+        if not support(continuous_cal,50,30):raise ValueError("Insufficient independent Continuous calibration")
+        continuous=training(history)
     cal_seconds=perf_counter()-cal_start
     mark("calibration")
     if not support(cal,50,30):raise ValueError("Insufficient probability calibration")
     impact_audit=[] if audit_factorial else None
-    entries,diag=shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget*2,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]),impact_audit=impact_audit)
+    entries,diag=shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget*2,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]),impact_audit=impact_audit,continuous=continuous,continuous_cal=continuous_cal,fallback_only=fallback_only)
     mark("shortlist")
     impact_entries=[]
     if audit_factorial:
@@ -294,7 +319,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         _,v=grids[e["chart"]["chart_id"]]
         e["geometry"]={k:v.get(k) for k in ("variant_key","source_digest","rows_sha256","row_count","timing","source_evidence")}
         for mode in modes:
-            dist,info=forecast(e["goal"],dict(e["chart"],rate=e["chart"]["analysis_rate"]),cal,cutoff,mode)
+            dist,info=forecast(e["goal"],dict(e["chart"],rate=e["chart"]["analysis_rate"]),continuous_cal if e.get("accuracy_source")=="continuous" else cal,cutoff,mode)
             e["models"][mode]={"distribution":dist,"p10":quantile(dist,.1),"p90":quantile(dist,.9),"pb_mass":pb_mass(dist,e["pb"]),
                 "unsupported_mass":math.fsum(w for v,w in dist if f32(v)<=f32(.8) and (e["pb"] is None or f32(v)>e["pb"])),
                 "support":info,"levels":{},"errors":{}}
@@ -453,9 +478,10 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         "calibration_cache_hit":cal_hit,"calibration_seconds":cal_seconds,"calibration_residuals":len(cal),"calibration_keys":len({r["chart_key"] for r in cal}),"inner":inner,
         "excluded_execution_scores":list(excluded),"shortlist_diagnostics":dict(diag),"candidate_categories":dict(Counter(e["category"] for e in entries)),
         "candidate_budget":budget,"preliminary_budget":budget*2,"preliminary_counts":dict(screen_counts),"preliminary_evaluated":len(screened),
-        "preliminary_rows":[{"chart_id":e["chart"]["chart_id"],"chart_key":e["chart"]["chart_key"],"rate":e["chart"]["analysis_rate"],"category":e["category"],"msd":e["chart"]["msd"],"gain":e["preliminary"]["expected_gain"],"selected_for_full":e in entries} for e in screened],"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
+        "preliminary_rows":[{"chart_id":e["chart"]["chart_id"],"chart_key":e["chart"]["chart_key"],"rate":e["chart"]["analysis_rate"],"category":e["category"],"msd":e["chart"]["msd"],**({"accuracy_source":e["accuracy_source"]} if fallback else {}),"gain":e["preliminary"]["expected_gain"],"selected_for_full":e in entries} for e in screened],"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
         "time_truncated":truncated,"elapsed_seconds":perf_counter()-start,
         "phase_seconds":phases,"projection_metrics":dict(metrics),"engine_cache_metrics":engine_stats,"prepared_metrics":prepared_metrics,
+        **({"accuracy_support":{"policy":"v3_then_continuous_logit","fallback_only":fallback_only,"residuals":len(continuous_cal),"keys":len({r["chart_key"] for r in continuous_cal}),"inner":continuous_inner}} if fallback else {}),
         "factorial":factorial,"support_diagnostics":support_report,"cross_model_reference":cross_model,"fixed_scenario_comparison":fixed_comparison,"discovery":discovery,"frozen":frozen,
         "notes":"Rating-first bounded shortlist with optimistic native screening, not exhaustive. Expected gain is conditional on eligible observed scores; where unresolved domain mass exists the ranking uses only its known weighted contribution, not a full expectation. PB exceedance is not calibrated next-attempt success. Adaptive and preliminary selection are heuristics; 19 is not ground truth."}
 
@@ -464,7 +490,7 @@ def recommend_expected(dbpath,db,a):
     coverage=coverage_path(dbpath)
     if not coverage.is_file():raise ValueError("Expected Gain requires current execution coverage: "+str(coverage))
     with exclusive(update_lock(dbpath)):
-        report=run_locked(dbpath,db,a,coverage,(mode,),depth,24 if a.get("gain_depth")!="deep" else 48)
+        report=run_locked(dbpath,db,a,coverage,(mode,),depth,24 if a.get("gain_depth")!="deep" else 48,seconds=240 if a.get("expected_accuracy")=="continuous" else 55)
     items=[]
     for e in report["candidates"]:
         m=e["models"][mode];n=m["adaptive_level"]
@@ -472,10 +498,10 @@ def recommend_expected(dbpath,db,a):
         v=m["levels"][str(n)]
         if v["expected_gain"]<=0:continue
         items.append({"chart":e["chart"],"difficulty":e["chart"]["msd"],"anchor":None,"delta":None,
-            "estimate":e["estimate"],"reason":"expected_gain","target_accuracy":e["goal"],"pb":None,
+            "estimate":None if e.get("accuracy_source")=="continuous" else e["estimate"],"reason":"expected_gain","target_accuracy":e["goal"],"pb":None,
             "rating_gain":v["expected_gain"],"rating_before":report["baseline"]["Overall"],
             "rating_after":report["baseline"]["Overall"]+v["expected_gain"] if v["complete_domain"] else None,"expected":{
-                "mode":mode,"scenarios":n,"p10":m["p10"],"p90":m["p90"],"pb_accuracy":e["pb"],"pb_mass":m["pb_mass"],
+                "mode":mode,"scenarios":n,**({"accuracy_source":e["accuracy_source"],"support_maps":e["estimate"]["maps"]} if "accuracy_source" in e else {}),"p10":m["p10"],"p90":m["p90"],"pb_accuracy":e["pb"],"pb_mass":m["pb_mass"],
                 "positive_gain_mass":v["positive_gain_mass"],"negative_gain_mass":v["negative_gain_mass"],
                 "min_gain":v["min_sampled_gain"],"max_gain":v["max_sampled_gain"],"unsupported_mass":m["unsupported_mass"]}})
     items.sort(key=lambda e:(-e["rating_gain"],e["chart"]["chart_id"],e["chart"]["analysis_rate"]))
@@ -492,7 +518,7 @@ def recommend_expected(dbpath,db,a):
         "gain_candidates":sum(v for k,v in report["shortlist_diagnostics"].items() if k.startswith("supported:")),
         "gain_evaluated":len(report["rankings"][mode]),"gain_skipped":len(report["candidates"])-len(report["rankings"][mode]),
         "gain_truncated":True,"gain_time_truncated":report["time_truncated"],"gain_preliminary_evaluated":report["preliminary_evaluated"],"gain_elapsed_seconds":report["elapsed_seconds"],"gain_warning":report["notes"]+
-        (" Time budget reached." if report["time_truncated"] else ""),"gain_diagnostics":{**report["shortlist_diagnostics"],
+        (" Continuous Fallback uses independent Logit residuals; existing v3 forecasts unchanged." if "accuracy_support" in report else "")+(" Time budget reached." if report["time_truncated"] else ""),"gain_diagnostics":{**report["shortlist_diagnostics"],
             **{"seconds:"+k:round(v,6) for k,v in report["phase_seconds"].items()},
             **{"projection:"+k:round(v,6) for k,v in report["projection_metrics"].items()},
             **{"prepared:"+k:round(v,6) for k,v in report["prepared_metrics"].items()},
