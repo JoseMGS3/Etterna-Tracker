@@ -86,6 +86,8 @@ def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,
             seen.add(chart["chart_key"])
         for r in range(a["min_rate"],a["max_rate"]+1,5):
             rate=r/100;values=grid_at(g[1],rate)
+            if values["Overall"]>a.get("expected_max_msd",math.inf) or values["JackSpeed"]>a.get("expected_max_jack",math.inf):
+                diag["manual_msd_limit"]+=1;continue
             dominant=max(SKILLS[1:],key=values.__getitem__)
             if values[dominant]<=0:diag["no_positive_dominant"]+=1;continue
             p=dict(chart,msd=values["Overall"],msds=values,dominant=dominant,analysis_rate=rate,
