@@ -7,8 +7,8 @@ infer attainable difficulty from the player's aggregate rating.
 import math
 from collections import defaultdict,Counter
 from .native_mina_export import SKILLS
-from .native_mina_probability_backtest import first_cells
-from tracker.desktop_insights import model_rate
+from .native_mina_rating import rate_key
+from tracker.desktop_insights import clean_model_score,timestamp,model_rate
 
 POLICIES={
     "comfort":(.93,.70,3),
@@ -27,17 +27,30 @@ def vector(p):
     if any(type(v) not in (int,float) or not math.isfinite(v) or v<0 for v in x) or x[0]<=0:return None
     return x
 
+def rate_band(rate):
+    # Use the same rate identity as native PB selection; nominal .95 must
+    # not split merely because saved rate was rounded to Float32.
+    if type(rate) not in (int,float) or not math.isfinite(rate) or not .7-1e-7<=rate<=2:
+        return None
+    return model_rate(rate_key(rate)/10000)
+
 def training(history):
-    pools=defaultdict(list)
-    for _,p in first_cells(history):
-        x=vector(p)
-        if x is not None:
-            pools[(model_rate(p["rate"]),math.floor(x[0]))].append((x,p["wife"],p["chart_key"],p["score_key"]))
+    pools=defaultdict(list);dated=[];seen=set()
+    for p in history:
+        x=vector(p);y=p.get("wife");band=rate_band(p.get("rate"));t=timestamp(p.get("date_time"))
+        if (not clean_model_score(p) or x is None or band is None or t is None
+            or type(y) not in (int,float) or not math.isfinite(y) or not 0<=y<=1):continue
+        dated.append((t,p["score_key"],p["chart_key"],band,x,y))
+    for _,score,key,band,x,y in sorted(dated):
+        cell=(key,band)
+        if cell in seen:continue
+        seen.add(cell)
+        pools[(band,math.floor(x[0]))].append((x,y,key,score))
     return pools
 
 def assess(pools,p,policy):
     threshold,share_min,witness_min=POLICIES[policy]
-    x=vector(p);band=model_rate(p.get("rate",p.get("analysis_rate")))
+    x=vector(p);band=rate_band(p.get("rate",p.get("analysis_rate")))
     if x is None or band is None:return {"admitted":False,"reason":"invalid_vector"}
     near={}
     for i in range(math.floor(x[0]-OVERALL_RADIUS),math.floor(x[0]+OVERALL_RADIUS)+1):
