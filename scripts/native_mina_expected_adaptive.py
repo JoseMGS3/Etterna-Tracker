@@ -57,7 +57,7 @@ def balanced_shortlist(buckets,budget):
             if len(out)>=budget:break
     return out
 
-def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,*,impact_audit=None,continuous=None,continuous_cal=None,fallback_only=False,playability=None,research=None,local_model=None):
+def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,*,impact_audit=None,continuous=None,continuous_cal=None,fallback_only=False,playability=None,research=None,local_model=None,pre_allocation="diverse"):
     known={s["chart_key"] for s in scores}
     pbs={(s["chart_key"],rate_key(s["rate"])):s["goal"] for s in scores if s["pb"]}
     buckets=defaultdict(list);diag=Counter();seen=set()
@@ -118,7 +118,7 @@ def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,
             if research:
                 local=local_estimate(local_model,dict(p,rate=rate),prepared.before,pb)
                 if local is None:raise ValueError("Local and Challenge support disagree")
-                if research=="frontier" and local["witnesses"]<2:
+                if research in ("frontier","frontier_base") and local["witnesses"]<2:
                     diag["frontier_rejected:successful_witnesses"]+=1;continue
                 diag["research_admitted:"+dominant]+=1
             if impact_audit is not None:
@@ -146,7 +146,9 @@ def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,
             bucket.append({"chart":p,"estimate":est,"goal":goal,"pb":pb,"category":category,"_rank":rank,**({"accuracy_source":source_model} if continuous is not None else {}),**({"playability":evidence} if evidence is not None else {}),**({"local_research":local} if local is not None else {})})
             if len(bucket)>budget*4:
                 bucket.sort(key=lambda x:x["_rank"]);del bucket[budget*2:]
-    if playability is not None:return diverse([e for pool in buckets.values() for e in pool],budget,lambda e:e["_rank"]),diag
+    if playability is not None:
+        from .native_mina_allocation import allocate
+        return allocate([e for pool in buckets.values() for e in pool],budget,lambda e:e["_rank"],pre_allocation),diag
     return balanced_shortlist(buckets,budget),diag
 
 def pb_mass(dist,pb):
@@ -287,7 +289,7 @@ def calibration_session(history,cutoff):
     _CALIBRATION_SESSION=(deepcopy(history),cutoff,(cal,inner,model))
     return cal,inner,model,False
 
-def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55,freeze=False,audit_grid_identity=False,audit_factorial=False,fallback_only=False,research=None):
+def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55,freeze=False,audit_grid_identity=False,audit_factorial=False,fallback_only=False,research=None,pre_allocation="diverse",final_allocation="diverse"):
     fallback=a.get("expected_accuracy","v3")=="continuous"
     policy=a.get("expected_playability","unrestricted")
     from .native_mina_playability import POLICIES,training as playability_training,diverse
@@ -297,6 +299,9 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         from .native_mina_personal_frontier import RESEARCH,train as local_train,blend
         if research not in RESEARCH or policy!="challenge" or not fallback or fallback_only or reference or audit_factorial:
             raise ValueError("Research requires Challenge, Continuous Logit and no reference/factorial")
+    from .native_mina_allocation import POLICIES as ALLOCATIONS,allocate
+    if pre_allocation not in ALLOCATIONS or final_allocation not in ALLOCATIONS:raise ValueError("Unknown allocation")
+    if (pre_allocation!="diverse" or final_allocation!="diverse") and research!="frontier_base":raise ValueError("Allocation experiment requires frontier_base")
     if fallback_only and not fallback:raise ValueError("Fallback-only audit requires Continuous Fallback")
     if audit_factorial and (len(modes)!=1 or depth!="deep"):raise ValueError("Factorial needs one distribution and fixed 19 scenarios")
     start=perf_counter();phase_start=start;phases={};metrics=Counter()
@@ -333,7 +338,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     if not support(cal,50,30):raise ValueError("Insufficient probability calibration")
     playability=playability_training(history) if policy!="unrestricted" else None
     impact_audit=[] if audit_factorial else None
-    entries,diag=shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget*2,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]),impact_audit=impact_audit,continuous=continuous,continuous_cal=continuous_cal,fallback_only=fallback_only,playability=playability,research=research,local_model=local_train(history) if research else None)
+    entries,diag=shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget*2,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]),impact_audit=impact_audit,continuous=continuous,continuous_cal=continuous_cal,fallback_only=fallback_only,playability=playability,research=research,local_model=local_train(history) if research else None,pre_allocation=pre_allocation)
     mark("shortlist")
     impact_entries=[]
     if audit_factorial:
@@ -393,7 +398,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         positive=sorted((e for e in screened if e["preliminary"]["expected_gain"]>0),key=screen_rank)
         other=sorted((e for e in screened if e["preliminary"]["expected_gain"]<=0),key=screen_rank)
         reserve=min(budget//4,len(other))
-        entries=(diverse(positive,budget-reserve,screen_rank)+diverse(other,reserve,screen_rank) if playability is not None else positive[:budget-reserve]+other[:reserve])
+        entries=(allocate(positive,budget-reserve,screen_rank,final_allocation)+allocate(other,reserve,screen_rank,final_allocation) if playability is not None else positive[:budget-reserve]+other[:reserve])
         used={id(e) for e in entries}
         entries+=( [e for e in positive+other if id(e) not in used][:budget-len(entries)] )
         for e in screened:e.pop("_rank",None)
@@ -524,13 +529,13 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         "calibration_cache_hit":cal_hit,"calibration_seconds":cal_seconds,"calibration_residuals":len(cal),"calibration_keys":len({r["chart_key"] for r in cal}),"inner":inner,
         "excluded_execution_scores":list(excluded),"shortlist_diagnostics":dict(diag),"candidate_categories":dict(Counter(e["category"] for e in entries)),
         "candidate_budget":budget,"preliminary_budget":budget*2,"preliminary_counts":dict(screen_counts),"preliminary_evaluated":len(screened),
-        "preliminary_rows":[{"chart_id":e["chart"]["chart_id"],"chart_key":e["chart"]["chart_key"],"rate":e["chart"]["analysis_rate"],"category":e["category"],"msd":e["chart"]["msd"],**({"accuracy_source":e["accuracy_source"]} if fallback else {}),"gain":e["preliminary"]["expected_gain"],"selected_for_full":e in entries} for e in screened],"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
+        "preliminary_rows":[{"chart_id":e["chart"]["chart_id"],"chart_key":e["chart"]["chart_key"],"rate":e["chart"]["analysis_rate"],"category":e["category"],"msd":e["chart"]["msd"],**({"dominant":e["chart"]["dominant"]} if research else {}),**({"accuracy_source":e["accuracy_source"]} if fallback else {}),"gain":e["preliminary"]["expected_gain"],"selected_for_full":e in entries} for e in screened],"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
         "time_truncated":truncated,"elapsed_seconds":perf_counter()-start,
         "phase_seconds":phases,"projection_metrics":dict(metrics),"engine_cache_metrics":engine_stats,"prepared_metrics":prepared_metrics,
         **({"accuracy_support":{"policy":"v3_then_continuous_logit","fallback_only":fallback_only,"residuals":len(continuous_cal),"keys":len({r["chart_key"] for r in continuous_cal}),"inner":continuous_inner}} if fallback else {}),
         "factorial":factorial,"support_diagnostics":support_report,"cross_model_reference":cross_model,"fixed_scenario_comparison":fixed_comparison,"discovery":discovery,"frozen":frozen,
         **({"playability_policy":policy,"playability_parameters":{"accuracy_threshold":POLICIES[policy][0],"minimum_observed_share":POLICIES[policy][1],"minimum_witnesses":POLICIES[policy][2]}} if playability is not None else {}),
-        **({"research":research} if research else {}),
+        **({"research":research,"allocation":{"preliminary":pre_allocation,"final":final_allocation}} if research else {}),
         "notes":("Round 22 research: empirical SSR ranking proxy, not a rating delta; optional local accuracy mixture, not independently calibrated. " if research else "")+("Experimental full-vector observed support gate; diverse shortlist and five-scenario native preliminary ranking; observed eligible score share is not a calibrated attempt probability. " if playability is not None else "Rating-first bounded shortlist with optimistic native screening, ")+ "not exhaustive. Expected gain is conditional on eligible observed scores; where unresolved domain mass exists the ranking uses only its known weighted contribution, not a full expectation. PB exceedance is not calibrated next-attempt success. Adaptive and preliminary selection are heuristics; 19 is not ground truth."}
 
 def recommend_expected(dbpath,db,a):
