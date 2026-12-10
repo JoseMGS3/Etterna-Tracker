@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from tracker.desktop_api import readonly,cache_metadata
 from tracker.desktop_runtime import exclusive,update_lock
+from tracker.desktop_insights import clean_model_score
 from tracker.incremental_store import file_hash
 from . import native_mina_library as lib
 from . import native_mina_live_geometry as live
@@ -105,7 +106,7 @@ def audit(dbpath,coverage):
         snap={}
         grids,inventory,_,_=current_grids(dbpath,root,config,sha,native=native,snapshot=snap,use_live_geometry=True)
         by_key={s["score_key"]:s for s in scores}
-        history=[p for p in personal_rows(db,grids,scores) if p["score_key"] not in excluded]
+        history=[p for p in personal_rows(db,grids,scores) if p["score_key"] not in excluded and clean_model_score(p)]
         low=sample_scores(history,by_key)
         representative={}
         for p in sorted(history,key=lambda p:(abs(p["wife"]-.93),p["score_key"])):
@@ -147,7 +148,13 @@ def audit(dbpath,coverage):
             if r["status"]=="computed":
                 counts[str(r["goal"])]["all_zero" if not any(r["values"].values()) else "positive_axis"]+=1
     compared=[r for r in observed if r["parity"]["status"]=="compared"]
-    return {"kind":"native527_low_accuracy_audit_v1","passed":bool(probes),
+    controls_ok=bool(probes) and all(r["status"]=="computed" for p in probes for r in p["results"] if r["goal"]>=f32(.8001))
+    return {"kind":"native527_low_accuracy_audit_v1","passed":controls_ok,
+            "above_80_controls_ok":controls_ok,
+            "reference_source":{"tag":"v0.75.1","repository":"etternagame/etterna",
+                "score_manager_blob":"5a1ba2c0bd56cd7a902bd702010e5238b04b2526",
+                "mina_calc_blob":"38b2c638110fff416c66b5afd2d29de9797984d8",
+                "scope":"Reviewed recalc skips nonpositive and invalid goals; SSR wrapper caps high goal. Not a live gameplay or score publication proof."},
             "model_changed":False,"production_rating_changed":False,"gain_gate_changed":False,
             "profile_sha256":proof["profile_sha256"],"coverage_sha256":h,"engine_sha256":sha,
             "grid_charts":len(grids),"inventory_charts":inventory,
