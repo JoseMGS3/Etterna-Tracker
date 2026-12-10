@@ -33,7 +33,7 @@ def training(rows):
         pools[skill,band].append((x,y,p["chart_key"]))
     return pools
 
-def estimate(pools,p):
+def estimate_details(pools,p):
     skill=p.get("dominant");band=model_rate(p.get("rate"))
     x=p.get("msds",{}).get(skill)
     if x is None:return None
@@ -51,7 +51,12 @@ def estimate(pools,p):
     if total<=0:return None
     # Smooth local weighted mean, deliberately not a bin median.
     value=math.fsum(y*w for y,w in pairs)/total
-    return target({"median":value})
+    goal=target({"median":value})
+    return {"goal":goal,"maps":len(local)} if goal is not None else None
+
+def estimate(pools,p):
+    details=estimate_details(pools,p)
+    return details["goal"] if details is not None else None
 
 def evaluate(rows,a,b):
     train,test,cut=split_first(rows,a,b)
