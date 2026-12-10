@@ -57,7 +57,7 @@ def balanced_shortlist(buckets,budget):
             if len(out)>=budget:break
     return out
 
-def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key):
+def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,*,impact_audit=None):
     known={s["chart_key"] for s in scores}
     pbs={(s["chart_key"],rate_key(s["rate"])):s["goal"] for s in scores if s["pb"]}
     buckets=defaultdict(list);diag=Counter();seen=set()
@@ -87,6 +87,15 @@ def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key)
             if goal is None:
                 diag["unsupported:"+dominant]+=1;continue
             pb=pbs.get((p["chart_key"],rate_key(rate)))
+            if impact_audit is not None:
+                from .native_mina_desktop_gain import impact_v3_candidate,impact_rank
+                control=impact_v3_candidate(p,a,{"native":model})
+                if control is not None and f32(control["target_accuracy"])!=f32(goal):
+                    raise ValueError("Common-history Impact target differs from Expected point target")
+                if control is not None and (pb is None or f32(goal)>pb):
+                    impact_audit.append((impact_rank(control,prepared.before,a["pool"]),
+                        {"chart":p,"estimate":est,"goal":goal,"pb":pb,
+                         "category":candidate_category(linked,pb,goal)}))
             tail=min(1.,max(goal+q,logistic(logit(goal)+lq)))
             # Do not remove a candidate just because the point target is below
             # its PB. Proxy only limits the shortlist; all actual PB mass is
@@ -239,7 +248,8 @@ def calibration_session(history,cutoff):
     _CALIBRATION_SESSION=(deepcopy(history),cutoff,(cal,inner,model))
     return cal,inner,model,False
 
-def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55,freeze=False,audit_grid_identity=False):
+def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds=55,freeze=False,audit_grid_identity=False,audit_factorial=False):
+    if audit_factorial and (len(modes)!=1 or depth!="deep"):raise ValueError("Factorial needs one distribution and fixed 19 scenarios")
     start=perf_counter();phase_start=start;phases={};metrics=Counter()
     def mark(name):
         nonlocal phase_start
@@ -264,9 +274,22 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     cal_seconds=perf_counter()-cal_start
     mark("calibration")
     if not support(cal,50,30):raise ValueError("Insufficient probability calibration")
-    entries,diag=shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget*2,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]))
+    impact_audit=[] if audit_factorial else None
+    entries,diag=shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget*2,(str(Path(dbpath).resolve()),sha,proof["profile_sha256"]),impact_audit=impact_audit)
     mark("shortlist")
-    for e in entries:
+    impact_entries=[]
+    if audit_factorial:
+        seen=set()
+        for _,e in sorted(impact_audit,key=lambda x:x[0]):
+            key=e["chart"]["chart_key"]
+            if key in seen:continue
+            seen.add(key);impact_entries.append(e)
+            if len(impact_entries)>=budget:break
+    def identity(e):return (e["chart"]["chart_id"],e["chart"]["analysis_rate"])
+    forecast_entries={identity(e):e for e in impact_entries}
+    forecast_entries.update({identity(e):e for e in entries})
+    impact_entries=[forecast_entries[identity(e)] for e in impact_entries]
+    for e in forecast_entries.values():
         e["models"]={}
         _,v=grids[e["chart"]["chart_id"]]
         e["geometry"]={k:v.get(k) for k in ("variant_key","source_digest","rows_sha256","row_count","timing","source_evidence")}
@@ -339,6 +362,19 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
                 except ValueError as exc:
                     if "outside native gain domain" not in str(exc):raise
                     e["point_projection_error"]=str(exc)
+        if audit_factorial:
+            mode=modes[0]
+            union={identity(e):e for e in impact_entries+entries}
+            stage(mode,19,list(union.values()))
+            for e in union.values():
+                if perf_counter()-start>=seconds:
+                    truncated=True;break
+                try:
+                    e["point_projection"]=project_points(service,root,grids,prepared,e,
+                        [{"accuracy":e["goal"],"probability":1.}],cache,checks,metrics)
+                except ValueError as exc:
+                    if "outside native gain domain" not in str(exc):raise
+                    e["point_projection_error"]=str(exc)
         service._check()
         mark("native_evaluation")
         engine_stats=service.backend.summary() if service.backend is not None else None
@@ -348,7 +384,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
     for check in checks:check()
     verify_primary_records(snap["path"],snap["ns"],snap["primary"],snap["token"])
     if overlay.load(dbpath,root,config,sha)!=snap["recovered"] or use_live and live.load(dbpath,root,config,sha)!=snap["live"]:raise ValueError("Geometry overlay changed")
-    for cid in {e["chart"]["chart_id"] for e in screened}|{cid for members in equivalent.values() for cid in members}:
+    for cid in {e["chart"]["chart_id"] for e in screened+impact_entries}|{cid for members in equivalent.values() for cid in members}:
         item,v=grids[cid];source=local_simfile(root,item[0])
         if source is None or not lib.valid_result(root,source,item,v,strict=True):raise ValueError("Candidate source changed")
     for x in excluded.values():
@@ -391,6 +427,10 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
             cross_model[mode]={"paired_candidates":len(paired),
                 "ranking":[[e["chart"]["chart_id"],e["chart"]["analysis_rate"]] for e in sorted(paired,key=lambda e:(-e["models"][mode]["levels"]["19"]["expected_gain"],e["chart"]["chart_id"],e["chart"]["analysis_rate"]))],
                 "mean_expected_gain":mean(e["models"][mode]["levels"]["19"]["expected_gain"] for e in paired) if paired else None}
+    factorial=None
+    if audit_factorial:
+        from .native_mina_exploration import factorial_summary
+        factorial=factorial_summary(entries,impact_entries,modes[0],budget)
     frozen=None
     if freeze:
         xml,_=read_baseline_scores(path)
@@ -416,7 +456,7 @@ def run_locked(dbpath,db,a,coverage,modes,depth,budget,*,reference=False,seconds
         "preliminary_rows":[{"chart_id":e["chart"]["chart_id"],"chart_key":e["chart"]["chart_key"],"rate":e["chart"]["analysis_rate"],"category":e["category"],"msd":e["chart"]["msd"],"gain":e["preliminary"]["expected_gain"],"selected_for_full":e in entries} for e in screened],"candidates":entries,"rankings":rankings,"comparison":comparison,"stage_seconds":stage_times,
         "time_truncated":truncated,"elapsed_seconds":perf_counter()-start,
         "phase_seconds":phases,"projection_metrics":dict(metrics),"engine_cache_metrics":engine_stats,"prepared_metrics":prepared_metrics,
-        "support_diagnostics":support_report,"cross_model_reference":cross_model,"fixed_scenario_comparison":fixed_comparison,"discovery":discovery,"frozen":frozen,
+        "factorial":factorial,"support_diagnostics":support_report,"cross_model_reference":cross_model,"fixed_scenario_comparison":fixed_comparison,"discovery":discovery,"frozen":frozen,
         "notes":"Rating-first bounded shortlist with optimistic native screening, not exhaustive. Expected gain is conditional on eligible observed scores; where unresolved domain mass exists the ranking uses only its known weighted contribution, not a full expectation. PB exceedance is not calibrated next-attempt success. Adaptive and preliminary selection are heuristics; 19 is not ground truth."}
 
 def recommend_expected(dbpath,db,a):
