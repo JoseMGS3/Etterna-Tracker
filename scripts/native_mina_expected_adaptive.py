@@ -107,7 +107,7 @@ def shortlist(db,grids,equivalent,scores,prepared,model,cal,cutoff,a,budget,key,
             if fallback_only and source_model!="continuous":continue
             evidence=None
             if playability is not None:
-                evidence=assess(playability,p,policy)
+                evidence=assess(playability,dict(p,rate=rate),policy)
                 if not evidence["admitted"]:
                     diag["playability_rejected:"+evidence["reason"]]+=1;continue
                 diag["playability_admitted:"+dominant]+=1
