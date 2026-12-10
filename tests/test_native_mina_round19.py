@@ -84,3 +84,36 @@ class SupportTests(unittest.TestCase):
         self.assertEqual(c["changed_common"],[])
         c=compare_shortlists({"rows":[a],"top10":[a]},{"rows":[dict(a,gain=.11)],"top10":[a]})
         self.assertEqual(c["changed_common"],[["a",1.]])
+
+
+class DesktopFallbackRoutingTests(unittest.TestCase):
+    def test_opt_in_routes_only_supported_expected_gain(self):
+        from contextlib import nullcontext
+        from unittest.mock import MagicMock
+        from tracker.desktop_api import dispatch
+        args={"tab":"ssr_gain","mode":"native","pool":"Overall","gain_model":"expected"}
+        db=MagicMock()
+        with patch("tracker.desktop_api.readonly",return_value=nullcontext(db)), \
+             patch("tracker.desktop_charts.recommend",return_value={"policy":"usual"}) as usual, \
+             patch("tracker.desktop_library_analysis.config_root",return_value=({"mina_engine":"native527"},None)) as config, \
+             patch("tracker.bundled_runtime.bundle_root",return_value=None) as bundled, \
+             patch("scripts.native_mina_expected_adaptive.recommend_expected",return_value={"policy":"experimental"}) as experimental:
+            self.assertEqual(dispatch("db","recommended",args),{"policy":"usual"})
+            self.assertEqual(dispatch("db","recommended",dict(args,expected_accuracy="v3")),{"policy":"usual"})
+            usual.assert_called_with("db",db,args)
+            experimental.assert_not_called()
+            self.assertEqual(dispatch("db","recommended",dict(args,expected_accuracy="continuous")),{"policy":"experimental"})
+            self.assertEqual(experimental.call_args.args[2]["expected_accuracy"],"continuous")
+            for bad in (dict(args,expected_accuracy="continuous",expected_distribution="global"),
+                        dict(args,expected_accuracy="continuous",gain_model="hybrid"),
+                        dict(args,expected_accuracy="unknown")):
+                with self.assertRaises(ValueError):
+                    dispatch("db","recommended",bad)
+            config.return_value=({"mina_engine":"legacy"},None)
+            with self.assertRaises(ValueError):
+                dispatch("db","recommended",dict(args,expected_accuracy="continuous"))
+            config.return_value=({"mina_engine":"native527"},None)
+            bundled.return_value="portable"
+            with self.assertRaises(ValueError):
+                dispatch("db","recommended",dict(args,expected_accuracy="continuous"))
+            self.assertEqual(experimental.call_count,1)
