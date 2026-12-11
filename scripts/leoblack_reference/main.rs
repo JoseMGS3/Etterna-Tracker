@@ -56,23 +56,58 @@ fn main(){if let Err(e)=run(){eprintln!("{e}");std::process::exit(1);}}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // core_stream requires first and fifth primitive to differ. A cyclic
+    // four-column roll fails this predicate in every five-row window.
+    // This five-row cycle has no repeated adjacent lanes, including wrap.
+    const LANES: [usize; 5] = [0, 1, 2, 3, 1];
+
+    fn stream_rows(n: usize, interval: f64) -> Vec<(u8, f64)> {
+        (0..n).map(|i| (1u8 << LANES[i % LANES.len()], i as f64 * interval)).collect()
+    }
+
     #[test]
     fn direct_matches_osu_parser_for_integer_rice() {
-        let rows:Vec<_>=(0..128).map(|i|(1u8<<(i%4),i as f64*75.0)).collect();
-        let chart=chart_from_rows(&rows).unwrap();
-        let mut osu="osu file format v14\n\n[General]\nMode:3\n\n[Difficulty]\nCircleSize:4\n\n[TimingPoints]\n0,300,4,2,0,100,1,0\n\n[HitObjects]\n".to_string();
-        for i in 0..128 {osu+=&format!("{},192,{},1,0,0:0:0:0:\n",64+128*(i%4),75*i);}
-        let from_text=leoblack_patterns::analyze_pattern_from_text(&osu).unwrap();
-        let from_chart=analyze_pattern_from_chart(&chart).unwrap();
-        assert_eq!(from_text,from_chart);
+        let rows = stream_rows(128, 75.0);
+        let chart = chart_from_rows(&rows).unwrap();
+        let mut osu = "osu file format v14\n\n[General]\nMode:3\n\n[Difficulty]\nCircleSize:4\n\n[TimingPoints]\n0,300,4,2,0,100,1,0\n\n[HitObjects]\n".to_string();
+        for i in 0..128 {
+            osu += &format!("{},192,{},1,0,0:0:0:0:\n", 64 + 128 * LANES[i % LANES.len()], 75 * i);
+        }
+        let from_text = leoblack_patterns::analyze_pattern_from_text(&osu).unwrap();
+        let from_chart = analyze_pattern_from_chart(&chart).unwrap();
+        assert_eq!(from_text, from_chart);
         assert!(!from_chart.clusters.is_empty());
-        assert!(from_chart.clusters.iter().any(|c|c.bpm==200.0));
+        assert!(from_chart.clusters.iter().any(|c| c.pattern == leoblack_patterns::CorePattern::Stream && c.bpm == 200.0));
     }
+
     #[test]
-    fn rate_is_recomputed_and_invalid_rows_rejected(){
-        let rows:Vec<_>=(0..64).map(|i|(1u8<<(i%4),i as f64*75.0)).collect();
-        let fast:Vec<_>=rows.iter().map(|&(m,t)|(m,t/1.5)).collect();
-        assert!(analyze(&fast).unwrap().0.clusters.iter().any(|c|c.bpm==300.0));
+    fn rate_is_recomputed_and_invalid_rows_rejected() {
+        let rows = stream_rows(64, 75.0);
+        let fast: Vec<_> = rows.iter().map(|&(m,t)| (m,t/1.5)).collect();
+        let (base, base_found) = analyze(&rows).unwrap();
+        let (faster, fast_found) = analyze(&fast).unwrap();
+        assert!(!base_found.is_empty());
+        assert_eq!(base_found.len(), fast_found.len());
+        assert!(base.clusters.iter().any(|c| c.pattern == leoblack_patterns::CorePattern::Stream && c.bpm == 200.0));
+        assert!(faster.clusters.iter().any(|c| c.pattern == leoblack_patterns::CorePattern::Stream && c.bpm == 300.0));
+        assert!((faster.duration - base.duration / 1.5).abs() < 1e-9);
         assert!(chart_from_rows(&[(1,0.0),(2,0.0)]).is_err());
+    }
+
+    #[test]
+    fn four_lane_cycle_preserves_upstream_empty_detection() {
+        let rows: Vec<_> = (0..128).map(|i| (1u8 << (i % 4), i as f64 * 75.0)).collect();
+        let (report, found) = analyze(&rows).unwrap();
+        assert!(found.is_empty());
+        assert!(report.clusters.is_empty());
+    }
+
+    #[test]
+    fn chordstream_at_constant_bpm() {
+        let rows: Vec<_> = (0..64).map(|i| (if i % 2 == 0 { 3 } else { 12 }, i as f64 * 75.0)).collect();
+        let (report, found) = analyze(&rows).unwrap();
+        assert!(found.iter().any(|p| p.pattern == leoblack_patterns::CorePattern::Chordstream));
+        assert!(report.clusters.iter().any(|c| c.pattern == leoblack_patterns::CorePattern::Chordstream && c.bpm == 200.0));
     }
 }
