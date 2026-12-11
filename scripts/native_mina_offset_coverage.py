@@ -47,11 +47,17 @@ def centered_wife3(events):
             "centered_curve_fraction":shifted/(2*len(heads)),
             "delta_fraction":(shifted-original)/(2*len(heads))}
 
-def audit(dbpath,limit,*,reconcile=False,execution=False):
+def audit(dbpath,limit,*,reconcile=False,execution=False,rating_folder=None):
     with exclusive(update_lock(dbpath)),readonly(dbpath,check=True) as db:
         db.execute("BEGIN")
         config,root,engine,sha=config_root(dbpath)
-        token=installed_token(root);scores,prepared,proof,path,token=prepare_baseline(db,root,config,native=cache_metadata(root),inventory_token=token)
+        token=installed_token(root);native=cache_metadata(root)
+        verify_rating=lambda:None
+        if rating_folder is None:
+            scores,prepared,proof,path,token=prepare_baseline(db,root,config,native=native,inventory_token=token)
+        else:
+            from .native_mina_reconciled_baseline import reconcile as verify_live_baseline
+            scores,prepared,proof,path,token,verify_rating=verify_live_baseline(db,root,config,sha,rating_folder,native=native,inventory_token=token)
         eligible={s["score_key"]:s for s in scores if s["valid"] and not s["failed"] and s["no_cc"] and s["calc_version"]==527}
         # Re-read the hash-bound XML; older publications need not be rebuilt.
         xml_scores,issues=read_profile(path)
@@ -109,6 +115,7 @@ def audit(dbpath,limit,*,reconcile=False,execution=False):
                 execution_counts[row["execution"]["state"]]+=1
             counts[row["status"]]+=1
             rows.append(row)
+        verify_rating()
         if installed_token(root)!=token or file_hash(path)!=proof["profile_sha256"]:raise ValueError("Profile or inventory changed")
     return {"kind":"native527_offset_coverage_v3" if reconcile else "native527_offset_coverage_v2","passed":bool(rows),"usable_offset_statistics":counts["complete_recorded_totals"],
             "compatible_offset_statistics":counts["compatible_recorded_totals"],"reconciled_policy":"separate_from_exact_training_evidence" if reconcile else None,
@@ -116,7 +123,8 @@ def audit(dbpath,limit,*,reconcile=False,execution=False):
             "upstream_revision":UPSTREAM_REV,"xml_recovery_warnings":issues,"production_rating_changed":False,
             "model_changed":False,"profile_sha256":proof["profile_sha256"],"eligible":len(eligible),
             "sampled":len(rows),"counts":dict(counts),"visual_delay_historical_available":False,
-            "execution_policy":"discrepant_wife3_current_source_only" if execution else None,"execution_counts":dict(execution_counts),"rows":rows}
+            "execution_policy":"discrepant_wife3_current_source_only" if execution else None,"execution_counts":dict(execution_counts),"rows":rows,
+            **({"rating_evidence":proof} if rating_folder is not None else {})}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -124,11 +132,12 @@ def main():
     p.add_argument("--limit",type=int,default=0,help="0 examines all eligible published scores")
     p.add_argument("--reconcile",action="store_true",help="Report compatible rounding/mines and experimental normalized Wife3 separately")
     p.add_argument("--execution",action="store_true",help="Inspect current geometry for Wife3 discrepancies (requires --reconcile)")
+    p.add_argument("--rating-folder",type=Path,help="Explicit unchanged R24 live rating evidence; research only")
     a=p.parse_args()
     if a.execution and not a.reconcile:p.error("--execution requires --reconcile")
     if a.limit<0:p.error("Invalid limit")
     if a.output.exists():raise FileExistsError(a.output)
-    try:report=audit(a.db,a.limit,reconcile=a.reconcile,execution=a.execution)
+    try:report=audit(a.db,a.limit,reconcile=a.reconcile,execution=a.execution,rating_folder=a.rating_folder)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:
         report={"kind":"native527_offset_coverage_v3" if a.reconcile else "native527_offset_coverage_v2","passed":False,"reason":str(exc),"model_changed":False}
     write_new(a.output,json.dumps(report,indent=2,allow_nan=False).encode())
