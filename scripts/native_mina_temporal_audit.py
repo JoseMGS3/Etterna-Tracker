@@ -38,7 +38,7 @@ def feature_identity():
     import numpy as np
     base=Path(__file__).resolve().parent
     paths=[base/"native_mina_pattern_features.py",base/"native_mina_pattern_audit.py",
-           base/"native_mina_temporal_model.py",base/"ethan_reference/algorithm.py",base/"ethan_reference/osu_file_parser.py"]
+           base/"native_mina_temporal_model.py",Path(__file__).resolve(),base/"ethan_reference/algorithm.py",base/"ethan_reference/osu_file_parser.py"]
     return digest(canonical([POLICY,ETHAN_REV,np.__version__,[(p.name,file_hash(p)) for p in paths]]))
 
 def cache_key(cid,v,rate,engine,policy):
@@ -63,7 +63,16 @@ def summarize_replays(rows):
         heads=sum(q["heads"] for q in groups);misses=sum(q["misses"] for q in groups)
         quartiles.append({"quartile":i,"heads":heads,"misses":misses,"pooled_miss_share":misses/heads if heads else None,
             "mean_per_score_miss_share":mean(q["miss_share"] for q in groups) if groups else None})
+    groups=defaultdict(list);time_groups=defaultdict(list)
+    for r in ok:
+        for q in r.get("structural_bpm_errors",[]):groups[(q["pattern"],q["bpm_bin"])].append(q)
+        for q in r.get("time_quartiles",[]):time_groups[q["quartile"]].append(q)
+    def pooled(g):
+        n=sum(q["heads"] for q in g);m=sum(q["misses"] for q in g)
+        return {"scores":len(g),"heads":n,"misses":m,"pooled_miss_share":m/n if n else None}
     return {"counts":dict(Counter(r["status"] for r in rows)),"quartiles":quartiles,
+            "structural_bpm":[dict(pooled(g),pattern=k[0],bpm_bin=k[1]) for k,g in sorted(groups.items())],
+            "time_quartiles":[dict(pooled(g),quartile=k) for k,g in sorted(time_groups.items())],
             "scores":len(ok),"notes":"Descriptive stratification by within-chart strain rank, not causal or independent-note inference."}
 
 def audit(dbpath,coverage,rating_folder,prior_cache,prior_sha,replays):
@@ -88,7 +97,7 @@ def audit(dbpath,coverage,rating_folder,prior_cache,prior_sha,replays):
                    history_keys=len({p["chart_key"] for p in history}),requested_cells=len(groups),excluded_execution=len(excluded),
                    grid_fingerprint=digest(lib.encode(sorted((cid,v) for cid,(_,v) in grids.items()))))
         for i,((cid,key),plays) in enumerate(sorted(groups.items()),1):
-            rate=key/10000;item,v=grids[cid];start=perf_counter()
+            rate=key/10000;item,v=grids[cid];start=perf_counter();ck=None
             try:
                 commands,check=prepare_group(root,item,v,[({"analysis_rate":rate},.93)])
                 rows=commands[0]["rows"];check();ck=cache_key(cid,v,rate,sha,policy)
@@ -97,7 +106,7 @@ def audit(dbpath,coverage,rating_folder,prior_cache,prior_sha,replays):
                 if cached is not None and not replays:
                     f=cached["features"];counts["cache_hit"]+=1
                 else:
-                    f,series,_=analyze(rows,rate);f["fatigue"]=fatigue(rows,rate,series);f.pop("seconds",None)
+                    f,series,transitions=analyze(rows,rate);f["fatigue"]=fatigue(rows,rate,series);f.pop("seconds",None)
                     counts["computed"]+=1
                     if cached is not None and f!=cached["features"]:raise ValueError("Repeated feature calculation differs")
                 cache[ck]={"chart_id":cid,"chart_key":plays[0]["chart_key"],"rate":rate,"geometry_sha256":v["rows_sha256"],
@@ -113,14 +122,14 @@ def audit(dbpath,coverage,rating_folder,prior_cache,prior_sha,replays):
                         try:
                             if anchors is None:raise ValueError(mapping_reason)
                             if "mirror" in p.get("modifiers","").casefold():raise ValueError("Mirrored replay not aligned in pilot")
-                            result,rp=replay_features(root,bykey[sk],anchors,series,rate)
+                            result,rp=replay_features(root,bykey[sk],anchors,series,rate,transitions=transitions)
                             replay_hashes[rp]=result["replay_sha256"];out["replays"].append(result)
                         except (OSError,ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError) as e:
                             out["replays"].append({"score_key":sk,"status":"unavailable","reason":str(e)})
                 check()
             except (OSError,ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError,IndexError) as e:
                 # Do not let a failed recheck leave usable data in the cohort.
-                if 'ck' in locals() and ck in cache and cache[ck]["chart_id"]==cid and cache[ck]["rate"]==rate:cache.pop(ck,None)
+                if ck in cache:cache.pop(ck,None)
                 for p in plays:features.pop(p["score_key"],None)
                 failures.append({"chart_id":cid,"rate":rate,"reason":str(e),"scores":len(plays)})
                 counts["unavailable_cells"]+=1
