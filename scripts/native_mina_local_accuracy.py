@@ -108,6 +108,26 @@ def risk_metrics(rows):
             "mean_local_support":mean(mean(x["local_support"] for x in rs) for rs in bykey.values()),
             "mean_fatigue_support":mean(mean(x["fatigue_support"] for x in rs) for rs in bykey.values())}
 
+def selective(rows,cal):
+    """Compare fixed coverage fractions within the held-out fold.
+    Ranking depends only on predictions, never on observed accuracy."""
+    out={}
+    for arm in (*ARMS,"local_risk_weighted"):
+        key="local_calibrated" if arm=="local_risk_weighted" else arm
+        def priority(r):
+            m=r["models"][key]
+            quality=m["probabilities"]["0.9"]/(1+m["nearest_distance"]/max(cal["distance_p95"],1e-12))
+            return quality*r["risk"]["continuous_weight"] if arm=="local_risk_weighted" else quality
+        ordered=sorted(rows,key=lambda r:(-priority(r),r["score_key"]))
+        result={}
+        for coverage in (.5,.75,1.):
+            n=max(1,math.floor(len(rows)*coverage));rs=ordered[:n]
+            result[str(coverage)]={"n":len(rs),"ge90":sum(r["actual"]>=.9 for r in rs),
+                                  "ge93":sum(r["actual"]>=.93 for r in rs),
+                                  "mean_actual":mean(r["actual"] for r in rs)}
+        out[arm]=result
+    return out
+
 def backtest(history,features,cells,replays,original):
     old={r["score_key"]:r for r in original["backtest"]["rows"]};out=[];folds=[]
     for a,b in ((.6,.7),(.7,.8),(.8,1.)):
@@ -123,7 +143,7 @@ def backtest(history,features,cells,replays,original):
             rows.append({"score_key":sk,"chart_key":p["chart_key"],"rate":p["rate"],"actual":p["wife"],"dominant":p["dominant"],
                          "models":pred,"risk":r,"replay":risk.profile(replays[sk],evaluate=True) if sk in replays else None})
         out+=rows;folds.append({"cutoff":cut.isoformat(),"test":len(rows),"risk_training_keys":risk.keys,
-                               "calibration":cal,"metrics":metrics(rows),"risk_metrics":risk_metrics(rows)})
+                               "calibration":cal,"metrics":metrics(rows),"risk_metrics":risk_metrics(rows),"selective":selective(rows,cal)})
     if len(out)!=len(old) or {r["score_key"] for r in out}!=set(old):raise ValueError("R27 cohort differs")
     return {"control_parity":True,"folds":folds,"paired":metrics(out),"risk_metrics":risk_metrics(out),"rows":out,
             "notes":"Same R27 folds, inner-only calibration. Risk is head-level recorded miss prediction, not completion. No production activation."}
