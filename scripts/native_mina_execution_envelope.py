@@ -7,7 +7,6 @@ from collections import defaultdict
 from statistics import mean
 import math
 from .native_mina_probability_backtest import first_cells,split_first
-from .native_mina_leoblack_model import fit as control_fit
 from .native_mina_temporal_model import feature_groups,NEIGHBORS,THRESHOLDS
 from .native_mina_leoblack_features import NAMES
 from .native_mina_probability_v2 import crps
@@ -67,6 +66,14 @@ class Curves:
         if count<MIN_KEYS or heads<MIN_HEADS:return None
         return {"risk":max(0.,min(1.,total/count)),"keys":count,"heads":heads}
 
+    def export(self):
+        rows=[]
+        for g,(count,heads,total) in sorted(self.totals.items()):
+            if g[0]=="all":continue
+            rows.append({"label":list(g),"keys":count,"heads":heads,"risk":total/count,
+                         "supported":count>=MIN_KEYS and heads>=MIN_HEADS})
+        return rows
+
     def risks(self,k,ctx,exclude):
         base=self.estimate(("base",*k),exclude)
         contextual=self.estimate(("ctx",*k,*ctx),exclude)
@@ -91,8 +98,8 @@ class Curves:
             weighted_base=max(weighted_base,amount*a);weighted_ctx=max(weighted_ctx,amount*c)
         # Denominator is label-time, which may exceed chart duration.
         # Unknown remains a separate coordinate; no claim of zero risk.
-        return {"base":[base/known if known else 0.,weighted_base,1-known/total if total else 1.],
-                "context":[adjusted/known if known else 0.,weighted_ctx,1-known/total if total else 1.],
+        return {"base":[base/known if known else 0.,weighted_base,max(0.,1-known/total) if total else 1.],
+                "context":[adjusted/known if known else 0.,weighted_ctx,max(0.,1-known/total) if total else 1.],
                 "known_label_exposure":known,"total_label_exposure":total}
 
 def groups(p,f,curves):
@@ -185,6 +192,23 @@ def risk_summary(rows):
                       for a in ("global","bpm_risk","context_risk")} if bykey else {},
             "notes":"Paired supported label bins, equal ChartKey weight. Overlapping labels are not independent."}
 
+def observed_rate_choices(rows):
+    bykey=defaultdict(list)
+    for r in rows:bykey[r["chart_key"]].append(r)
+    multi=[rs for rs in bykey.values() if len({round(r["rate"],4) for r in rs})>=2]
+    out={}
+    for a in (*ARMS,"strain_risk_gate"):
+        picked=[];abstained=0
+        for rs in multi:
+            eligible=[r for r in rs if r["gates"][a]]
+            if not eligible:abstained+=1;continue
+            r=max(eligible,key=lambda r:(r["rate"],r["score_key"]))
+            picked.append({k:r[k] for k in ("chart_key","score_key","rate","actual")})
+        out[a]={"multi_rate_keys":len(multi),"selected":len(picked),"abstained":abstained,
+                "ge90":sum(r["actual"]>=.9 for r in picked),"ge93":sum(r["actual"]>=.93 for r in picked),
+                "mean_rate":mean(r["rate"] for r in picked) if picked else None,"rows":picked}
+    return out
+
 def backtest(history,features,replays,original):
     controls={r["score_key"]:r for r in original["backtest"]["rows"]};out=[];folds=[]
     for a,b in ((.6,.7),(.7,.8),(.8,1.)):
@@ -201,7 +225,8 @@ def backtest(history,features,replays,original):
             rows.append({"score_key":sk,"chart_key":p["chart_key"],"rate":p["rate"],"actual":p["wife"],"dominant":p["dominant"],
                          "models":pred,"risk":risk,"gates":gates,"replay_bins":replay_eval(m,p,features[sk],replays.get(sk))})
         out+=rows;folds.append({"cutoff":cut.isoformat(),"train":len(m[0]),"test":len(rows),"policy":limits,
-                               "curve_context_edges":m[3].edges,"metrics":summary(rows),"risk_metrics":risk_summary(rows)})
+                               "curve_context_edges":m[3].edges,"training_curves":m[3].export(),"metrics":summary(rows),"risk_metrics":risk_summary(rows),
+                               "rate_choices":observed_rate_choices(rows)})
     if set(controls)!={r["score_key"] for r in out} or len(controls)!=len(out):raise ValueError("R26 cohort differs")
     gates={}
     for a in (*ARMS,"strain_risk_gate"):
