@@ -25,8 +25,9 @@ def local_bins(rows,rate,series,interval_groups):
     # approximation sampled at <=100ms, then at exact note times.
     edges=np.unique(np.concatenate((np.arange(times[0],times[-1],100.),times)))
     state=0.;burden=[];prev=edges[0]
-    for u in edges:
-        dt=(u-prev)/1000.;v=float(np.interp(prev,t,graph))
+    prior_strain=np.interp(np.concatenate((edges[:1],edges[:-1])),t,graph)
+    for u,v in zip(edges,prior_strain):
+        dt=(u-prev)/1000.;v=float(v)
         a=math.exp(-dt/30.);state=state*a+v*v*(1-a);burden.append(math.sqrt(max(0.,state)));prev=u
     burdens=np.interp(times,edges,burden)
     # Label masks grouped by union intervals; half-open, same as R26.
@@ -49,7 +50,7 @@ def local_bins(rows,rate,series,interval_groups):
         # elapsed progress and immediate gap are distinct covariates.
         context=(math.floor(max(0.,float(strain[i]))),
                  math.floor(max(0.,float(burdens[i]))/2),
-                 sum(run>=x for x in (5,15,30)),
+                 int(sum(run>=x for x in (5,15,30))),
                  min(3,int(4*rel[i]/rel[-1])),
                  int(dt>250))
         key=(ls,context)
