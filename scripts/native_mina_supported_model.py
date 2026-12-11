@@ -152,6 +152,20 @@ def replay_metrics(rows):
                          "local_strain":100*avg(lambda r:abs(r["replay"]["risk"]["local_strain"]-r["replay"]["actual"])),
                          "local_fatigue":100*avg(lambda r:abs(r["replay"]["risk"]["local_fatigue"]-r["replay"]["actual"]))}}
 
+def support_summary(rows):
+    admitted=[r for r in rows if r["models"]["supported"]["supported"]]
+    ready=[r for r in admitted if r["models"]["supported"]["robust_p90"]>=.7 and r["models"]["supported"]["robust_p93"]>=.5]
+    def observed(rs):
+        return {"n":len(rs),"ge90":sum(r["actual"]>=.9 for r in rs),"ge93":sum(r["actual"]>=.93 for r in rs)}
+    groups={}
+    for name,rs in (("supported",admitted),("outside_support",[r for r in rows if not r["models"]["supported"]["supported"]]),
+                    ("quality_admitted",ready)):
+        hits=sum(r["models"]["supported"]["error_interval"][0]<=r["actual"]<=r["models"]["supported"]["error_interval"][1] for r in rs)
+        groups[name]=dict(observed(rs),empirical_interval_coverage=hits/len(rs) if rs else None,paired_metrics=metrics(rs))
+    # Count apparent certainty separately from observed success.
+    groups["apparent_certainty"]={a:observed([r for r in rows if r["models"][a]["probabilities"]["0.9"]>=1-1e-12]) for a in ARMS}
+    return groups
+
 def parity_error(a,b):
     # R28 cached bins are sorted rather than in insertion order.
     if isinstance(a,dict) and isinstance(b,dict) and a.keys()==b.keys():
@@ -180,11 +194,11 @@ def backtest(history,features,cells,replays,original):
                          "dominant":p["dominant"],"models":pred,"risk":r,"additive":add,
                          "replay":model[2].profile(replays[sk],evaluate=True) if sk in replays else None,
                          "additive_replay":model[3].profile(replays[sk],evaluate=True) if sk in replays else None})
-        out+=rows;folds.append({"cutoff":cut.isoformat(),"policy":model[4],"metrics":metrics(rows),"risk_metrics":replay_metrics(rows)})
+        out+=rows;folds.append({"cutoff":cut.isoformat(),"policy":model[4],"metrics":metrics(rows),"risk_metrics":replay_metrics(rows),"support_summary":support_summary(rows)})
     if len(out)!=len(old) or {r["score_key"] for r in out}!=set(old):raise ValueError("R28 cohort differs")
     admitted=[r for r in out if r["models"]["supported"]["supported"]]
     interval_hits=sum(r["models"]["supported"]["error_interval"][0]<=r["actual"]<=r["models"]["supported"]["error_interval"][1] for r in admitted)
     return {"control_parity":True,"control_max_abs_error":max_error,"control_tolerance":1e-12,"paired":metrics(out),"supported_paired":metrics(admitted),"supported_n":len(admitted),
             "empirical_interval_coverage":interval_hits/len(admitted) if admitted else None,
-            "risk_metrics":replay_metrics(out),"folds":folds,"rows":out,
+            "risk_metrics":replay_metrics(out),"support_summary":support_summary(out),"folds":folds,"rows":out,
             "notes":"Additive model uses R28 binned features, not raw continuous strain. Support taper is experimental; empirical interval not a guaranteed bound."}
