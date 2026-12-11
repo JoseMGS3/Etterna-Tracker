@@ -38,7 +38,7 @@ class SupportedTests(unittest.TestCase):
                     "models":{"supported":{"robust_p90":p,"robust_p93":.5,"error_radius":.02,
                                            "point":.94,"nearest_distance":.1,"error_interval":[.92,.96]}},
                     "risk":{"unsupported_label_share":.01},"additive":{"risk":.005}}
-        a,b,c,d=row("a",1.,.02,.8),row("b",1.,.01,.9),row("c",1.,.005,.7),row("a",.95,.01,.95)
+        a,b,c,d=row("a",1.,.02,.8),row("b",1.,.015,.9),row("c",1.,.005,.7),row("a",.95,.01,.95)
         f=pareto([a,b,c,d])
         self.assertNotIn(c,f)
         q=queue(f)
