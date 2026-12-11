@@ -59,6 +59,8 @@ def audit(a):
     r23=bound_json(a.recommendations,R23_SHA)
     if r23["kind"]!="native527_allocation_audit_v1" or not r23["passed"]:raise ValueError("Invalid R23 evidence")
     replay_rows=original["replay_rows"];replays={r["score_key"]:r for r in replay_rows}
+    previous={r["score_key"]:r for r in r25["replays"] if r["status"]=="exact_current_heads_and_recorded_totals"}
+    if set(previous)!=set(replays):raise ValueError("R25/R26 exact replay cohort differs")
     if len(replays)!=len(replay_rows):raise ValueError("Duplicate replay keys")
     checks=[];hashes={};features={};cells={};local_replays={};cache_rows=[]
     with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
@@ -101,6 +103,9 @@ def audit(a):
                     heads={(x[0],x[2]):x for x in head_events}
                     if len(heads)!=len(head_events) or len(heads)!=replays[sk]["heads"]:raise ValueError("Replay head inventory changed")
                     misses=replay_counts(heads,anchors,at,rate,counts)
+                    prior=previous[sk]
+                    if prior["replay_sha256"]!=h or prior["heads"]!=len(heads) or sum(misses.values())!=sum(q["misses"] for q in prior["quartiles"]):
+                        raise ValueError("R25 recorded replay totals differ")
                     if file_hash(rp)!=h:raise ValueError("Replay bytes changed")
                     local_replays[sk]={k:(n,misses[k]) for k,n in counts.items()}
                     hashes[rp]=h
@@ -121,6 +126,8 @@ def audit(a):
         for x in excluded.values():
             if file_hash(Path(x["source_identity"]["source"]))!=x["source_identity"]["source_sha256"]:raise ValueError("Execution source changed")
         if any(file_hash(p)!=h for p,h in hashes.items()):raise ValueError("Replay changed")
+        final_grids,_,_,_=current_grids(a.db,root,config,sha,native=native,use_live_geometry=True)
+        if digest(lib.encode(sorted((cid,v) for cid,(_,v) in final_grids.items())))!=grid:raise ValueError("Admitted library grid snapshot changed")
         analyzer.verify();verify_rating()
         if (installed_token(root)!=token or file_hash(path)!=proof["profile_sha256"] or file_hash(a.db)!=before or file_hash(a.coverage)!=ch
             or file_hash(a.r25_cache)!=original["r25_cache_sha256"] or file_hash(a.r25_report)!=original["r25_report_sha256"]
@@ -128,18 +135,21 @@ def audit(a):
             raise ValueError("Evidence changed")
     # Persist a separate compressed snapshot, never modify the R25/R26
     # caches. It is for future research; no cache reuse is authorized yet.
+    implementations=("native_mina_local_execution.py","native_mina_local_accuracy.py","native_mina_local_search.py","native_mina_local_execution_audit.py")
+    code={p:file_hash(Path(__file__).resolve().parent/p) for p in implementations}
     with a.local_cache.open("xb") as output:
         with gzip.GzipFile(fileobj=output,mode="wb",mtime=0) as z:
             z.write(canonical({"kind":KIND,"r27_sha256":R27_SHA,"r26_cache_sha256":R26_CACHE_SHA,
                                "profile_sha256":proof["profile_sha256"],"grid_fingerprint":grid,
-                               "cells":len(cache_rows),"replays":len(local_replays)})+b"\n")
+                               "cells":len(cache_rows),"replays":len(local_replays),"implementation_sha256":code,
+                               "analyzer":analyzer.proof,"temporal_feature_identity":pid})+b"\n")
             for cell in cache_rows:z.write(canonical(cell)+b"\n")
     return {"kind":KIND,"passed":bool(result["rows"]) and all(v["counts"].get("unavailable",0)==0 for v in rec["cohorts"].values()),
             "production_rating_changed":False,"default_model_changed":False,"rating":proof,
             "history_rows":len(history),"replay_rows":len(local_replays),"verified_cells":len(matched),
             "replay_heads":sum(sum(n for n,m in v.values()) for v in local_replays.values()),
             "replay_misses":sum(sum(m for n,m in v.values()) for v in local_replays.values()),
-            "r27_report_sha256":R27_SHA,"local_cache_sha256":file_hash(a.local_cache),
+            "r27_report_sha256":R27_SHA,"local_cache_sha256":file_hash(a.local_cache),"implementation_sha256":code,
             "backtest":result,"search":rec,"seconds":perf_counter()-tick,
             "notes":"Fixed local bins, no physiological claim. Head-level risk with equal label attribution, chart-balanced training. Bounded library search. Experimental only."}
 
