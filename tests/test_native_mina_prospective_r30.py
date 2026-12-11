@@ -1,10 +1,23 @@
 import tempfile
+import sqlite3
+import json
 import unittest
 from pathlib import Path
-from scripts.native_mina_prospective_r30 import journal,dump,pareto_comparison,second
+from scripts.native_mina_prospective_r30 import journal,dump,pareto_comparison,second,library_index
 from tracker.incremental_store import file_hash
 
 class ProspectiveTests(unittest.TestCase):
+    def test_library_index_unpacks_cache_contract(self):
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE library(chart_id TEXT,payload TEXT,source TEXT,search TEXT)")
+            db.execute("CREATE TABLE play_charts(chart_id TEXT)")
+            charts=[{"chart_id":str(i),"title":"chart "+str(i)} for i in range(5)]
+            db.executemany("INSERT INTO library VALUES(?,?,?,?)",
+                [(c["chart_id"],json.dumps(c),"Songs/test.sm",c["title"]) for c in charts])
+            expected={c["chart_id"]:c for c in charts}
+            self.assertEqual(library_index(db),expected)
+            self.assertEqual(library_index(db),expected)  # cache-hit path
+
     def test_journal_rejects_retry_and_modified_chain(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d);m={"frozen_at":"2026-12-11T13:00:00","entries":[{},{}]}
