@@ -11,7 +11,7 @@ from .native_mina_pattern_features import analyze
 from .native_mina_temporal_model import fatigue
 from .native_mina_leoblack_audit import analyze_cell
 from .native_mina_local_execution import local_bins
-from .native_mina_supported_model import fit,predict
+from .native_mina_supported_model import fit,predict,msd_distance
 from .native_mina_execution_envelope_audit import gain
 from .native_mina_service import NativeMinaService
 from .native_mina_temporal_audit import cache_key
@@ -197,6 +197,13 @@ def search(a,db,root,config,engine,sha,grids,prepared,scores,history,features,ce
                     pred,r,add=predict(m,p,f,bins);v=pred["supported"]
                     reasons=[]
                     if not v["supported"]:reasons.append("outside_full_support")
+                    if cohort=="r23_cases":
+                        d=msd_distance(m[0],p,f)
+                        witness=any(h["chart_key"]!=p["chart_key"] and h["wife"]>=.90 and abs(h["rate"]-rate)<=.100001
+                                    and all(h["msds"][k]>=p["msds"][k]-.5 for k in SKILLS) for h in m[0][0])
+                        row.update(screen_distance=d,witness=witness)
+                        if d>m[4]["msd_p95"]:reasons.append("outside_msd_support")
+                        if not witness:reasons.append("no_comparable_witness")
                     if v["robust_p90"]<.7 or v["robust_p93"]<.5:reasons.append("weak_quality")
                     if p["chart_key"] in blocked and rate_key(rate)>=rate_key(blocked[p["chart_key"]]):reasons.append("reported_difficult_at_or_above_rate")
                     chart={"chart_id":cid,"chart_key":p["chart_key"],"analysis_rate":rate}
