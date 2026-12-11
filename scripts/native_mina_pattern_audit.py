@@ -44,7 +44,7 @@ def raw_mapping(root,item,v,rows):
     if lib.source_snapshot(root,source,strict=True)[:2]!=(tokens,proof):raise ValueError("Source changed")
     return {(int(r),lane):x[1] for (r,m,_),x in zip(raw,rows) for lane in range(4) if m&(1<<lane)}
 
-def replay_features(root,s,anchors,series,rate):
+def replay_features(root,s,anchors,series,rate,*,transitions=None):
     import numpy as np
     if not s.valid or not s.no_chord_cohesion or s.calc_version!=527 or (s.grade or "").casefold().endswith("failed"):
         raise ValueError("Saved score not eligible")
@@ -71,8 +71,31 @@ def replay_features(root,s,anchors,series,rate):
                      "misses":sum(x[2] for x in group),"miss_share":mean(x[2] for x in group),
                      "mean_abs_recorded_offset_ms":mean(offsets) if offsets else None})
     if file_hash(path)!=sha:raise ValueError("Replay changed")
-    return {"score_key":s.score_key,"replay_sha256":sha,"heads":len(heads),"hold_drops":drops,"mines":mines,
-            "quartiles":bins,"same_strain_ties_may_cross_bins":True,"status":"exact_current_heads_and_recorded_totals"},path
+    result={"score_key":s.score_key,"replay_sha256":sha,"heads":len(heads),"hold_drops":drops,"mines":mines,
+            "quartiles":bins,"same_strain_ties_may_cross_bins":True,"status":"exact_current_heads_and_recorded_totals"}
+    if transitions is not None:
+        import math
+        from collections import defaultdict
+        # A structural transition is attached to its destination row. Each
+        # head at that row contributes once; no transition crosses a gap.
+        dest={u:(kind,math.floor(bpm/20+.5)*20) for _,u,kind,bpm in transitions}
+        if len(dest)!=len(transitions):raise ValueError("Duplicate transition destinations")
+        groups=defaultdict(list);unassigned=0
+        for x in data:
+            k=dest.get(x[0])
+            if k is None:unassigned+=1
+            else:groups[k].append(x)
+        def stats(g):
+            offsets=[abs(x[3]) for x in g if x[3] is not None]
+            return {"heads":len(g),"misses":sum(x[2] for x in g),"mean_abs_recorded_offset_ms":mean(offsets) if offsets else None}
+        result["structural_bpm_errors"]=[dict(stats(g),pattern=k[0],bpm_bin=k[1]) for k,g in sorted(groups.items())]
+        result["unassigned_heads"]=unassigned
+        if sum(x["heads"] for x in result["structural_bpm_errors"])+unassigned!=len(heads):raise ValueError("Replay transition coverage differs")
+        # Chronological quartiles by elapsed time (not note count).
+        span=t[-1]-t[0];time_groups=defaultdict(list)
+        for x in data:time_groups[min(3,int(4*(x[0]-t[0])/span))].append(x)
+        result["time_quartiles"]=[dict(stats(g),quartile=i+1) for i,g in sorted(time_groups.items())]
+    return result,path
 
 def audit(dbpath,report_path,observed_path):
     import numpy as np
