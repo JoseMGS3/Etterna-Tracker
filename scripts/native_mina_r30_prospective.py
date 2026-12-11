@@ -13,10 +13,13 @@ from statistics import mean
 from tracker.desktop_api import readonly,cache_metadata
 from tracker.desktop_runtime import exclusive,update_lock
 from tracker.desktop_insights import timestamp
+from tracker.desktop_charts import LibraryResolver
+from . import native_mina_live_geometry as live
+from .native_mina_timing_provider import prepare as native_prepare
 from tracker.incremental_store import file_hash
 from . import native_mina_library as lib
 from .native_mina_desktop_gain import (current_grids,grid_at,installed_token,metadata,
-    read_baseline_scores,verify_primary_records)
+    read_baseline_scores,verify_primary_records,inventory_from_metadata)
 from .native_mina_reconciled_baseline import reconcile
 from .native_mina_gain_batch import prepare_group
 from .native_mina_pattern_audit import raw_mapping,replay_features
@@ -72,12 +75,39 @@ def geometry(db,root,grids,row):
     rows=commands[0]["rows"];anchors=raw_mapping(root,item,v,rows)
     check()
     proof={"source":source,"source_digest":v["source_digest"],"variant_key":v["variant_key"],
+           "inventory_identity":v["inventory_identity"],"source_evidence":v.get("source_evidence"),
            "rows_sha256":v["rows_sha256"],"row_count":v["row_count"],
            "anchors_sha256":digest(canonical([[r,l,t] for (r,l),t in sorted(anchors.items())])),
            "heads":len(anchors),"pack":c.get("pack"),"difficulty":c.get("difficulty"),
            "chart_description":item[4],"chart_name":item[3]}
     if proof["heads"]!=row["risk"]["heads"]:raise ValueError("Frozen head count differs")
     return proof,rows,anchors,check
+
+def outcome_geometry(db,root,grids,inventory,entry):
+    q=entry["forecast"];f=entry["geometry"];cid=q["chart_id"]
+    if cid in grids:
+        g,rows,anchors,check=geometry(db,root,grids,q)
+        if g!=f:raise ValueError("Frozen geometry differs")
+        return rows,anchors,check,"current_grid_exact"
+    # A new gameplay session can invalidate live-overlay stat tokens simply
+    # by saving Preferences.ini. Recompute native timing for this exact
+    # frozen chart, never admit a new grid or change its frozen forecast.
+    if f["source_evidence"]!=live.EVIDENCE:raise ValueError("Current admitted grid missing")
+    item=inventory[cid];c,source=library_chart(db,cid)
+    if (lib.identity(item)!=f["inventory_identity"] or item[2]!=q["chart_key"]
+        or source!=f["source"] or source!=item[0] or c["chart_key"]!=q["chart_key"]):
+        raise ValueError("Frozen chart inventory differs")
+    n,e,check=native_prepare(root,source,q["chart_key"],f["variant_key"])
+    if e["source_digest"]!=f["source_digest"] or e["rows_sha256"]!=f["rows_sha256"] or e["row_count"]!=f["row_count"]:
+        raise ValueError("Frozen native timing differs")
+    rows=n["rows"];raw=[(r,m,t) for r,m,t in n["raw_rows"] if m]
+    if len(raw)!=len(rows) or any(m!=x[0] for (_,m,_),x in zip(raw,rows)):
+        raise ValueError("Rebound native head mapping differs")
+    anchors={(int(r),lane):x[1] for (r,m,_),x in zip(raw,rows) for lane in range(4) if m&(1<<lane)}
+    if len(anchors)!=f["heads"] or digest(canonical([[r,l,t] for (r,l),t in sorted(anchors.items())]))!=f["anchors_sha256"]:
+        raise ValueError("Frozen native anchors differ")
+    check()
+    return rows,anchors,check,"native_timing_recomputed_exact_frozen_rows"
 
 def freeze(a):
     report=read_bound(a.report,R29_SHA)
@@ -185,6 +215,7 @@ def evaluate(a,f,sha):
         new=[s for s in xml if s.score_key not in f["prior_xml_keys"]]
         links=dict(db.execute("SELECT score_key,chart_id FROM play_charts"))
         snap={};grids,_,_,_=current_grids(a.db,root,config,engine_sha,native=native,snapshot=snap,use_live_geometry=True)
+        inventory=inventory_from_metadata(root,native,LibraryResolver(root))
         for entry in f["entries"]:
             i=entry["id"];q=entry["forecast"];at=attempts.get(i);r={"id":i,"title":q["title"],"chart_key":q["chart_key"],"rate":q["rate"],
                 "attempt":at,"status":at["status"] if at else "not_attempted","forecast":entry["queue"],
@@ -203,8 +234,8 @@ def evaluate(a,f,sha):
                     r["score_status"]="wrong_or_unlinked_chart_variant"
                 else:
                     try:
-                        g,rows,anchors,check=geometry(db,root,grids,q);checks.append(check)
-                        if g!=entry["geometry"]:raise ValueError("Frozen geometry differs")
+                        rows,anchors,check,method=outcome_geometry(db,root,grids,inventory,entry);checks.append(check)
+                        r["geometry_verification"]=method
                         _,series,_=analyze(rows,q["rate"])
                         replay,rp=replay_features(root,s,anchors,series,q["rate"])
                         replay_hashes[rp]=replay["replay_sha256"]
