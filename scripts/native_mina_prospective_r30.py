@@ -157,7 +157,9 @@ def audit(a):
         if len(bykey)!=len(xml) or not set(prior)<=bykey.keys():raise ValueError("Previous scores missing")
         changed=[k for k in prior if score_hash(bykey[k])!=prior[k]]
         if changed:raise ValueError("Old saved score records changed: "+str(len(changed)))
-        old=[bykey[k] for k in prior];before=rating(old,set(native))
+        old=[bykey[k] for k in prior];old_rows,_=reconstruct(old,set(native))
+        if {s["score_key"]:s for s in old_rows}!={s["score_key"]:s for s in m["prior_rows"]}:raise ValueError("Frozen prior rating rows differ")
+        before=rating(old,set(native))
         if before!=m["rating"]["reconstructed"]:raise ValueError("Prior score rating differs")
         new=[s for s in xml if s.score_key not in prior];links=dict(db.execute("SELECT score_key,chart_id FROM play_charts"))
         inventory=inventory_from_metadata(root,native,LibraryResolver(root))
@@ -191,17 +193,19 @@ def audit(a):
                         try:
                             _,series,trans=analyze(geom,c["rate"])
                             replay,rp=replay_features(root,s,anchors,series,c["rate"],transitions=trans)
-                            if replay["heads"]!=e["heads"] or not 0<=s.ssr_norm_percent<=1:raise ValueError("Invalid completed score totals")
+                            if replay["heads"]!=e["heads"] or not 0<=s.ssr_norm_percent<=1 or "mirror" in s.modifiers.casefold():raise ValueError("Invalid completed score totals")
                             replay_hashes[rp]=replay["replay_sha256"];row["replay"]=replay
                             actual=f32(s.ssr_norm_percent);misses=sum(q["misses"] for q in replay["quartiles"])
-                            row.update(status="matched_completed",normalized_accuracy=actual,actual_misses=misses,actual_miss_share=misses/replay["heads"])
+                            row.update(status="matched_completed",normalized_accuracy=actual,actual_misses=misses,actual_miss_share=misses/replay["heads"],
+                                       actual_minus_predicted_pp=100*(actual-r["models"]["supported"]["point"]),
+                                       actual_minus_expected_gain=row["actual_marginal_gain"]["Overall"]-row["expected_gain"])
                         except (OSError,ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError) as exc:row["replay_reason"]=str(exc)
             out.append(row);check()
         for check in checks:check()
         verify()
-        if any(file_hash(p)!=v for p,v in replay_hashes.items()) or file_hash(a.db)!=dbhash or file_hash(a.folder/"frozen.json")!=h or journal(a.folder,m,h)[1]!=jh:raise ValueError("Audit evidence changed")
         joint=rating(old+selected,set(native))
         after=p.before
+        if any(file_hash(p)!=v for p,v in replay_hashes.items()) or file_hash(a.db)!=dbhash or file_hash(a.folder/"frozen.json")!=h or journal(a.folder,m,h)[1]!=jh:raise ValueError("Audit evidence changed")
     matched=[r for r in out if r["status"]=="matched_completed"]
     def metrics(arm):
         return {"n":len(matched),"mae_pp":100*mean(abs(r["predictions"][arm]["point"]-r["normalized_accuracy"]) for r in matched),
@@ -214,6 +218,14 @@ def audit(a):
             "attempt_outcomes":dict(Counter(r["outcome"] for r in out)),"unmatched_new_scores":extras,
             "protocol_clean_saved_inventory":not extras and all(r["status"] in ("matched_completed","saved_not_execution_validated","no_saved_score","not_started") for r in out),
             "accuracy_metrics":{arm:metrics(arm) for arm in ("msd_strain","calibrated","local_calibrated","supported")},
+            "verified_completed_n":len(matched),"started_n":len(starts),"journal_completed_n":sum(r["outcome"]=="completed" for r in out),
+            "verified_ge90":sum(r["normalized_accuracy"]>=.90 for r in matched),
+            "verified_ge93":sum(r["normalized_accuracy"]>=.93 for r in matched),
+            "paired_marginal_gain":{"n":len(matched),"mean_forecast":mean(r["expected_gain"] for r in matched) if matched else None,
+                "mean_observed":mean(r["actual_marginal_gain"]["Overall"] for r in matched) if matched else None,
+                "mae":mean(abs(r["actual_minus_expected_gain"]) for r in matched) if matched else None},
+            "pareto_comparison":m["pareto_comparison"],
+            "interface_decision":"manual_review_required_not_activated",
             "risk_mae_pp":{arm:100*mean(abs(r["predicted_miss_risk"][arm]-r["actual_miss_share"]) for r in matched) if matched else None for arm in ("local_strain","additive")},
             "rating":{"before":before,"after":after,"live_proof":proof,"whole_session_delta":delta(after,before),
                       "linked_scores_joint_delta":delta(joint,before),"all_linked_scores_marginals_are_not_additive":True},
