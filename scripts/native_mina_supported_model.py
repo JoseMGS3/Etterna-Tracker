@@ -152,9 +152,19 @@ def replay_metrics(rows):
                          "local_strain":100*avg(lambda r:abs(r["replay"]["risk"]["local_strain"]-r["replay"]["actual"])),
                          "local_fatigue":100*avg(lambda r:abs(r["replay"]["risk"]["local_fatigue"]-r["replay"]["actual"]))}}
 
+def parity_error(a,b):
+    # R28 cached bins are sorted rather than in insertion order.
+    if isinstance(a,dict) and isinstance(b,dict) and a.keys()==b.keys():
+        return max((parity_error(a[k],b[k]) for k in a),default=0.)
+    if isinstance(a,(list,tuple)) and isinstance(b,(list,tuple)) and len(a)==len(b):
+        return max((parity_error(x,y) for x,y in zip(a,b)),default=0.)
+    if type(a) in (float,int) and type(b) in (float,int):
+        return abs(a-b) if math.isfinite(a) and math.isfinite(b) else math.inf
+    return 0. if a==b else math.inf
+
 def backtest(history,features,cells,replays,original):
     import json
-    old={r["score_key"]:r for r in original["backtest"]["rows"]};out=[];folds=[]
+    old={r["score_key"]:r for r in original["backtest"]["rows"]};out=[];folds=[];max_error=0.
     for a,b in ((.6,.7),(.7,.8),(.8,1.)):
         train,test,cut=split_first(history,a,b)
         if {p["chart_key"] for p in train}&{p["chart_key"] for p in test}:raise ValueError("Outer leakage")
@@ -162,7 +172,10 @@ def backtest(history,features,cells,replays,original):
         for p in test:
             sk=p["score_key"];pred,r,add=predict(model,p,features[sk],cells[sk])
             for arm in ARMS[:3]:
-                if json.loads(json.dumps(pred[arm]))!=old[sk]["models"][arm]:raise ValueError("R28 forecast parity differs")
+                observed=json.loads(json.dumps(pred[arm]));expected=old[sk]["models"][arm]
+                error=parity_error(observed,expected);max_error=max(max_error,error)
+                if (arm=="msd_strain" and observed!=expected) or error>1e-12:
+                    raise ValueError("R28 forecast parity differs: "+arm+" "+str(error))
             rows.append({"score_key":sk,"chart_key":p["chart_key"],"actual":p["wife"],"rate":p["rate"],
                          "dominant":p["dominant"],"models":pred,"risk":r,"additive":add,
                          "replay":model[2].profile(replays[sk],evaluate=True) if sk in replays else None,
@@ -171,7 +184,7 @@ def backtest(history,features,cells,replays,original):
     if len(out)!=len(old) or {r["score_key"] for r in out}!=set(old):raise ValueError("R28 cohort differs")
     admitted=[r for r in out if r["models"]["supported"]["supported"]]
     interval_hits=sum(r["models"]["supported"]["error_interval"][0]<=r["actual"]<=r["models"]["supported"]["error_interval"][1] for r in admitted)
-    return {"control_parity":True,"paired":metrics(out),"supported_paired":metrics(admitted),"supported_n":len(admitted),
+    return {"control_parity":True,"control_max_abs_error":max_error,"control_tolerance":1e-12,"paired":metrics(out),"supported_paired":metrics(admitted),"supported_n":len(admitted),
             "empirical_interval_coverage":interval_hits/len(admitted) if admitted else None,
             "risk_metrics":replay_metrics(out),"folds":folds,"rows":out,
             "notes":"Additive model uses R28 binned features, not raw continuous strain. Support taper is experimental; empirical interval not a guaranteed bound."}
