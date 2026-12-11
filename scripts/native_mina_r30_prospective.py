@@ -98,7 +98,8 @@ def freeze(a):
         if grid!=report["grid_fingerprint"]:raise ValueError("R29 grid differs")
         for i,entry in enumerate(q,1):
             row=library[cell(entry)]
-            if not row["admitted"] or row["chart_id"]!=entry["chart_id"] or not row["gain"]["complete_domain"] or row["gain"]["expected_gain"]!=entry["gain"]:
+            if (not row["admitted"] or row["chart_id"]!=entry["chart_id"] or not row["gain"]["complete_domain"]
+                or row["gain"]["expected_gain"]!=entry["gain"] or row["played"] or any(x["chart_key"]==row["chart_key"] for x in scores)):
                 raise ValueError("Queue admission differs")
             for arm in ARMS:
                 d=row["models"][arm]["distribution"]
@@ -187,8 +188,10 @@ def evaluate(a,f,sha):
         for entry in f["entries"]:
             i=entry["id"];q=entry["forecast"];at=attempts.get(i);r={"id":i,"title":q["title"],"chart_key":q["chart_key"],"rate":q["rate"],
                 "attempt":at,"status":at["status"] if at else "not_attempted","forecast":entry["queue"],
-                "score_status":"unobserved","execution_validated":False}
+                "score_status":"unobserved","replay_geometry_validated":False,"wife_independently_recomputed":False}
             matches=match_attempt(at,entry,new);r["matching_score_keys"]=[s.score_key for s in matches]
+            r["other_new_same_cell"]=[s.score_key for s in new if s.chart_key==q["chart_key"] and rate_key(s.rate)==rate_key(q["rate"])
+                                       and s.score_key not in r["matching_score_keys"]]
             if len(matches)>1:r["score_status"]="ambiguous_multiple_scores"
             elif len(matches)==1:
                 s=matches[0];used.add(s.score_key);r["score_key"]=s.score_key
@@ -207,7 +210,7 @@ def evaluate(a,f,sha):
                         replay_hashes[rp]=replay["replay_sha256"]
                         actual=native_score["goal"]
                         if native_score.get("ssr_source")=="xml_loader_default_zero" or not 0<=actual<=1:raise ValueError("Invalid realized SSR evidence")
-                        r.update(score_status="compared",execution_validated=True,actual=actual,
+                        r.update(score_status="compared",replay_geometry_validated=True,actual=actual,
                                  misses=sum(x["misses"] for x in replay["quartiles"]),heads=replay["heads"],replay_sha256=replay["replay_sha256"])
                         r["actual_miss_share"]=r["misses"]/r["heads"]
                         r["predicted_miss_share"]={"local_strain":q["risk"]["risk"]["local_strain"],"local_fatigue":q["risk"]["risk"]["local_fatigue"],"additive":q["additive"]["risk"]}
@@ -221,7 +224,7 @@ def evaluate(a,f,sha):
                             r["gain"]={"predicted":q["gain"]["expected_gain"],"isolated":g["delta"]["Overall"],"axes":g["delta"]}
                     except (OSError,ValueError,KeyError,TypeError,ArithmeticError,NotImplementedError) as e:
                         r["reason"]=str(e)
-                        if r["execution_validated"]:r["gain_status"]="unavailable"
+                        if r["replay_geometry_validated"]:r["gain_status"]="unavailable"
                         else:r["score_status"]="unverified_recorded_score"
             out.append(r)
         for check in checks:check()
@@ -229,13 +232,20 @@ def evaluate(a,f,sha):
         if any(file_hash(p)!=h for p,h in replay_hashes.items()):raise ValueError("Replay changed")
         verify()
         if file_hash(a.db)!=before or file_hash(a.folder/"freeze.json")!=sha or (a.folder/"attempts.jsonl").read_bytes()!=raw:raise ValueError("Evidence changed")
-    paired=[r for r in out if r["execution_validated"]]
+    paired=[r for r in out if r["replay_geometry_validated"]]
     gains=[r for r in paired if "gain" in r];other=[s.score_key for s in new if s.score_key not in used]
     started=[r for r in out if r["status"] in STATUSES[:-1]]
+    deviations=[{"id":r["id"],"reason":"extra_saved_same_cell","score_keys":r["other_new_same_cell"]}
+                for r in out if r["other_new_same_cell"]]
+    deviations.extend({"id":r["id"],"reason":"multiple_saved_scores_during_attempt"} for r in out if r["score_status"]=="ambiguous_multiple_scores")
+    unmatched=[{"score_key":s.score_key,"chart_key":s.chart_key,"rate":s.rate,"date_time":s.date_time,
+                "title":s.song,"grade":s.grade} for s in new if s.score_key in other]
     return {"kind":KIND,"phase":"evaluate","passed":True,"freeze_sha256":sha,"ledger_sha256":digest(raw),"ledger_head":chain,
         "rating":proof,"counts":dict(Counter(r["status"] for r in out)),"started":len(started),"compared":len(paired),
         "completed_ge90":sum(r["actual"]>=.9 for r in paired),"completed_ge93":sum(r["actual"]>=.93 for r in paired),
-        "unmatched_new_score_keys":other,"accuracy":{arm:{"mae_pp":mean(abs(r["accuracy"][arm]["error_pp"]) for r in paired),
+        "unmatched_new_score_keys":other,"unmatched_new_scores":unmatched,"protocol_deviations":deviations,
+        "all_attempts_accounted_for":len(attempts)==len(f["entries"]),
+        "completed_unverified":sum(r["status"]=="completed" and not r["replay_geometry_validated"] for r in out),"accuracy":{arm:{"mae_pp":mean(abs(r["accuracy"][arm]["error_pp"]) for r in paired),
                 "bias_pp":mean(r["accuracy"][arm]["error_pp"] for r in paired),"crps_pp":mean(r["accuracy"][arm]["crps_pp"] for r in paired)} for arm in ARMS} if paired else {},
         "interval_coverage":mean(r["interval_hit"] for r in paired) if paired else None,
         "miss_mae_pp":{arm:100*mean(abs(r["predicted_miss_share"][arm]-r["actual_miss_share"]) for r in paired) for arm in ("local_strain","local_fatigue","additive")} if paired else {},
