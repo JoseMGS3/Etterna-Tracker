@@ -6,6 +6,7 @@ Neither screening nor final ranking is a proof of global optimality.
 """
 from collections import Counter,defaultdict
 import math
+import json
 from statistics import mean
 from .native_mina_export import SKILLS,f32
 from .native_mina_desktop_gain import grid_at,session_library_rows
@@ -30,10 +31,12 @@ def screen(db,grids,baseline,scores,base,*,budget=96):
     # One deterministic source per identical chart+rate only after grid
     # admission; duplicate keys with unequal MSD are excluded explicitly.
     librows,_=session_library_rows(db,("r28-local-search",))
-    bykey=defaultdict(list)
+    bykey=defaultdict(list);represented=set()
     for c,source,_,_ in librows:
         cid=c["chart_id"];g=grids.get(cid)
-        if g and g[0][0]==source:bykey[c["chart_key"]].append(c)
+        if g and g[0][0]==source:
+            bykey[c["chart_key"]].append(c);represented.add(cid)
+    if represented!=set(grids):raise ValueError("Admitted grid/library inventory differs")
     candidates=[];counts=Counter()
     for key,cs in sorted(bykey.items()):
         cs.sort(key=lambda c:c["chart_id"])
@@ -146,7 +149,7 @@ def search(a,db,root,config,engine,sha,grids,prepared,scores,history,features,ce
                         temporal,series,_=analyze(geometry,rate)
                         temporal["fatigue"]=fatigue(geometry,rate,series);temporal.pop("seconds",None)
                         if f is None:f=temporal
-                        elif f!=__import__("json").loads(__import__("json").dumps(temporal)):raise ValueError("Cached temporal features differ")
+                        elif f!=json.loads(json.dumps(temporal)):raise ValueError("Cached temporal features differ")
                         if ck in leo:iv=leo[ck]["payload"]["interval_groups"]
                         else:
                             _,groups,_=analyze_cell(analyzer,geometry,rate)
