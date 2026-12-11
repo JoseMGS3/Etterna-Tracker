@@ -54,6 +54,12 @@ def pareto_comparison(report):
             "additive_only":sorted(ak-bk),"local_only":sorted(bk-ak),
             "original_queue_unchanged":True,"notes":"Same admitted cells and other objectives; no new outcomes."}
 
+def library_index(db):
+    rows,_=session_library_rows(db,("r30",))
+    index={c["chart_id"]:c for c,source,search,plays in rows}
+    if len(index)!=len(rows):raise ValueError("Duplicate library chart identity")
+    return index
+
 def freeze(a):
     if file_hash(a.report)!=R29_SHA:raise ValueError("Original R29 report SHA differs")
     r=json.loads(a.report.read_text(encoding="utf-8"))
@@ -71,7 +77,7 @@ def freeze(a):
         if grid!=r["grid_fingerprint"]:raise ValueError("R29 geometry snapshot differs")
         xml,_=read_baseline_scores(path);prior={s.score_key:score_hash(s) for s in xml}
         if len(prior)!=len(xml):raise ValueError("Duplicate old score key")
-        library={c["chart_id"]:c for c,source,_,_ in session_library_rows(db,("r30",))}
+        library=library_index(db)
         for i,c in enumerate(q,1):
             row=rows[(c["chart_key"],rate_key(c["rate"]))];cid=c["chart_id"]
             if not row["admitted"] or row["chart_id"]!=cid or row["played"] or row["pb"] is not None:raise ValueError("Queue candidate differs")
