@@ -102,17 +102,15 @@ def support_policy(train,features,cells,replays):
     return {"distance_p50":q50,"distance_p95":q95,"msd_p95":float(np.quantile(d[:,1],.95)),
             "error_bands":errors,"inner_rows":len(d)}
 
-def supported_prediction(pred,r,additive,policy):
+def supported_prediction(pred,r,cal,policy):
     base=pred["msd_strain"];local=pred["local_calibrated"];d=base["nearest_distance"]
     q50=policy["distance_p50"];q95=policy["distance_p95"]
     # Taper the calibration shift and spread change beyond typical support.
     w=max(0.,min(1.,(q95-d)/max(q95-q50,1e-12))) if d>q50 else 1.
-    dist=[]
-    for (x,a),(y,b) in zip(base["distribution"],local["distribution"]):
-        if a!=b:raise ValueError("Calibration weight alignment differs")
-        dist.append(((1-w)*x+w*y,a))
-    v=dict(base,distribution=dist,point=math.fsum(x*a for x,a in dist),
-           probabilities={str(t):math.fsum(a for x,a in dist if x>=t) for t in THRESHOLDS})
+    from .native_mina_local_accuracy import risk_vector
+    delta=cal["bias"]+math.fsum((x-c)/scale*beta for x,c,scale,beta in zip(
+        risk_vector(r),cal["risk_center"],cal["risk_scale"],cal["risk_beta"]))
+    v=shift(base,w*delta,1+w*(cal["risk_spread"]-1))
     band=0 if d<=q50 else 1 if d<=q95 else 2
     radius=policy["error_bands"][band]["p90"]
     # Empirical residual radius from inner base predictions, not a formal
@@ -130,7 +128,7 @@ def fit(train,features,cells,replays):
 def predict(model,p,f,bins):
     base,cal,risk,additive,policy=model
     pred,r=predict_r28(base,cal,risk,p,f,bins)
-    a=additive.profile(bins);pred["supported"]=supported_prediction(pred,r,a,policy)
+    a=additive.profile(bins);pred["supported"]=supported_prediction(pred,r,cal,policy)
     return pred,r,a
 
 def metrics(rows):
