@@ -28,7 +28,7 @@ from .native_mina_execution_envelope_audit import gain
 from .native_mina_service import NativeMinaService
 from .native_mina_rating import rate_key
 from .native_mina_export import digest,write_new
-from .native_mina_playability_r31_model import exposure,completion_scenario,historical_support,select_queue
+from .native_mina_playability_r31_model import exposure,completion_scenario,historical_support,select_queue,compare_exposure
 
 KIND="native527_playability_r31_v1"
 R30_SHA="a8933496002d07caa1591d671388975a0c43c203c0560a466163ffa1714234c0"
@@ -213,6 +213,8 @@ def prepare(a):
     loo=[{"chart_key":x["chart_key"],"outcome":x["outcome"],"scenario":completion_scenario(x,evidence)} for x in evidence]
     result={"kind":KIND,"passed":True,"r30_diagnostic":diag,"historical_witnesses":hcounts,"r23_feedback":feedback,"r30_attempts":evidence,
             "completion_observed":{"started":n,"completed":completed,"fraction":completed/n},"completion_loo":loo,
+            "completion_loo_brier":{k:mean((v["scenario"][k]-(v["outcome"]=="completed"))**2 for v in loo) for k in ("global_scenario","local_scenario")},
+            "exposure_by_outcome":compare_exposure(evidence),
             "ledger_sha256":ledger_hash,"rating":proof,"grid_charts":len(grids),"candidate_pool":len(pool),
             "admitted":sum(c["admitted"] for c in rows),"candidate_reasons":dict(Counter(c["r31_reason"] or "admitted" for c in rows)),
             "rows":rows,"prospective_queue":[e["queue"] for e in entries],
