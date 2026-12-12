@@ -11,13 +11,16 @@ from statistics import mean
 from tracker.desktop_api import readonly,cache_metadata
 from tracker.desktop_runtime import exclusive,update_lock
 from tracker.desktop_insights import timestamp
-from tracker.desktop_charts import LibraryResolver
+from tracker.desktop_charts import LibraryResolver,local_simfile
 from tracker.incremental_store import file_hash
 from . import native_mina_library as lib
 from .native_mina_desktop_gain import (current_grids,grid_at,read_baseline_scores,installed_token,
     inventory_from_metadata,session_library_rows,reconstruct)
 from .native_mina_reconciled_baseline import reconcile
 from .native_mina_gain_batch import prepare_group
+from . import native_mina_live_geometry as live
+from .native_mina_timing_provider import prepare as native_prepare
+from .native_mina_perf import encode as geometry_encode
 from .native_mina_pattern_audit import raw_mapping,replay_features
 from .native_mina_pattern_features import analyze
 from .native_mina_rating import rate_key,selection_variants
@@ -148,6 +151,60 @@ def record(a):
     dump(a.folder/f"event-{len(events)+1:03d}.json",ev)
     print("Recorded",a.cmd,finished+1,c["title"])
 
+def prepare_frozen_geometry(root,item,v,entry,sha):
+    """Audit-only revalidation against the original frozen evidence.
+
+    A restart may invalidate a global cache/stat token without changing
+    any note geometry. Never alter the frozen record or authorize a
+    current library record from this check. Require original source bytes,
+    engine, inventory, serialized rows and exact raw head coordinates.
+    """
+    source=local_simfile(root,item[0])
+    if source is None:raise ValueError("Frozen simfile unavailable")
+    tokens,proof,_=lib.source_snapshot(root,source,strict=True)
+    if proof!=v["source_digest"] or lib.identity(item)!=v["inventory_identity"]:
+        raise ValueError("Frozen source bytes or inventory identity changed")
+    if v.get("engine_sha256")!=sha:raise ValueError("Frozen geometry engine differs")
+    native=v.get("source_evidence")==live.EVIDENCE
+    binding=live.timing_binding(root) if native else None
+    old_binding=v.get("timing_binding")
+    if native and not live.valid_record(v,sha,old_binding):
+        raise ValueError("Invalid original live geometry evidence")
+    if native and binding!=old_binding:
+        # Read current timing independently; don't forge a new live record
+        # or relax the shared production admission path.
+        normalized,evidence,verify_native=native_prepare(root,item[0],item[2],v["variant_key"])
+        if evidence["source_digest"]!=proof or evidence["variant_key"]!=v["variant_key"]:
+            raise ValueError("Reconstructed native source identity differs")
+        geom=normalized["rows"]
+        def verify_geometry():verify_native()
+        method="reconstructed_native_same_frozen_rows"
+    else:
+        # Only the stat token may be refreshed in a private temporary copy
+        # after exact proof of source bytes; prepare_group still checks rows.
+        commands,verify_geometry=prepare_group(root,item,dict(v,stat_digest=tokens),
+            [({"analysis_rate":entry["queue"]["rate"]},.93)])
+        geom=commands[0]["rows"]
+        method="unchanged_binding" if tokens==v["stat_digest"] else "same_source_bytes_new_stat"
+    if digest(geometry_encode(geom))!=v["rows_sha256"] or len(geom)!=v["row_count"]:
+        raise ValueError("Current rows differ from frozen geometry")
+    anchors=raw_mapping(root,item,v,geom)
+    if len(anchors)!=entry["heads"] or sum(m.bit_count() for m,t in geom)!=entry["heads"]:
+        raise ValueError("Frozen head count changed")
+    if digest(encode(sorted((a,b,t) for (a,b),t in anchors.items())))!=entry["anchor_sha256"]:
+        raise ValueError("Frozen anchor identity changed")
+    def check():
+        verify_geometry()
+        if local_simfile(root,item[0])!=source or lib.source_snapshot(root,source,strict=True)[:2]!=(tokens,proof):
+            raise ValueError("Current source changed during prospective audit")
+        if native and live.timing_binding(root)!=binding:
+            raise ValueError("Current native timing changed during prospective audit")
+    check()
+    return geom,anchors,check,{"method":method,"rows_sha256":v["rows_sha256"],
+            "source_digest":proof,"frozen_timing_binding":old_binding,"current_timing_binding":binding,
+            "stat_token_changed":tokens!=v["stat_digest"],"anchors_exact":True,
+            "library_record_republished":False}
+
 def audit(a):
     m,h=load(a.folder);events,jh,started,finished=journal(a.folder,m,h)
     if started is not None or finished!=12:raise ValueError("Resolve all 12 journal entries first")
@@ -174,12 +231,13 @@ def audit(a):
             i=e["index"];c=e["queue"];r=e["forecast"];end=ends[i]
             item=tuple(e["item"]);v=e["geometry"];cid=c["chart_id"]
             if inventory.get(cid)!=item:raise ValueError("Frozen chart source identity changed")
-            commands,check=prepare_group(root,item,v,[({"analysis_rate":c["rate"]},.93)])
-            geom=commands[0]["rows"];anchors=raw_mapping(root,item,v,geom)
-            if digest(encode(sorted((a,b,t) for (a,b),t in anchors.items())))!=e["anchor_sha256"]:raise ValueError("Frozen anchor identity changed")
+            try:
+                geom,anchors,check,geometry_proof=prepare_frozen_geometry(root,item,v,e,sha)
+            except (OSError,ValueError,KeyError,TypeError,ArithmeticError,RuntimeError,NotImplementedError) as exc:
+                raise ValueError(f"R30 chart {i}: {c['title']} ({cid}, {c['rate']}x): {exc}") from exc
             checks.append(check)
             row={"index":i,"queue":c,"outcome":end["status"],"difficulty":end["difficulty"],"note":end["note"],
-                 "predictions":r["models"],"expected_gain":r["gain"]["expected_gain"],"predicted_miss_risk":{"local_strain":r["risk"]["risk"]["local_strain"],"additive":r["additive"]["risk"]},
+                 "geometry_verification":geometry_proof,"predictions":r["models"],"expected_gain":r["gain"]["expected_gain"],"predicted_miss_risk":{"local_strain":r["risk"]["risk"]["local_strain"],"additive":r["additive"]["risk"]},
                  "status":"not_started" if i not in starts else "no_saved_score"}
             matches=[s for s in new if s.chart_key==c["chart_key"] and rate_key(s.rate)==rate_key(c["rate"])]
             if i not in starts:
@@ -221,7 +279,8 @@ def audit(a):
     extras=[s.to_dict() for s in new if s.score_key not in used]
     return {"kind":KIND,"passed":True,"manifest_sha256":h,"journal_sha256":jh,
             "production_rating_changed":False,"model_changed":False,"rows":out,"counts":dict(Counter(r["status"] for r in out)),
-            "attempt_outcomes":dict(Counter(r["outcome"] for r in out)),"unmatched_new_scores":extras,
+            "attempt_outcomes":dict(Counter(r["outcome"] for r in out)),
+            "geometry_verification_counts":dict(Counter(r["geometry_verification"]["method"] for r in out)),"unmatched_new_scores":extras,
             "protocol_clean_saved_inventory":not extras and all(r["status"] in ("matched_completed","saved_not_execution_validated","no_saved_score","not_started") for r in out),
             "accuracy_metrics":{arm:metrics(arm) for arm in ("msd_strain","calibrated","local_calibrated","supported")},
             "verified_completed_n":len(matched),"started_n":len(starts),"journal_completed_n":sum(r["outcome"]=="completed" for r in out),
