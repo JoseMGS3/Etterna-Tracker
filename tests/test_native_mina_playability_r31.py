@@ -10,6 +10,23 @@ def ex(seconds=10,bpm=220):
         {"report":{"duration_ms":seconds*1000},"interval_groups":[{"pattern":"Stream","bpm_bin":bpm,"mixed":False,"intervals":[[0,seconds*1000]]}]})
 
 class PlayabilityTests(unittest.TestCase):
+    def test_refresh_capture_requires_exact_rating_inventory(self):
+        old=[{"score_key":"A","pb":True,"goal":.95},{"score_key":"B","pb":False,"goal":.90}]
+        proof={"reconstructed":{"Overall":26.52},"live":{"Overall":26.52},"scores":2,"saved_scores":2,
+               "excluded_not_installed":0,"selection_variants":1,"equivalent_pb_ties":0,"live_errors":{"Overall":0.},
+               "live_pb_identity_proven":True,"profile_sha256":"old","capture_sha256":"old_tsv"}
+        fresh=dict(proof,profile_sha256="fresh",capture_sha256="fresh_tsv")
+        r=r31.equivalent_capture(old,list(reversed(old)),proof,fresh)
+        self.assertEqual(r["method"],"fresh_capture_exact_r30_rating_inventory")
+        self.assertEqual(r["inventory_delta"],{"added":[],"removed":[],"changed":[]})
+        for changed in (old[:1],old+[{"score_key":"C"}],[dict(old[0],goal=.96),old[1]]):
+            with self.assertRaisesRegex(ValueError,"rating inventory changed"):
+                r31.equivalent_capture(old,changed,proof,fresh)
+        with self.assertRaisesRegex(ValueError,"proof differs"):
+            r31.equivalent_capture(old,old,proof,dict(fresh,reconstructed={"Overall":26.53}))
+        with self.assertRaisesRegex(ValueError,"Exact refreshed"):
+            r31.equivalent_capture(old,old,proof,dict(fresh,live_errors={"Overall":1e-6}))
+
     def test_union_across_overlapping_labels_and_speed_bins(self):
         e=exposure({"fatigue":{"longest_uninterrupted_seconds":10},"strain":{"raw":{"p95":5.}}},
             {"report":{"duration_ms":10000},"interval_groups":[
