@@ -131,17 +131,28 @@ def evaluate(a,*,live_report=None):
     inventory=getattr(a,"inventory_store",None)
     wanted={t["file_sha256"] for t in eligible.values()}
     if inventory is not None:
-        from .incremental_index import indexed_sources,namespace
+        from .incremental_index import indexed_sources
+        from .cache_namespace import credential_namespace
         from .incremental_store import digest as key_digest
-        found,scan=indexed_sources(inventory,roots,wanted)
-        matcher_namespace=namespace()
+        source_provider=getattr(a,"source_provider",None)
+        if source_provider is not None:
+            found,scan=source_provider(roots,wanted)
+        else:
+            found,scan=indexed_sources(inventory,roots,wanted,
+                workers=getattr(a,"index_workers",2),quick=getattr(a,"quick_inventory",False))
+        matcher_namespace=credential_namespace()
         refs_by_id={e["reference_id"]:(e,ref) for group in by_fp.values() for e,ref in group}
     else:
         found,scan=find_sources(roots,wanted)
+    negative=None
+    if inventory is not None and getattr(a,"cache_negative_matches",False):
+        from .credential_no_match import NoMatchCache
+        negative=NoMatchCache(inventory,matcher_namespace,"reform",cat_sha)
     grouped=defaultdict(list)
     for k,t in eligible.items():grouped[t["variant_key"]].append((k,t))
     counts=Counter();matches=[];pending=[];attempts=[];below=[];precision=[]
     sim_cache={}
+    positive=getattr(a,"positive_evidence",None)
     judge_state=getattr(a,"judge_state",None)
     with (nullcontext(None) if a.audit_only else ReplayJudge(a.upstream.resolve(strict=True))) as raw_judge:
         judge=CachedReplayJudge(raw_judge,judge_state) if raw_judge is not None and judge_state is not None else raw_judge
@@ -150,6 +161,14 @@ def evaluate(a,*,live_report=None):
             try:
                 if path is None:raise ValueError("source_missing")
                 if digest(path)!=t["file_sha256"]:raise ValueError("source_hash_changed")
+                negative_key=None
+                if negative is not None:
+                    # The old gate checks all plays of the variant. Include
+                    # their distinct inventory signatures, not the score keys.
+                    signatures=sorted({(p["note_count"],p.get("source_mines",0),p.get("source_rolls",0)) for _,p in plays})
+                    negative_key=negative.key(path,t["file_sha256"],index,signatures)
+                    if negative.contains(negative_key):
+                        counts["no_match"]+=len(plays);continue
                 shape,mine_count=source_shape(path,index)
                 if digest(path)!=t["file_sha256"]:raise ValueError("source_hash_changed_during_parse")
                 if any(len(shape.notes)!=p["note_count"] or mine_count!=p.get("source_mines",0)
@@ -186,6 +205,7 @@ def evaluate(a,*,live_report=None):
                             "eligible_rate_scores":[sk for sk,p in plays if p["rate"]+1e-9>=rate],
                             "credit_eligible":False})
                 if not mapped:
+                    if negative is not None:negative.remember(negative_key)
                     counts["no_match"]+=len(plays);continue
                 counts["matched_variants"]+=1;counts["matched_scores"]+=len(plays)
                 if mine_count:counts["matched_scores_with_mines"]+=len(plays)
@@ -219,7 +239,11 @@ def evaluate(a,*,live_report=None):
                             timeline,inp_sha=validate_native(score,t,root,noteskins=noteskins)
                             cache_key=(sk,ref.od)
                             if cache_key not in sim_cache:
-                                sim,clock=rejudge(path,index,shape,{"reference_od":ref.od,"side":"rc"},t,score,timeline,judge,root=root)
+                                entry={"reference_od":ref.od,"side":"rc"}
+                                if positive is None:
+                                    sim,clock=rejudge(path,index,shape,entry,t,score,timeline,judge,root=root)
+                                else:
+                                    sim,clock=positive.run(rejudge,path,index,shape,entry,t,score,timeline,judge,root=root,input_sha=inp_sha)
                                 sim_cache[cache_key]=(sim,clock,inp_sha)
                             sim,clock,previous_input_sha=sim_cache[cache_key]
                             if inp_sha!=previous_input_sha:raise ValueError("input changed between archive references")
@@ -240,6 +264,7 @@ def evaluate(a,*,live_report=None):
     return {"schema":"local-reform-audit-v2","source_catalog_sha256":cat_sha,"original_archive_sha256":archive_sha,
             "phase3_report_sha256":report_sha,"profile_hash":before[0],"cache_hash":before[1],
             "eligible_scores":len(eligible),"scan":scan,"counts":dict(counts),"matches":matches,
+            **({"negative_match_cache":negative.metrics()} if negative is not None else {}),
             "local_attempts":attempts,"evidence_sha256":evidence_digest(attempts),
             "unified_reform":unify(attempts),"timing_diagnostics":precision,
             "below_credit_window":below,"pending":pending,"profile_issues":issues,"audit_only":a.audit_only,

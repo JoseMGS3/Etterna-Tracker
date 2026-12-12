@@ -17,9 +17,12 @@ class FileProof:
             s=io_path(p).stat()
         except (FileNotFoundError,NotADirectoryError):return None
         if not stat.S_ISREG(s.st_mode):raise ValueError("expected regular file: "+str(p))
-        return stat_token(p)
+        return (s.st_size,s.st_mtime_ns,s.st_ctime_ns,s.st_dev,s.st_ino)
     def hash(self,p):
-        p=canonical_path(p,strict=False)
+        return self.hash_resolved(canonical_path(p,strict=False))
+
+    def hash_resolved(self,p):
+        """Internal path: caller has just resolved the source in this pass."""
         token=self.token(p)
         if p in self.seen:
             old,sha=self.seen[p]

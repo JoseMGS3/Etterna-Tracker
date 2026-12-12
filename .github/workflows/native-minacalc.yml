@@ -1,0 +1,45 @@
+name: Phase 6O native MinaCalc candidate
+on:
+  push:
+    branches: [feat/desktop-ui]
+    paths: ['native-engine/**', 'scripts/native_mina_*.py', 'scripts/native_mina_export.lua', 'tests/test_native_mina_*.py', '.github/workflows/native-minacalc.yml']
+  pull_request:
+    paths: ['native-engine/**', 'scripts/native_mina_*.py', 'scripts/native_mina_export.lua', 'tests/test_native_mina_*.py', '.github/workflows/native-minacalc.yml']
+  workflow_dispatch:
+jobs:
+  candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Linux C++ and bindgen prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev
+      - name: Windows libclang
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $llvm = Join-Path $env:ProgramFiles "LLVM\bin"
+          if (!(Test-Path (Join-Path $llvm "libclang.dll"))) {
+            choco install llvm --no-progress -y
+          }
+          if (!(Test-Path (Join-Path $llvm "libclang.dll"))) { throw "libclang.dll not found" }
+          "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+      - run: cargo test --release --manifest-path native-engine/Cargo.toml
+      - run: cargo build --release --locked --manifest-path native-engine/Cargo.toml
+      - run: python -m unittest discover -s tests -p 'test_native_mina_*.py' -v
+      - run: python scripts/native_mina_audit.py --smoke --output native-mina-smoke.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mina527-${{ matrix.os }}
+          path: |
+            native-mina-smoke.json
+            native-engine/Cargo.lock
