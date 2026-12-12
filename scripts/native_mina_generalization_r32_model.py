@@ -18,7 +18,7 @@ def signature(rows):
     t=t-t[0]
     return hashlib.sha256(masks.tobytes()).hexdigest(),t
 
-def families(geometries):
+def families(geometries,*,presigned=False):
     """Connected components of equal mask order and relative timing.
     No mirror/permutation, inserted/deleted notes or time-scale matching.
     Bounds fixed before examining outcomes. Transitive edges may chain.
@@ -29,7 +29,7 @@ def families(geometries):
             parent[k]=parent[parent[k]];k=parent[k]
         return k
     for k,rows in sorted(geometries.items()):
-        h,t=signature(rows)
+        h,t=rows if presigned else signature(rows)
         for j,u in buckets[h]:
             if len(t)!=len(u):raise ValueError("Mask digest collision")
             d=np.abs(t-u)
@@ -75,6 +75,13 @@ def backtest(history,features,cells,replays,family,original):
         held={family[p["chart_key"]] for p in test}
         filtered=[p for p in train if family[p["chart_key"]] not in held]
         tr=grouped_rows(filtered,family);te=grouped_rows(test,family)
+        training_context=session_context(filtered)
+        original_base=fit_base(train,features)
+        for p in test:
+            sk=p["score_key"];v=base_predict(original_base,p,features[sk])
+            if sk not in old:raise ValueError("Original test cohort differs")
+            from .native_mina_supported_model import parity_error
+            if parity_error(v,old[sk]["models"]["msd_strain"])>1e-12:raise ValueError("Original base forecast differs: "+sk)
         if {p["chart_key"] for p in tr}&held:raise ValueError("Outer family leakage")
         base=fit_base(tr,features);risk=LocalRisk(tr,replays);cal=calibration(tr,features,cells,replays)
         policy=support_policy(tr,features,cells,replays)
@@ -86,7 +93,7 @@ def backtest(history,features,cells,replays,family,original):
             past,valid,_=split_first(tr,x,y);bm=fit_base(past,features)
             for p in valid:
                 sk=p["score_key"];v=base_predict(bm,p,features[sk])
-                inner.append((context[sk],p["wife"]-v["point"],p["chart_key"]))
+                inner.append((training_context[sk],p["wife"]-v["point"],p["chart_key"]))
         count=Counter(k for _,_,k in inner);w=np.asarray([1/count[k] for _,_,k in inner]);w/=w.sum()
         X=np.asarray([x for x,_,_ in inner]);y=np.asarray([y for _,y,_ in inner])
         center=np.average(X,axis=0,weights=w);scale=np.maximum(np.sqrt(np.average((X-center)**2,axis=0,weights=w)),.01)
