@@ -1,0 +1,75 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from scripts import native_mina_playability_r31 as r31
+from scripts.native_mina_playability_r31_model import exposure,completion_scenario,historical_support,select_queue,compare_exposure
+
+def ex(seconds=10,bpm=220):
+    return exposure({"fatigue":{"longest_uninterrupted_seconds":seconds},"strain":{"raw":{"p95":5.}}},
+        {"report":{"duration_ms":seconds*1000},"interval_groups":[{"pattern":"Stream","bpm_bin":bpm,"mixed":False,"intervals":[[0,seconds*1000]]}]})
+
+class PlayabilityTests(unittest.TestCase):
+    def test_union_across_overlapping_labels_and_speed_bins(self):
+        e=exposure({"fatigue":{"longest_uninterrupted_seconds":10},"strain":{"raw":{"p95":5.}}},
+            {"report":{"duration_ms":10000},"interval_groups":[
+              {"pattern":"Stream","bpm_bin":220,"mixed":False,"intervals":[[0,6000]]},
+              {"pattern":"Stream","bpm_bin":260,"mixed":True,"intervals":[[4000,9000]]}]})
+        self.assertEqual(e["patterns"]["Stream"]["220"],[9.,9.])
+        self.assertEqual(e["patterns"]["Stream"]["260"],[5.,5.])
+        self.assertEqual(e["patterns"]["Stream"]["300"],[0.,0.])
+
+    def test_completion_uses_outcome_not_comfort_and_excludes_self(self):
+        a={"chart_key":"A","exposure":ex(),"outcome":"completed","difficulty":"easy"}
+        b={"chart_key":"B","exposure":ex(),"outcome":"abandoned","difficulty":"very_difficult"}
+        c={"chart_key":"C","exposure":ex(),"outcome":"not_started"}
+        target={"chart_key":"X","exposure":ex()}
+        r=completion_scenario(target,[a,b,c])
+        self.assertEqual(r["started"],2);self.assertAlmostEqual(r["local_scenario"],.5)
+        a["difficulty"]="far_above_skill";b["difficulty"]="easy"
+        self.assertEqual(completion_scenario(target,[a,b,c]),r)
+        self.assertAlmostEqual(completion_scenario(a,[a,b,c])["local_scenario"],1/3)
+        self.assertFalse(r["calibrated"])
+
+    def test_historical_witnesses_dedup_and_no_false_failures(self):
+        a={"chart_key":"A","exposure":ex(12)};b={"chart_key":"B","exposure":ex(4)}
+        p=historical_support(ex(),[a,a,b])
+        self.assertEqual(p["min_witness_keys"],1)
+        self.assertEqual(p["unsupported_conditions"],0)
+        self.assertEqual(historical_support(ex(20),[a,b])["min_witness_keys"],0)
+        self.assertEqual(compare_exposure([dict(a,outcome="completed"),dict(b,outcome="abandoned")])["completed"]["duration_median"],12)
+
+    def test_queue_unique_and_modes_ignore_difficulty(self):
+        def row(key,p,g):
+            return {"chart_key":key,"rate":1.,"admitted":True,"difficulty":"easy",
+                "completion":{"local_scenario":p},"models":{"supported":{"robust_p90":.9}},
+                "risk":{"risk":{"local_strain":.01}},"gain":{"expected_gain":g},
+                "gain_per_attempt":{"local_scenario":p*g}}
+        rows=[row("A",.8,.01),row("B",.7,.03),row("C",.6,.04),row("D",.5,.01),row("A",.6,.02)]
+        q=select_queue(rows)
+        self.assertEqual(len(q),4);self.assertEqual(len({x["chart_key"] for x in q}),4)
+        self.assertEqual([x["mode"] for x in q[:3]],["conservative","balanced","challenge"])
+
+    def test_ledger_append_idempotent_conflict(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)
+            a={"id":"r30","rows":[{"outcome":"abandoned"}]};b={"id":"r31","rows":[]}
+            h=r31.ledger_append(p,a);self.assertEqual(r31.ledger_append(p,a),h)
+            h2=r31.ledger_append(p,b);self.assertNotEqual(h2,h)
+            self.assertEqual(r31.ledger_append(p,a),h2)
+            with self.assertRaises(ValueError):r31.ledger_append(p,dict(a,rows=[]))
+
+    def test_diagnose_does_not_relax_time_window(self):
+        q={"title":"song","chart_key":"X","rate":1.}
+        m={"entries":[{"queue":q}]}
+        events=[{"index":1,"action":"start","time":"2026-12-11T18:00:00"},
+                {"index":1,"action":"finish","time":"2026-12-11T18:01:00","status":"completed","difficulty":"comfortable","note":""}]
+        r={"manifest_sha256":"m","journal_sha256":"j","unmatched_new_scores":[],
+            "rows":[{"index":1,"queue":q,"date_time":"2026-12-11 18:01:03","score_key":"S",
+                     "status":"outside_attempt_window","outcome":"completed","difficulty":"comfortable","note":""}]}
+        with patch.object(r31.r30,"load",return_value=(m,"m")),patch.object(r31.r30,"journal",return_value=(events,"j",None,12)):
+            _,d=r31.diagnose(Path("unused"),r)
+        self.assertEqual(d["rows"][0]["seconds_after_finish"],3)
+        self.assertFalse(d["rows"][0]["inside_original_window"])
+        self.assertEqual(d["rows"][0]["later_annotation"],"easy")
+        self.assertTrue(d["strict_metrics_unchanged"])
