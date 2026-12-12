@@ -10,6 +10,48 @@ def ex(seconds=10,bpm=220):
         {"report":{"duration_ms":seconds*1000},"interval_groups":[{"pattern":"Stream","bpm_bin":bpm,"mixed":False,"intervals":[[0,seconds*1000]]}]})
 
 class PlayabilityTests(unittest.TestCase):
+    def test_counterfactual_pb_rebuild_does_not_mutate_frozen_rows(self):
+        def row(key,goal,valid,pb):
+            return {"score_key":key,"chart_key":"X","rate":1.,"goal":goal,"valid":valid,
+                    "calc_version":527,"no_cc":True,"failed":False,"pb":pb,
+                    "values":{k:20. for k in r31.r30.SKILLS}}
+        old=row("A",.94,True,True)
+        new=row("B",.96,False,False)
+        result=r31.rebuild_pbs([old,new])
+        self.assertEqual([r["pb"] for r in result],[False,True])
+        self.assertTrue(old["pb"]);self.assertFalse(new["pb"])
+        with self.assertRaisesRegex(NotImplementedError,"Ambiguous"):
+            r31.rebuild_pbs([old,row("B",.94,False,False)])
+        with self.assertRaisesRegex(ValueError,"Duplicate"):
+            r31.rebuild_pbs([old,old])
+
+    def test_frozen_recovery_separates_old_changes_and_new_attempts(self):
+        from types import SimpleNamespace
+        def row(key,chart,valid):
+            return {"score_key":key,"chart_key":chart,"rate":1.,"goal":.95,"valid":valid,
+                    "calc_version":527,"no_cc":True,"failed":False,"pb":True,
+                    "values":{k:20. for k in r31.r30.SKILLS}}
+        a=row("A","X",False);b=dict(a,valid=True);c=row("B","Y",True)
+        def fake_rating(rows):
+            return {k:float(sum(r["valid"] and r["pb"] for r in rows)) for k in r31.r30.SKILLS}
+        before=fake_rating([a])
+        m={"rating":{"reconstructed":before,"live":before,"live_errors":{k:0. for k in before},"live_pb_identity_proven":True},
+           "prior_rows":[a],"prior_score_hashes":{"A":"original"}}
+        with patch.object(r31,"original_capture",return_value=({},[a])),patch.object(r31,"reconstruct",return_value=([b],0)),patch.object(r31,"rating_rows",side_effect=fake_rating):
+            base,rate_selected,report,verify=r31.frozen_recovery(m,Path("root"),[b,c],[],["A"],{"X","Y"},Path("capture"))
+            self.assertEqual(base,before)
+            self.assertEqual(report["changed_rating_fields"],{"valid":1})
+            self.assertEqual(report["old_score_change_delta"]["Overall"],1.)
+            self.assertEqual(rate_selected([SimpleNamespace(score_key="B")])["Overall"],1.)
+            self.assertEqual(report["all_new_scores_delta_on_current_old_baseline"]["Overall"],1.)
+            self.assertFalse(a["valid"])
+            verify()
+            with self.assertRaisesRegex(ValueError,"unique new"):
+                rate_selected([SimpleNamespace(score_key="A")])
+            with patch.object(r31,"original_capture",return_value=({},[b])):
+                with self.assertRaisesRegex(ValueError,"frozen rating rows differ"):
+                    r31.frozen_recovery(m,Path("root"),[b,c],[],["A"],{"X","Y"},Path("capture"))
+
     def test_rebase_requires_reviewed_delta_and_exact_live_parity(self):
         old=[{"score_key":"A","chart_key":"X","rate":1.,"pb":True,"goal":.95}]
         new=[dict(old[0],pb=False),dict(old[0],score_key="B",goal=.97)]
