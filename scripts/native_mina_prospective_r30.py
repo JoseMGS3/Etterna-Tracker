@@ -205,7 +205,7 @@ def prepare_frozen_geometry(root,item,v,entry,sha):
             "stat_token_changed":tokens!=v["stat_digest"],"anchors_exact":True,
             "library_record_republished":False}
 
-def audit(a,*,manifest_loader=load):
+def audit(a,*,manifest_loader=load,baseline_resolver=None):
     m,h=manifest_loader(a.folder);events,jh,started,finished=journal(a.folder,m,h)
     if started is not None or finished!=len(m["entries"]):raise ValueError("Resolve all journal entries first")
     starts={e["index"]:e for e in events if e["action"]=="start"}
@@ -219,10 +219,16 @@ def audit(a,*,manifest_loader=load):
         xml,_=read_baseline_scores(path);bykey={s.score_key:s for s in xml};prior=m["prior_score_hashes"]
         if len(bykey)!=len(xml) or not set(prior)<=bykey.keys():raise ValueError("Previous scores missing")
         changed=[k for k in prior if score_hash(bykey[k])!=prior[k]]
-        if changed:raise ValueError("Old saved score records changed: "+str(len(changed)))
-        old=[bykey[k] for k in prior];old_rows,_=reconstruct(old,set(native))
-        if {s["score_key"]:s for s in old_rows}!={s["score_key"]:s for s in m["prior_rows"]}:raise ValueError("Frozen prior rating rows differ")
-        before=rating(old,set(native))
+        old=[bykey[k] for k in prior];baseline_recovery=None
+        if baseline_resolver is None:
+            if changed:raise ValueError("Old saved score records changed: "+str(len(changed)))
+            old_rows,_=reconstruct(old,set(native))
+            if {s["score_key"]:s for s in old_rows}!={s["score_key"]:s for s in m["prior_rows"]}:raise ValueError("Frozen prior rating rows differ")
+            before=rating(old,set(native))
+            def rate_selected(selected):return rating(old+selected,set(native))
+        else:
+            before,rate_selected,baseline_recovery,check_baseline=baseline_resolver(m,root,scores,old,changed,set(native))
+            checks.append(check_baseline)
         if before!=m["rating"]["reconstructed"]:raise ValueError("Prior score rating differs")
         new=[s for s in xml if s.score_key not in prior];links=dict(db.execute("SELECT score_key,chart_id FROM play_charts"))
         inventory=inventory_from_metadata(root,native,LibraryResolver(root))
@@ -251,7 +257,7 @@ def audit(a,*,manifest_loader=load):
                 elif links.get(s.score_key)!=cid:row["status"]="chart_variant_link_unverified"
                 else:
                     used.add(s.score_key);selected.append(s)
-                    row["actual_marginal_gain"]=delta(rating(old+[s],set(native)),before)
+                    row["actual_marginal_gain"]=delta(rate_selected([s]),before)
                     row["status"]="saved_not_execution_validated"
                     if end["status"]=="completed":
                         try:
@@ -267,7 +273,7 @@ def audit(a,*,manifest_loader=load):
             out.append(row);check()
         for check in checks:check()
         verify()
-        joint=rating(old+selected,set(native))
+        joint=rate_selected(selected)
         after=p.before
         if any(file_hash(p)!=v for p,v in replay_hashes.items()) or file_hash(a.db)!=dbhash or file_hash(a.folder/"frozen.json")!=h or journal(a.folder,m,h)[1]!=jh:raise ValueError("Audit evidence changed")
     matched=[r for r in out if r["status"]=="matched_completed"]
@@ -278,10 +284,10 @@ def audit(a,*,manifest_loader=load):
                 "brier90":mean((r["predictions"][arm]["probabilities"]["0.9"]-(r["normalized_accuracy"]>=.9))**2 for r in matched)} if matched else {"n":0}
     extras=[s.to_dict() for s in new if s.score_key not in used]
     return {"kind":KIND,"passed":True,"manifest_sha256":h,"journal_sha256":jh,
-            "production_rating_changed":False,"model_changed":False,"rows":out,"counts":dict(Counter(r["status"] for r in out)),
+            "production_rating_changed":False,"model_changed":False,**({"baseline_recovery":baseline_recovery} if baseline_recovery is not None else {}),"rows":out,"counts":dict(Counter(r["status"] for r in out)),
             "attempt_outcomes":dict(Counter(r["outcome"] for r in out)),
             "geometry_verification_counts":dict(Counter(r["geometry_verification"]["method"] for r in out)),"unmatched_new_scores":extras,
-            "protocol_clean_saved_inventory":not extras and all(r["status"] in ("matched_completed","saved_not_execution_validated","no_saved_score","not_started") for r in out),
+            "protocol_clean_saved_inventory":not changed and not extras and all(r["status"] in ("matched_completed","saved_not_execution_validated","no_saved_score","not_started") for r in out),
             "accuracy_metrics":{arm:metrics(arm) for arm in ("msd_strain","calibrated","local_calibrated","supported")},
             "verified_completed_n":len(matched),"started_n":len(starts),"journal_completed_n":sum(r["outcome"]=="completed" for r in out),
             "verified_ge90":sum(r["normalized_accuracy"]>=.90 for r in matched),
