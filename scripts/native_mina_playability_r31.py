@@ -157,6 +157,37 @@ def equivalent_capture(old_rows,new_rows,old_proof,new_proof):
             "current_profile_sha256":new_proof["profile_sha256"],"original_capture_sha256":old_proof["capture_sha256"],
             "current_capture_sha256":new_proof["capture_sha256"],"inventory_delta":diff}
 
+def rebased_capture(old_rows,new_rows,old_proof,new_proof,diagnostic):
+    if diagnostic.get("kind")!=KIND or diagnostic.get("diagnostic")!="baseline_binding":
+        raise ValueError("Expected explicit R31 baseline diagnostic")
+    checks=diagnostic["checks"]
+    if not all(checks[k] for k in ("capture_profile_path_matches","config_profile_path_matches","profile_guid_matches","engine_matches","installed_keys_match")):
+        raise ValueError("Diagnostic installation or profile identity differs")
+    if diagnostic["profile_hashes"]["r30_capture"]!=old_proof["profile_sha256"]:
+        raise ValueError("Diagnostic original profile differs")
+    diff=inventory_delta(old_rows,new_rows)
+    if diff!=diagnostic["rating_inventory_delta"]:
+        raise ValueError("Rating inventory delta changed since diagnostic; regenerate and review")
+    if not any(diff.values()):raise ValueError("No rating inventory change; use equivalent capture")
+    if diff["removed"]:raise ValueError("Removed rating scores require separate investigation")
+    if any(new_proof["live_errors"].values()) or not new_proof["live_pb_identity_proven"] or new_proof["live"]!=new_proof["reconstructed"]:
+        raise ValueError("Exact refreshed live rating parity required")
+    a={r["score_key"]:r for r in old_rows};b={r["score_key"]:r for r in new_rows}
+    for k in diff["changed"]:
+        if any(a[k][field]!=b[k][field] for field in ("chart_key","rate")):
+            raise ValueError("Existing score chart/rate identity changed: "+k)
+    return {"method":"explicit_post_r30_rebase","original_profile_sha256":old_proof["profile_sha256"],
+            "diagnostic_profile_sha256":diagnostic["profile_hashes"]["disk"],
+            "current_profile_sha256":new_proof["profile_sha256"],
+            "original_capture_sha256":old_proof["capture_sha256"],"current_capture_sha256":new_proof["capture_sha256"],
+            "inventory_delta":diff,"added_rows":[b[k] for k in diff["added"]],
+            "changed_rows":[{"score_key":k,"fields":sorted(field for field in a[k].keys()|b[k].keys() if a[k].get(field)!=b[k].get(field)),
+                             "before":a[k],"after":b[k]} for k in diff["changed"]],
+            "rating_before_rebase":old_proof["reconstructed"],"rating_after_rebase":new_proof["reconstructed"],
+            "rating_delta_since_r30":r30.delta(new_proof["reconstructed"],old_proof["reconstructed"]),
+            "r30_metrics_unchanged":True,
+            "notes":"New baseline only; no R30 outcomes or forecasts are rewritten. Diagnostic binds changed score IDs, not earlier values of changed fields."}
+
 def baseline_diagnostic(a):
     r=bound_json(a.r30_report,R30_SHA);m,_=r30.load(a.r30_folder);proof=r["rating"]["live_proof"]
     with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
@@ -198,14 +229,30 @@ def prepare(a):
         xml,_=read_baseline_scores(path);prior={s.score_key:r30.score_hash(s) for s in xml}
         old_proof=r["rating"]["live_proof"]
         if proof==old_proof:
+            if a.rebase_diagnostic is not None:raise ValueError("Rebase diagnostic supplied but original capture unchanged")
             baseline_binding={"method":"original_r30_capture"}
         else:
             if a.original_rating_folder is None:raise ValueError("Fresh capture requires --original-rating-folder")
             _,old_rows=original_capture(a.original_rating_folder,old_proof,root)
-            baseline_binding=equivalent_capture(old_rows,scores,old_proof,proof)
-            baseline_binding["saved_scores_verified"]=same_r30_scores(xml,m,r)
+            if a.rebase_diagnostic is None:
+                baseline_binding=equivalent_capture(old_rows,scores,old_proof,proof)
+                baseline_binding["saved_scores_verified"]=same_r30_scores(xml,m,r)
+            else:
+                dh=file_hash(a.rebase_diagnostic);diagnostic=json.loads(a.rebase_diagnostic.read_text(encoding="utf-8"))
+                baseline_binding=rebased_capture(old_rows,scores,old_proof,proof,diagnostic)
+                baseline_binding["diagnostic_sha256"]=dh
+                # Extra full saved score keys (including uninstalled charts)
+                # remain visible. Never silently permit missing old scores.
+                bykey={t.score_key:t for t in xml}
+                expected=set(m["prior_score_hashes"])|{t["score_key"] for t in r["unmatched_new_scores"]}|{t["score_key"] for t in r["rows"] if t.get("score_key")}
+                if not expected<=bykey.keys():raise ValueError("Post-R30 full saved score inventory removed records")
+                baseline_binding["full_saved_score_delta"]={"added":sorted(bykey.keys()-expected),
+                    "changed_pre_r30":sorted(k for k,h in m["prior_score_hashes"].items() if r30.score_hash(bykey[k])!=h)}
+                if set(baseline_binding["full_saved_score_delta"]["added"])!=set(baseline_binding["inventory_delta"]["added"]):
+                    raise ValueError("Unexpected additional saved score inventory change")
+                if file_hash(a.rebase_diagnostic)!=dh:raise ValueError("Rebase diagnostic changed")
         if len(prior)!=len(xml):raise ValueError("Duplicate score keys")
-        played={s.chart_key for s in xml}
+        played={s.chart_key for s in xml}|{s["chart_key"] for s in m["prior_rows"]}
         grids,_,_,_=current_grids(a.db,root,config,sha,native=native,use_live_geometry=True)
         grid=digest(lib.encode(sorted((cid,v) for cid,(_,v) in grids.items())))
         library=r30.library_index(db)
@@ -276,6 +323,7 @@ def prepare(a):
         if digest(lib.encode(sorted((cid,v) for cid,(_,v) in final_grids.items())))!=grid:raise ValueError("Current grid snapshot changed")
         analyzer.verify();verify()
         if baseline_binding["method"]!="original_r30_capture":original_capture(a.original_rating_folder,old_proof,root)
+        if a.rebase_diagnostic is not None and file_hash(a.rebase_diagnostic)!=baseline_binding["diagnostic_sha256"]:raise ValueError("Rebase diagnostic changed")
         if file_hash(a.db)!=dbhash or file_hash(a.r30_report)!=R30_SHA or file_hash(a.r29_report)!=r30.R29_SHA or file_hash(a.recommendations)!=R23_SHA or file_hash(a.r26_report)!=R26_SHA or file_hash(a.r26_cache)!=R26_CACHE_SHA or file_hash(a.r25_cache)!=r26["r25_cache_sha256"] or file_hash(a.r30_folder/"frozen.json")!=diag["manifest_sha256"] or r30.journal(a.r30_folder,m,diag["manifest_sha256"])[1]!=diag["journal_sha256"]:
             raise ValueError("R31 source evidence changed")
         manifest={"kind":KIND,"report_sha256":r30.R29_SHA,"r30_report_sha256":R30_SHA,"frozen_at":r30.now(),"root":str(root),"profile_path":str(path),
@@ -339,6 +387,7 @@ def main():
     for k in ("db","r30-report","r30-folder","r29-report","recommendations","r26-report","r26-cache","r25-cache","analyzer","rating-folder","folder","ledger","output"):
         f.add_argument("--"+k,type=Path,required=True)
     f.add_argument("--original-rating-folder",type=Path)
+    f.add_argument("--rebase-diagnostic",type=Path,help="Explicitly adopt a fresh baseline with the reviewed rating inventory delta")
     b=sub.add_parser("diagnose-baseline")
     for k in ("db","r30-report","r30-folder","rating-folder","output"):b.add_argument("--"+k,type=Path,required=True)
     d=sub.add_parser("diagnose")
