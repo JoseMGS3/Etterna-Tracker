@@ -26,8 +26,15 @@ from .native_mina_perf import encode as geometry_encode
 
 KIND="native527_generalization_r32a_v1"
 R25_SHA="56f1c349e2d963e5dcf1a867b1cbce1aed2074cf158dd3d36954d5752fac0b7f"
-R25_CACHE_SHA="dc669e18e384678eba3e9728473a1e8bb3e1be42c543e0fa2af527e14d91eb01"
 R31_SHA="e911bbaa79cfce57673e07622bc2e8992699357862fa31aa68c6093bbab08a42"
+
+def r25_cache_binding(report):
+    # Caller has already verified the immutable R25 report against R25_SHA.
+    # Its own recorded feature-cache hash is the authoritative binding.
+    h=report["feature_cache_sha256"]
+    if report["kind"]!="native527_temporal_history_v1" or report["passed"] is not True or not isinstance(h,str) or len(h)!=64 or any(c not in "0123456789abcdef" for c in h):
+        raise ValueError("Invalid original R25 feature cache binding")
+    return h
 
 def attempt_analysis(attempts,family):
     # All attempts remain observations, even if two are equivalent charts.
@@ -60,8 +67,8 @@ def run(a):
     if file_hash(a.local_cache)!=R28_CACHE_SHA or r28["local_cache_sha256"]!=R28_CACHE_SHA or r29["local_cache_sha256"]!=R28_CACHE_SHA:raise ValueError("R28 local cache differs")
     for name,h in r28["implementation_sha256"].items():
         if file_hash(Path(__file__).resolve().parent/name)!=h:raise ValueError("Original R28 implementation differs")
-    pid=feature_identity();cached,_=load_r25(a.r25_cache,R25_CACHE_SHA,pid)
-    if r25["feature_cache_sha256"]!=R25_CACHE_SHA:raise ValueError("R25 cache binding differs")
+    cache_sha=r25_cache_binding(r25)
+    pid=feature_identity();cached,_=load_r25(a.r25_cache,cache_sha,pid)
     local={}
     with gzip.open(a.local_cache,"rt",encoding="utf-8") as f:
         header=json.loads(next(f))
@@ -142,7 +149,7 @@ def run(a):
         if r30.digest(lib.encode(sorted((cid,v) for cid,(_,v) in final.items())))!=grid or file_hash(a.db)!=dbhash:raise ValueError("Current geometry or DB changed")
         for m,h,folder,r in ((m30,h30,a.r30_folder,r30r),(m31,h31,a.r31_folder,r31r)):
             if file_hash(folder/"frozen.json")!=h or r30.journal(folder,m,h)[1]!=r["journal_sha256"]:raise ValueError("Attempt evidence changed")
-    for p,h in ((a.r25_report,R25_SHA),(a.r25_cache,R25_CACHE_SHA),(a.r28_report,R28_SHA),(a.local_cache,R28_CACHE_SHA),(a.r29_report,r30.R29_SHA),(a.r30_report,r31.R30_SHA),(a.r31_report,R31_SHA)):
+    for p,h in ((a.r25_report,R25_SHA),(a.r25_cache,cache_sha),(a.r28_report,R28_SHA),(a.local_cache,R28_CACHE_SHA),(a.r29_report,r30.R29_SHA),(a.r30_report,r31.R30_SHA),(a.r31_report,R31_SHA)):
         if file_hash(p)!=h:raise ValueError("Original evidence changed")
     members=defaultdict(list)
     for k,v in family.items():members[v].append(k)
