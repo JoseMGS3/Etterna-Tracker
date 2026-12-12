@@ -361,8 +361,76 @@ def load(folder):
         raise ValueError("Invalid R31 manifest")
     return m,h
 
+def rating_rows(rows):
+    return r30.PreparedGain(rows,r30.selection_variants(rows)).before
+
+def rebuild_pbs(rows):
+    # Same saved-load PB rule as reconstruct, including invalid and CC
+    # competitors. Copy every row, never change the manifest or live rows.
+    out=[dict(r,pb=False) for r in rows];groups=defaultdict(list);keys=set()
+    for r in out:
+        if r["score_key"] in keys:raise ValueError("Duplicate mixed-baseline score")
+        keys.add(r["score_key"]);groups[(r["chart_key"],rate_key(r["rate"]))].append(r)
+    for rs in groups.values():
+        top=[r for r in rs if r["goal"]==max(x["goal"] for x in rs)]
+        if len(top)>1:
+            sig={(r["calc_version"],r["valid"],r["no_cc"],r["failed"],tuple(r["values"][k] for k in r30.SKILLS)) for r in top}
+            if len(sig)!=1:raise NotImplementedError("Ambiguous counterfactual PB: "+top[0]["chart_key"])
+        min(top,key=lambda r:r["score_key"])["pb"]=True
+    return out
+
+def frozen_recovery(m,root,scores,old,changed,installed,original_folder):
+    proof=m["rating"];frozen=m["prior_rows"];prior=m["prior_score_hashes"]
+    _,captured=original_capture(original_folder,proof,root)
+    if any(inventory_delta(captured,frozen).values()):raise ValueError("Original capture and frozen rating rows differ")
+    if not proof["live_pb_identity_proven"] or any(proof["live_errors"].values()) or proof["live"]!=proof["reconstructed"]:
+        raise ValueError("Frozen live rating proof not exact")
+    if any(inventory_delta(frozen,rebuild_pbs(frozen)).values()):raise ValueError("Frozen PB reconstruction differs")
+    before=rating_rows(frozen)
+    if before!=proof["reconstructed"]:raise ValueError("Frozen rating differs from original live proof")
+    current_old,_=reconstruct(old,installed)
+    a={r["score_key"]:r for r in frozen};b={r["score_key"]:r for r in current_old}
+    diff=inventory_delta(frozen,current_old)
+    if diff["added"] or diff["removed"]:raise ValueError("Prior installed rating inventory membership changed")
+    details=[]
+    for k in diff["changed"]:
+        if any(a[k][field]!=b[k][field] for field in ("chart_key","rate")):
+            raise ValueError("Prior score chart/rate identity changed: "+k)
+        fields=sorted(f for f in a[k].keys()|b[k].keys() if a[k].get(f)!=b[k].get(f))
+        details.append({"score_key":k,"fields":fields,"before":a[k],"after":b[k]})
+    current_bykey={r["score_key"]:r for r in scores}
+    current_old_rating=rating_rows(current_old)
+    if len(current_bykey)!=len(scores):raise ValueError("Duplicate current rating row")
+    def rate_selected(selected):
+        keys=[s.score_key for s in selected]
+        if len(set(keys))!=len(keys) or any(k in prior or k not in current_bykey for k in keys):
+            raise ValueError("Selected score is not a unique new installed rating row")
+        return rating_rows(rebuild_pbs(frozen+[current_bykey[k] for k in keys]))
+    def verify():
+        _,again=original_capture(original_folder,proof,root)
+        if any(inventory_delta(again,frozen).values()):raise ValueError("Original frozen rating evidence changed")
+    verify()
+    field_counts=Counter(f for d in details for f in d["fields"])
+    report={"method":"explicit_frozen_baseline_counterfactual","strict_old_score_hash_parity":not changed,
+            "changed_full_score_count":len(changed),"changed_full_score_keys":sorted(changed),
+            "changed_rating_row_count":len(details),"changed_rating_fields":dict(field_counts),
+            "changed_rating_rows":details,
+            "changed_full_hash_without_rating_row_difference":sorted(set(changed)-set(diff["changed"])),
+            "frozen_rating":before,"current_old_only_rating":current_old_rating,
+            "old_score_change_delta":r30.delta(current_old_rating,before),
+            "all_new_scores_delta_on_current_old_baseline":r30.delta(rating_rows(scores),current_old_rating),
+            "notes":"Original full-score payloads were not retained, so non-rating hash differences cannot be classified by field. Marginal and linked joint gains use frozen old rating rows and current saved new rows with recomputed PBs; not proof of the historical live gain at each attempt. Whole session delta includes old-record changes."}
+    return before,rate_selected,report,verify
+
 def audit(a):
-    result=r30.audit(a,manifest_loader=load);m,h=load(a.folder)
+    resolver=None
+    if a.recover_frozen_baseline:
+        if a.original_rating_folder is None:raise ValueError("Recovery requires --original-rating-folder")
+        def resolver(m,root,scores,old,changed,installed):
+            return frozen_recovery(m,root,scores,old,changed,installed,a.original_rating_folder)
+    elif a.original_rating_folder is not None:
+        raise ValueError("Audit original capture requires --recover-frozen-baseline")
+    result=r30.audit(a,manifest_loader=load,baseline_resolver=resolver);m,h=load(a.folder)
     result["kind"]=KIND;result["preparation_sha256"]=m["preparation_sha256"]
     started=[r for r in result["rows"] if r["outcome"]!="not_started"]
     if started:
@@ -400,6 +468,8 @@ def main():
         if cmd!="start":c.add_argument("--note",default="")
     c=sub.add_parser("audit")
     for k in ("db","rating-folder","folder","output","ledger"):c.add_argument("--"+k,type=Path,required=True)
+    c.add_argument("--recover-frozen-baseline",action="store_true",help="Explicitly evaluate new attempts on the original frozen rating rows; disclose old-score drift")
+    c.add_argument("--original-rating-folder",type=Path)
     a=p.parse_args()
     if a.cmd=="prepare":
         if a.output.exists() or a.folder.exists():raise FileExistsError("New report and session folder required")
