@@ -3,7 +3,7 @@ Subjective difficulty and R23 reports are never completion labels.
 """
 import math
 from collections import defaultdict
-from statistics import mean
+from statistics import mean,median
 from .native_mina_leoblack_features import NAMES,union
 
 BPM_THRESHOLDS=(60,100,140,180,220,260,300,340,380,420)
@@ -77,6 +77,29 @@ def historical_support(ex,history):
     return {"conditions":out,"min_witness_keys":min((x["witness_keys"] for x in out),default=None),
             "unsupported_conditions":sum(x["witness_keys"]==0 for x in out),
             "notes":"Pattern-wise positive witnesses, not joint all-pattern or fatigue limits. No hard ceiling."}
+
+def compare_exposure(attempts):
+    """Describe observed exposures by outcome, never infer a causal limit."""
+    groups={"completed":[r for r in attempts if r["outcome"]=="completed"],
+            "noncompleted":[r for r in attempts if r["outcome"] in ("failed","abandoned")]}
+    out={}
+    for k,rs in groups.items():
+        ex=[r["exposure"] for r in rs]
+        if not ex:out[k]={"n":0};continue
+        patterns=[]
+        for name in NAMES:
+            for bpm in BPM_THRESHOLDS:
+                xs=[v["patterns"][name][str(bpm)] for v in ex]
+                active=[(t,l) for t,l in xs if t>=1.]
+                if active:patterns.append({"pattern":name,"bpm_at_least":bpm,"charts_with_at_least_1s":len(active),
+                                          "median_exposure_seconds":median(t for t,l in xs),
+                                          "max_exposure_seconds":max(t for t,l in xs),
+                                          "max_contiguous_seconds":max(l for t,l in xs)})
+        out[k]={"n":len(ex),"duration_median":median(x["duration"] for x in ex),
+                "duration_max":max(x["duration"] for x in ex),
+                "longest_run_median":median(x["longest_run"] for x in ex),
+                "strain_p95_median":median(x["strain_p95"] for x in ex),"patterns":patterns}
+    return out
 
 def select_queue(rows,limit=12):
     # Modes express objective risk/gain tradeoffs, not subjective comfort.
