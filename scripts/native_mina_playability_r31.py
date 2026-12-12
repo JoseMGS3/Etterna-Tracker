@@ -1,0 +1,278 @@
+"""R31 prospective follow-up using frozen R29 distributions, not a refit.
+Read-only profile/library audit; append-only attempt evidence outside Tracker.
+"""
+import argparse
+from collections import Counter,defaultdict
+import json
+import math
+from pathlib import Path
+from statistics import mean
+from tracker.desktop_api import readonly,cache_metadata
+from tracker.desktop_runtime import exclusive,update_lock
+from tracker.desktop_insights import timestamp
+from tracker.incremental_store import file_hash
+from . import native_mina_prospective_r30 as r30
+from . import native_mina_library as lib
+from .native_mina_reconciled_baseline import reconcile
+from .native_mina_desktop_gain import current_grids,grid_at,read_baseline_scores
+from .native_mina_gain_batch import prepare_group
+from .native_mina_pattern_audit import raw_mapping
+from .native_mina_pattern_features import analyze
+from .native_mina_temporal_model import fatigue
+from .native_mina_leoblack import Analyzer,canonical
+from .native_mina_leoblack_audit import analyze_cell,bound_json,FEEDBACK
+from .native_mina_leoblack_features import load_r25
+from .native_mina_temporal_audit import feature_identity
+from .native_mina_supported_gain_audit import R23_SHA,R26_SHA,R26_CACHE_SHA
+from .native_mina_execution_envelope_audit import gain
+from .native_mina_service import NativeMinaService
+from .native_mina_rating import rate_key
+from .native_mina_export import digest,write_new
+from .native_mina_playability_r31_model import exposure,completion_scenario,historical_support,select_queue
+
+KIND="native527_playability_r31_v1"
+R30_SHA="a8933496002d07caa1591d671388975a0c43c203c0560a466163ffa1714234c0"
+DIFFICULTIES=r30.DIFFICULTIES
+
+def diagnose(folder,report):
+    m,h=r30.load(folder);events,jh,started,finished=r30.journal(folder,m,h)
+    if h!=report["manifest_sha256"] or jh!=report["journal_sha256"] or started is not None or finished!=12:
+        raise ValueError("Original R30 journal differs")
+    starts={e["index"]:e for e in events if e["action"]=="start"}
+    ends={e["index"]:e for e in events if e["action"] in ("finish","skip")}
+    out=[]
+    for r in report["rows"]:
+        i=r["index"];start=starts.get(i);end=ends[i];c=m["entries"][i-1]["queue"]
+        if r["queue"]!=c or r["outcome"]!=end["status"] or r["difficulty"]!=end["difficulty"] or r["note"]!=end["note"]:
+            raise ValueError("R30 report/journal identity differs")
+        t=timestamp(r.get("date_time"));s=r30.second(start["time"]) if start else None;z=r30.second(end["time"])
+        inside=bool(t is not None and s is not None and s<=t<=z)
+        if r["status"]=="outside_attempt_window" and inside:raise ValueError("R30 timing result differs")
+        out.append({"index":i,"title":c["title"],"chart_key":c["chart_key"],"rate":c["rate"],"score_key":r.get("score_key"),
+                    "start":start["time"] if start else None,"end":end["time"],"score_time":r.get("date_time"),
+                    "seconds_after_start":(t-s).total_seconds() if t and s else None,
+                    "seconds_after_finish":(t-z).total_seconds() if t else None,
+                    "inside_original_window":inside,"status":r["status"],"outcome":r["outcome"],
+                    "original_difficulty":r["difficulty"],
+                    "later_annotation":"easy" if i in (1,2) else None})
+    first=min(r30.second(e["time"]) for e in starts.values())
+    extras=[{"score_key":s["score_key"],"chart_key":s["chart_key"],"date_time":s["date_time"],
+             "before_first_start":bool(timestamp(s["date_time"]) and timestamp(s["date_time"])<first)}
+            for s in report["unmatched_new_scores"] if s["score_key"] not in {r.get("score_key") for r in out}]
+    return m,{"manifest_sha256":h,"journal_sha256":jh,"rows":out,"other_scores":extras,
+              "strict_metrics_unchanged":True,"notes":"Wall-clock timestamps, no relaxed windows or inferred reassignment. Later difficulty annotation is not a training label."}
+
+def ledger_append(folder,batch):
+    # Exclusive file creation; hash-linked immutable batches. The local
+    # chain detects accidental modifications, not malicious rewrites.
+    folder.mkdir(parents=True,exist_ok=True)
+    prev="0"*64;seen={}
+    paths=sorted(folder.glob("batch-*.json"))
+    for i,p in enumerate(paths,1):
+        row=json.loads(p.read_text(encoding="utf-8"))
+        if p.name!=f"batch-{i:06d}.json" or row["previous_sha256"]!=prev or row["batch"]["id"] in seen:
+            raise ValueError("Attempt ledger chain differs")
+        seen[row["batch"]["id"]]=row["batch"];prev=file_hash(p)
+    if batch["id"] in seen:
+        if seen[batch["id"]]!=batch:raise ValueError("Conflicting ledger batch")
+        return prev
+    p=folder/f"batch-{len(paths)+1:06d}.json"
+    r30.dump(p,{"previous_sha256":prev,"batch":batch})
+    return file_hash(p)
+
+def extract(analyzer,rows,rate):
+    f,series,_=analyze(rows,rate);f["fatigue"]=fatigue(rows,rate,series);f.pop("seconds",None)
+    report,groups,vec=analyze_cell(analyzer,rows,rate)
+    payload={"report":report,"vector":vec,"interval_groups":[{"pattern":k[0],"bpm_bin":k[1],"mixed":k[2],"intervals":iv} for k,iv in groups.items()]}
+    return exposure(f,payload)
+
+def historical(a,m):
+    original=bound_json(a.r26_report,R26_SHA);raw=bound_json(a.r26_cache,R26_CACHE_SHA)
+    if not original["passed"] or not raw["passed"] or original["leo_cache_sha256"]!=R26_CACHE_SHA:
+        raise ValueError("Historical R26 evidence differs")
+    old,_=load_r25(a.r25_cache,original["r25_cache_sha256"],feature_identity())
+    if set(old)!=set(raw["cells"]):raise ValueError("Historical cell inventory differs")
+    bycell=defaultdict(list)
+    for k,e in raw["cells"].items():
+        if digest(canonical(e["payload"]))!=e["payload_sha256"] or e["r25_payload_sha256"]!=old[k]["payload_sha256"] or any(e[f]!=old[k][f] for f in ("chart_id","chart_key","rate","geometry_sha256")):
+            raise ValueError("Historical pattern feature differs")
+        bycell[(e["chart_key"],rate_key(e["rate"]))].append(k)
+    prior={s["score_key"]:s for s in m["prior_rows"]};used=set();out=[];counts=Counter()
+    for r in original["replay_rows"]:
+        s=prior.get(r["score_key"])
+        if s is None or s["chart_key"]!=r["chart_key"]:raise ValueError("Frozen history/replay identity differs")
+        if not s["valid"] or s["failed"] or not s["no_cc"] or s["goal"]<.90:continue
+        keys=bycell[(s["chart_key"],rate_key(s["rate"]))]
+        if len(keys)!=1:counts["ambiguous_or_missing"]+=1;continue
+        k=keys[0]
+        if k in used:continue
+        used.add(k);e=raw["cells"][k]
+        out.append({"chart_key":e["chart_key"],"rate":e["rate"],"exposure":exposure(old[k]["features"],e["payload"])})
+    counts.update(cells=len(out),keys=len({r["chart_key"] for r in out}))
+    if not out:raise ValueError("No historical successful replay witnesses")
+    return out,dict(counts)
+
+def prepare(a):
+    if a.output.exists() or a.folder.exists():raise FileExistsError("New report and session folder required")
+    r=bound_json(a.r30_report,R30_SHA);r29=bound_json(a.r29_report,r30.R29_SHA);r23=bound_json(a.recommendations,R23_SHA)
+    if r["kind"]!=r30.KIND or not r["passed"] or not r29["passed"] or not r23["passed"]:raise ValueError("Previous experiment evidence differs")
+    m,diag=diagnose(a.r30_folder,r)
+    hist,hcounts=historical(a,m)
+    print("Historical positive witnesses:",hcounts,flush=True)
+    analyzer=Analyzer(a.analyzer);r26=bound_json(a.r26_report,R26_SHA)
+    if analyzer.proof!=r26["analyzer"]:raise ValueError("Analyzer differs from R26")
+    dbhash=file_hash(a.db);checks=[];evidence=[];feedback=[];rows=[];entries=[]
+    original_cases=r23["cases"]["hybrid_both"]["recommendations"]
+    with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
+        db.execute("BEGIN");config,root,engine,sha=lib.config_root(a.db);native=cache_metadata(root)
+        scores,prepared,proof,path,token,verify=reconcile(db,root,config,sha,a.rating_folder,native=native)
+        if proof!=r["rating"]["live_proof"] or sha!=m["engine_sha256"] or str(root)!=m["root"] or str(path)!=m["profile_path"]:
+            raise ValueError("Post-R30 profile/rating snapshot changed")
+        xml,_=read_baseline_scores(path);prior={s.score_key:r30.score_hash(s) for s in xml}
+        if len(prior)!=len(xml):raise ValueError("Duplicate score keys")
+        played={s.chart_key for s in xml}
+        grids,_,_,_=current_grids(a.db,root,config,sha,native=native,use_live_geometry=True)
+        grid=digest(lib.encode(sorted((cid,v) for cid,(_,v) in grids.items())))
+        library=r30.library_index(db)
+        for e,row in zip(m["entries"],r["rows"]):
+            c=e["queue"];geom,anchors,check,gproof=r30.prepare_frozen_geometry(root,tuple(e["item"]),e["geometry"],e,sha)
+            ex=extract(analyzer,geom,c["rate"]);checks.append(check)
+            evidence.append({"chart_key":c["chart_key"],"title":c["title"],"rate":c["rate"],
+                             "outcome":row["outcome"],"exposure":ex,"geometry_verification":gproof,
+                             "historical_support":historical_support(ex,hist)})
+        for c in original_cases:
+            if c["title"] not in FEEDBACK:continue
+            f={"chart_key":c["chart_key"],"title":c["title"],"rate":c["rate"],"reported_difficulty":FEEDBACK[c["title"]],
+               "outcome":None,"notes":"R23 qualitative feedback, not observed completion/abandonment."}
+            if c["chart_id"] in grids:
+                try:
+                    item,v=grids[c["chart_id"]]
+                    if item[2]!=c["chart_key"] or grid_at(v,c["rate"])!=c["msds"]:raise ValueError("R23 geometry or MSD differs")
+                    commands,check=prepare_group(root,item,v,[({"analysis_rate":c["rate"]},.93)])
+                    ex=extract(analyzer,commands[0]["rows"],c["rate"]);check();checks.append(check)
+                    f.update(exposure=ex,historical_support=historical_support(ex,hist))
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,RuntimeError,NotImplementedError) as exc:f["exposure_unavailable"]=str(exc)
+            else:f["exposure_unavailable"]="current grid not admitted"
+            feedback.append(f)
+        if len(feedback)!=4:raise ValueError("Four R23 feedback charts required")
+        excluded={e["chart_key"] for e in evidence}|{e["chart_key"] for e in original_cases}|played
+        pool=[c for c in r29["search"]["cohorts"]["library"]["rows"] if c.get("admitted")]
+        if len(pool)!=58:raise ValueError("R29 admitted cohort differs")
+        cache={};candidate_geometry={}
+        with NativeMinaService(a.db,dict(config,mina527_cache=False),engine=engine,timeout=60) as service:
+            for c in pool:
+                row=dict(c,admitted=False);cid=c["chart_id"];rate=c["rate"];key=c["chart_key"]
+                if key in excluded:row["r31_reason"]="previously played or previous experiment"
+                elif cid not in grids:row["r31_reason"]="current geometry not admitted"
+                else:
+                    try:
+                        item,v=grids[cid]
+                        if item[2]!=key or grid_at(v,rate)!=c["msds"]:raise ValueError("R29 MSD or chart identity differs")
+                        commands,check=prepare_group(root,item,v,[({"analysis_rate":rate},.93)])
+                        geom=commands[0]["rows"];anchors=raw_mapping(root,item,v,geom)
+                        n=sum(m.bit_count() for m,t in geom)
+                        if n!=len(anchors) or n!=c["risk"]["heads"]:raise ValueError("R29 head count differs")
+                        ex=extract(analyzer,geom,rate)
+                        scenario=completion_scenario(dict(chart_key=key,exposure=ex),evidence)
+                        g=gain(service,root,grids,prepared,{"chart_id":cid,"chart_key":key,"analysis_rate":rate},None,c["models"]["supported"]["distribution"],cache,checks)
+                        check();checks.append(check)
+                        value=g["expected_gain"]
+                        ok=g["complete_domain"] and value is not None and value>0
+                        row.update(exposure=ex,completion=scenario,historical_support=historical_support(ex,hist),
+                                   original_r29_gain=c["gain"]["expected_gain"],gain=g,admitted=ok,
+                                   gain_per_attempt=None if value is None else {"unadjusted_conditional":value,
+                                     "global_scenario":scenario["global_scenario"]*value,"local_scenario":scenario["local_scenario"]*value},
+                                   r31_reason=None if ok else "unresolved or nonpositive current gain")
+                        candidate_geometry[(key,rate_key(rate))]=(item,v,n,digest(r30.encode(sorted((i,l,t) for (i,l),t in anchors.items()))))
+                    except (OSError,ValueError,KeyError,TypeError,ArithmeticError,RuntimeError,NotImplementedError,IndexError) as exc:row["r31_reason"]=str(exc)
+                rows.append(row)
+        queue=select_queue(rows)
+        for i,c in enumerate(queue,1):
+            item,v,n,anchor=candidate_geometry[(c["chart_key"],rate_key(c["rate"]))];meta=library[c["chart_id"]]
+            q={"chart_id":c["chart_id"],"chart_key":c["chart_key"],"title":c["title"],"rate":c["rate"],"msd":c["msds"]["Overall"],
+               "mode":c["mode"],"point":c["models"]["supported"]["point"],"completion":c["completion"],"gain":c["gain"]["expected_gain"],"gain_per_attempt":c["gain_per_attempt"]}
+            entries.append({"index":i,"queue":q,"forecast":c,"item":list(item),"geometry":v,
+                "library_metadata":{k:meta.get(k) for k in ("title","pack","difficulty","description","variant_key","chart_key","chart_id")},
+                "heads":n,"anchor_sha256":anchor})
+        for check in checks:check()
+        analyzer.verify();verify()
+        if file_hash(a.db)!=dbhash or file_hash(a.r30_report)!=R30_SHA or file_hash(a.r29_report)!=r30.R29_SHA or file_hash(a.recommendations)!=R23_SHA or file_hash(a.r26_report)!=R26_SHA or file_hash(a.r26_cache)!=R26_CACHE_SHA or file_hash(a.r25_cache)!=r26["r25_cache_sha256"] or r30.journal(a.r30_folder,m,diag["manifest_sha256"])[1]!=diag["journal_sha256"]:
+            raise ValueError("R31 source evidence changed")
+        manifest={"kind":KIND,"report_sha256":r30.R29_SHA,"r30_report_sha256":R30_SHA,"frozen_at":r30.now(),"root":str(root),"profile_path":str(path),
+                  "engine_sha256":sha,"installed_keys":sorted(native),"rating":proof,"grid_fingerprint":grid,
+                  "prior_score_hashes":prior,"prior_rows":scores,"entries":entries,"pareto_comparison":r["pareto_comparison"]}
+    ledger_append(a.ledger,{"id":"r23:"+R23_SHA,"kind":"qualitative_feedback","rows":feedback})
+    ledger_hash=ledger_append(a.ledger,{"id":"r30:"+diag["manifest_sha256"]+":"+diag["journal_sha256"],"kind":"first_attempts",
+                          "source_report_sha256":R30_SHA,"rows":diag["rows"],"exposure":evidence})
+    n=len(evidence);completed=sum(x["outcome"]=="completed" for x in evidence)
+    # LOO descriptive check, not a new independent validation.
+    loo=[{"chart_key":x["chart_key"],"outcome":x["outcome"],"scenario":completion_scenario(x,evidence)} for x in evidence]
+    result={"kind":KIND,"passed":True,"r30_diagnostic":diag,"historical_witnesses":hcounts,"r23_feedback":feedback,"r30_attempts":evidence,
+            "completion_observed":{"started":n,"completed":completed,"fraction":completed/n},"completion_loo":loo,
+            "ledger_sha256":ledger_hash,"rating":proof,"grid_charts":len(grids),"candidate_pool":len(pool),
+            "admitted":sum(c["admitted"] for c in rows),"candidate_reasons":dict(Counter(c["r31_reason"] or "admitted" for c in rows)),
+            "rows":rows,"prospective_queue":[e["queue"] for e in entries],
+            "notes":"No comfort optimization. Frozen R29 shortlist and distributions, current rating and geometry checked; original R29 per-candidate geometry hashes were not exported, so identical MSD/head totals are not proof of exact old geometry. No full-library rescan or retraining. Completion scenario experimental; R30 timestamps not reassigned."}
+    r30.dump(a.output,result)
+    if entries:
+        manifest["preparation_sha256"]=file_hash(a.output);manifest["ledger_sha256"]=ledger_hash
+        a.folder.mkdir(parents=True,exist_ok=False);r30.dump(a.folder/"frozen.json",manifest)
+        h=file_hash(a.folder/"frozen.json");write_new(a.folder/"frozen.sha256",h.encode("ascii"))
+        print("R31 frozen:",h)
+        for e in entries:print(e["index"],e["queue"]["title"],e["queue"]["rate"],e["queue"]["mode"],e["library_metadata"])
+    else:print("No new candidate with positive supported gain; no session created")
+    return result
+
+def load(folder):
+    p=folder/"frozen.json";h=file_hash(p)
+    if (folder/"frozen.sha256").read_text(encoding="ascii").strip()!=h:raise ValueError("Frozen R31 manifest changed")
+    m=json.loads(p.read_text(encoding="utf-8"))
+    if m["kind"]!=KIND or m["report_sha256"]!=r30.R29_SHA or m["r30_report_sha256"]!=R30_SHA or not 1<=len(m["entries"])<=12 or len({e["queue"]["chart_key"] for e in m["entries"]})!=len(m["entries"]):
+        raise ValueError("Invalid R31 manifest")
+    return m,h
+
+def audit(a):
+    result=r30.audit(a,manifest_loader=load);m,h=load(a.folder)
+    result["kind"]=KIND;result["preparation_sha256"]=m["preparation_sha256"]
+    started=[r for r in result["rows"] if r["outcome"]!="not_started"]
+    if started:
+        result["completion_metrics"]={"n":len(started),"observed":mean(r["outcome"]=="completed" for r in started),
+             "brier":{k:mean((r["queue"]["completion"][k]-(r["outcome"]=="completed"))**2 for r in started) for k in ("global_scenario","local_scenario")},
+             "mean_scenario":{k:mean(r["queue"]["completion"][k] for r in started) for k in ("global_scenario","local_scenario")}}
+        # Only verified linked scores or documented unsaved non-completion
+        # can enter this separate gain-per-attempt comparison.
+        evaluable=[r for r in started if r["status"]=="matched_completed" or (r["status"]=="no_saved_score" and r["outcome"] in ("failed","abandoned"))]
+        actual=[r["actual_marginal_gain"]["Overall"] if r["status"]=="matched_completed" else 0. for r in evaluable]
+        result["attempt_gain_metrics"]={"n":len(evaluable),"mean_actual":mean(actual) if actual else None,
+             "mae":{k:mean(abs(r["queue"]["gain_per_attempt"][k]-y) for r,y in zip(evaluable,actual)) if actual else None for k in ("unadjusted_conditional","global_scenario","local_scenario")}}
+    ledger_hash=ledger_append(a.ledger,{"id":"r31:"+h+":"+result["journal_sha256"],"kind":"first_attempts",
+                   "manifest_sha256":h,"journal_sha256":result["journal_sha256"],
+                   "rows":[{k:r[k] for k in ("index","queue","outcome","difficulty","note","status")} for r in result["rows"]]})
+    result["ledger_sha256"]=ledger_hash
+    return result
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest="cmd",required=True)
+    f=sub.add_parser("prepare")
+    for k in ("db","r30-report","r30-folder","r29-report","recommendations","r26-report","r26-cache","r25-cache","analyzer","rating-folder","folder","ledger","output"):
+        f.add_argument("--"+k,type=Path,required=True)
+    d=sub.add_parser("diagnose")
+    for k in ("r30-report","r30-folder","output"):d.add_argument("--"+k,type=Path,required=True)
+    for cmd in ("start","finish","skip"):
+        c=sub.add_parser(cmd);c.add_argument("--folder",type=Path,required=True)
+        if cmd=="finish":
+            c.add_argument("--status",choices=r30.STATUSES[:3],required=True)
+            c.add_argument("--difficulty",choices=DIFFICULTIES,default="unknown")
+        if cmd!="start":c.add_argument("--note",default="")
+    c=sub.add_parser("audit")
+    for k in ("db","rating-folder","folder","output","ledger"):c.add_argument("--"+k,type=Path,required=True)
+    a=p.parse_args()
+    if a.cmd=="prepare":prepare(a);return 0
+    if a.cmd=="diagnose":
+        _,result=diagnose(a.r30_folder,bound_json(a.r30_report,R30_SHA));r30.dump(a.output,result);return 0
+    if a.cmd!="audit":r30.record(a,manifest_loader=load);return 0
+    if a.output.exists():raise FileExistsError(a.output)
+    try:r=audit(a)
+    except (OSError,ValueError,KeyError,TypeError,ArithmeticError,RuntimeError,NotImplementedError) as e:r={"kind":KIND,"passed":False,"reason":str(e)}
+    r30.dump(a.output,r);print("R31 audit:",r["passed"]);return 0 if r["passed"] else 1
+if __name__=="__main__":raise SystemExit(main())
