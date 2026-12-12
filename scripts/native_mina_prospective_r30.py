@@ -132,9 +132,9 @@ def journal(folder,m,h):
         events.append(e);prev=file_hash(p)
     return events,prev,started,finished
 
-def record(a):
-    m,h=load(a.folder);events,prev,started,finished=journal(a.folder,m,h)
-    if finished==12:raise ValueError("All attempts already recorded")
+def record(a,*,manifest_loader=load):
+    m,h=manifest_loader(a.folder);events,prev,started,finished=journal(a.folder,m,h)
+    if finished==len(m["entries"]):raise ValueError("All attempts already recorded")
     e=m["entries"][finished];c=e["queue"]
     if a.cmd=="start":
         if started is not None:raise ValueError("Finish current attempt before starting another")
@@ -205,9 +205,9 @@ def prepare_frozen_geometry(root,item,v,entry,sha):
             "stat_token_changed":tokens!=v["stat_digest"],"anchors_exact":True,
             "library_record_republished":False}
 
-def audit(a):
-    m,h=load(a.folder);events,jh,started,finished=journal(a.folder,m,h)
-    if started is not None or finished!=12:raise ValueError("Resolve all 12 journal entries first")
+def audit(a,*,manifest_loader=load):
+    m,h=manifest_loader(a.folder);events,jh,started,finished=journal(a.folder,m,h)
+    if started is not None or finished!=len(m["entries"]):raise ValueError("Resolve all journal entries first")
     starts={e["index"]:e for e in events if e["action"]=="start"}
     ends={e["index"]:e for e in events if e["action"] in ("finish","skip")}
     dbhash=file_hash(a.db);replay_hashes={};checks=[]
