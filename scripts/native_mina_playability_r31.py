@@ -126,7 +126,7 @@ def prepare(a):
     with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
         db.execute("BEGIN");config,root,engine,sha=lib.config_root(a.db);native=cache_metadata(root)
         scores,prepared,proof,path,token,verify=reconcile(db,root,config,sha,a.rating_folder,native=native)
-        if proof!=r["rating"]["live_proof"] or sha!=m["engine_sha256"] or str(root)!=m["root"] or str(path)!=m["profile_path"]:
+        if proof!=r["rating"]["live_proof"] or sha!=m["engine_sha256"] or str(root)!=m["root"] or str(path)!=m["profile_path"] or sorted(native)!=m["installed_keys"]:
             raise ValueError("Post-R30 profile/rating snapshot changed")
         xml,_=read_baseline_scores(path);prior={s.score_key:r30.score_hash(s) for s in xml}
         if len(prior)!=len(xml):raise ValueError("Duplicate score keys")
@@ -135,7 +135,9 @@ def prepare(a):
         grid=digest(lib.encode(sorted((cid,v) for cid,(_,v) in grids.items())))
         library=r30.library_index(db)
         for e,row in zip(m["entries"],r["rows"]):
-            c=e["queue"];geom,anchors,check,gproof=r30.prepare_frozen_geometry(root,tuple(e["item"]),e["geometry"],e,sha)
+            c=e["queue"]
+            if c!=row["queue"] or row["index"]!=e["index"]:raise ValueError("R30 row ordering differs")
+            geom,anchors,check,gproof=r30.prepare_frozen_geometry(root,tuple(e["item"]),e["geometry"],e,sha)
             ex=extract(analyzer,geom,c["rate"]);checks.append(check)
             evidence.append({"chart_key":c["chart_key"],"title":c["title"],"rate":c["rate"],
                              "outcome":row["outcome"],"exposure":ex,"geometry_verification":gproof,
@@ -195,15 +197,17 @@ def prepare(a):
                 "library_metadata":{k:meta.get(k) for k in ("title","pack","difficulty","description","variant_key","chart_key","chart_id")},
                 "heads":n,"anchor_sha256":anchor})
         for check in checks:check()
+        final_grids,_,_,_=current_grids(a.db,root,config,sha,native=native,use_live_geometry=True)
+        if digest(lib.encode(sorted((cid,v) for cid,(_,v) in final_grids.items())))!=grid:raise ValueError("Current grid snapshot changed")
         analyzer.verify();verify()
-        if file_hash(a.db)!=dbhash or file_hash(a.r30_report)!=R30_SHA or file_hash(a.r29_report)!=r30.R29_SHA or file_hash(a.recommendations)!=R23_SHA or file_hash(a.r26_report)!=R26_SHA or file_hash(a.r26_cache)!=R26_CACHE_SHA or file_hash(a.r25_cache)!=r26["r25_cache_sha256"] or r30.journal(a.r30_folder,m,diag["manifest_sha256"])[1]!=diag["journal_sha256"]:
+        if file_hash(a.db)!=dbhash or file_hash(a.r30_report)!=R30_SHA or file_hash(a.r29_report)!=r30.R29_SHA or file_hash(a.recommendations)!=R23_SHA or file_hash(a.r26_report)!=R26_SHA or file_hash(a.r26_cache)!=R26_CACHE_SHA or file_hash(a.r25_cache)!=r26["r25_cache_sha256"] or file_hash(a.r30_folder/"frozen.json")!=diag["manifest_sha256"] or r30.journal(a.r30_folder,m,diag["manifest_sha256"])[1]!=diag["journal_sha256"]:
             raise ValueError("R31 source evidence changed")
         manifest={"kind":KIND,"report_sha256":r30.R29_SHA,"r30_report_sha256":R30_SHA,"frozen_at":r30.now(),"root":str(root),"profile_path":str(path),
                   "engine_sha256":sha,"installed_keys":sorted(native),"rating":proof,"grid_fingerprint":grid,
                   "prior_score_hashes":prior,"prior_rows":scores,"entries":entries,"pareto_comparison":r["pareto_comparison"]}
-    ledger_append(a.ledger,{"id":"r23:"+R23_SHA,"kind":"qualitative_feedback","rows":feedback})
+    ledger_append(a.ledger,{"id":"r23:"+R23_SHA,"kind":"qualitative_feedback","rows":[{k:f[k] for k in ("chart_key","title","rate","reported_difficulty","outcome","notes")} for f in feedback]})
     ledger_hash=ledger_append(a.ledger,{"id":"r30:"+diag["manifest_sha256"]+":"+diag["journal_sha256"],"kind":"first_attempts",
-                          "source_report_sha256":R30_SHA,"rows":diag["rows"],"exposure":evidence})
+                          "source_report_sha256":R30_SHA,"rows":diag["rows"],"exposure":[{k:e[k] for k in ("chart_key","title","rate","outcome","exposure")} for e in evidence]})
     n=len(evidence);completed=sum(x["outcome"]=="completed" for x in evidence)
     # LOO descriptive check, not a new independent validation.
     loo=[{"chart_key":x["chart_key"],"outcome":x["outcome"],"scenario":completion_scenario(x,evidence)} for x in evidence]
@@ -267,9 +271,17 @@ def main():
     c=sub.add_parser("audit")
     for k in ("db","rating-folder","folder","output","ledger"):c.add_argument("--"+k,type=Path,required=True)
     a=p.parse_args()
-    if a.cmd=="prepare":prepare(a);return 0
+    if a.cmd=="prepare":
+        if a.output.exists() or a.folder.exists():raise FileExistsError("New report and session folder required")
+        try:prepare(a);return 0
+        except (OSError,ValueError,KeyError,TypeError,ArithmeticError,RuntimeError,NotImplementedError) as e:
+            if not a.output.exists():r30.dump(a.output,{"kind":KIND,"passed":False,"reason":str(e)})
+            print("R31 preparation failed:",str(e));return 1
     if a.cmd=="diagnose":
-        _,result=diagnose(a.r30_folder,bound_json(a.r30_report,R30_SHA));r30.dump(a.output,result);return 0
+        _,result=diagnose(a.r30_folder,bound_json(a.r30_report,R30_SHA));r30.dump(a.output,result)
+        for r in result["rows"]:
+            if r["status"]=="outside_attempt_window":print(r["title"],"start",r["start"],"score",r["score_time"],"finish",r["end"],"delta start/end",r["seconds_after_start"],r["seconds_after_finish"])
+        return 0
     if a.cmd!="audit":r30.record(a,manifest_loader=load);return 0
     if a.output.exists():raise FileExistsError(a.output)
     try:r=audit(a)
