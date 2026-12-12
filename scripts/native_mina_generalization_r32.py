@@ -21,7 +21,8 @@ from .native_mina_local_execution import decode_counts
 from .native_mina_supported_gain_audit import R28_SHA,R28_CACHE_SHA
 from .native_mina_rating import rate_key
 from .native_mina_playability_r31_model import completion_scenario
-from .native_mina_generalization_r32_model import families,backtest
+from .native_mina_generalization_r32_model import families,backtest,signature
+from .native_mina_perf import encode as geometry_encode
 
 KIND="native527_generalization_r32a_v1"
 R25_SHA="56f1c349e2d963e5dcf1a867b1cbce1aed2074cf158dd3d36954d5752fac0b7f"
@@ -52,7 +53,7 @@ def run(a):
     if not all(r["passed"] for r in (r25,r28,r29,r31r)):raise ValueError("Prior audit failed")
     m30,h30=r30.load(a.r30_folder);m31,h31=r31.load(a.r31_folder)
     r30r=bound_json(a.r30_report,r31.R30_SHA)
-    if r30r["manifest_sha256"]!=h30 or r31r["manifest_sha256"]!=h31:raise ValueError("Frozen attempt manifest differs")
+    if not r30r["passed"] or r30r["manifest_sha256"]!=h30 or r31r["manifest_sha256"]!=h31:raise ValueError("Frozen attempt manifest differs")
     for m,h,folder,r in ((m30,h30,a.r30_folder,r30r),(m31,h31,a.r31_folder,r31r)):
         events,jh,started,finished=r30.journal(folder,m,h)
         if jh!=r["journal_sha256"] or started is not None or finished!=len(m["entries"]):raise ValueError("Attempt journal differs")
@@ -76,7 +77,7 @@ def run(a):
     if len(expected)!=r25["history_rows"]:raise ValueError("Original history key inventory differs")
     bycell={(e["chart_id"],rate_key(e["rate"])):k for k,e in cached.items()}
     if len(bycell)!=len(cached):raise ValueError("Ambiguous historical cells")
-    features={};bins_by_score={};replays={};geometries={};checks=[];attempts=[];errors=[]
+    features={};bins_by_score={};replays={};geometries={};geometry_hashes={};checks=[];attempts=[];errors=[]
     dbhash=file_hash(a.db)
     with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
         db.execute("BEGIN");config,root,engine,sha=lib.config_root(a.db);native=cache_metadata(root)
@@ -114,24 +115,25 @@ def run(a):
             try:
                 commands,check=prepare_group(root,item,v,[({"analysis_rate":1.},.93)])
                 rows=commands[0]["rows"];key=item[2]
-                if key in geometries and geometries[key]!=rows:raise ValueError("Conflicting geometry for same ChartKey")
-                geometries[key]=rows;checks.append(check)
+                if key in geometry_hashes and geometry_hashes[key]!=v["rows_sha256"]:raise ValueError("Conflicting geometry for same ChartKey")
+                geometries[key]=signature(rows);geometry_hashes[key]=v["rows_sha256"];checks.append(check)
             except (OSError,ValueError,KeyError,TypeError,ArithmeticError,RuntimeError,NotImplementedError) as exc:
                 errors.append({"chart_id":cid,"chart_key":item[2],"reason":str(exc)})
             if i%500==0:print("Family geometry",i,"/",len(grids),flush=True)
         bad={e["chart_key"] for e in errors}
-        for key in bad:geometries.pop(key,None)
+        for key in bad:geometries.pop(key,None);geometry_hashes.pop(key,None)
         for m,r,roundno in ((m30,r30r,30),(m31,r31r,31)):
             for e,row in zip(m["entries"],r["rows"]):
                 c=e["queue"]
                 if c!=row["queue"]:raise ValueError("Attempt row differs")
                 geom,anchors,check,gproof=r30.prepare_frozen_geometry(root,tuple(e["item"]),e["geometry"],e,sha)
                 key=c["chart_key"]
-                if key in geometries and geometries[key]!=geom:raise ValueError("Attempt and library geometry differ")
-                geometries[key]=geom;checks.append(check)
+                gh=r30.digest(geometry_encode(geom))
+                if key in geometry_hashes and geometry_hashes[key]!=gh:raise ValueError("Attempt and library geometry differ")
+                geometries[key]=signature(geom);geometry_hashes[key]=gh;checks.append(check)
                 attempts.append({"round":roundno,"chart_key":key,"title":c["title"],"rate":c["rate"],"outcome":row["outcome"],"exposure":r31.extract(analyzer,geom,c["rate"])})
         if not {p["chart_key"] for p in history}<=geometries.keys():raise ValueError("Missing historical family geometry")
-        family,edges=families(geometries)
+        family,edges=families(geometries,presigned=True)
         print("Family backtest",len(history),"scores",len(set(family.values())),"families",flush=True)
         result=backtest(history,features,bins_by_score,replays,family,r29)
         for check in checks:check()
