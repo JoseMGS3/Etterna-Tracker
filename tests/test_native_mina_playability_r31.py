@@ -10,6 +10,28 @@ def ex(seconds=10,bpm=220):
         {"report":{"duration_ms":seconds*1000},"interval_groups":[{"pattern":"Stream","bpm_bin":bpm,"mixed":False,"intervals":[[0,seconds*1000]]}]})
 
 class PlayabilityTests(unittest.TestCase):
+    def test_rebase_requires_reviewed_delta_and_exact_live_parity(self):
+        old=[{"score_key":"A","chart_key":"X","rate":1.,"pb":True,"goal":.95}]
+        new=[dict(old[0],pb=False),dict(old[0],score_key="B",goal=.97)]
+        ratings={k:26. for k in r31.r30.SKILLS}
+        oldproof={"profile_sha256":"old","capture_sha256":"old_tsv","reconstructed":ratings}
+        newproof={"profile_sha256":"new","capture_sha256":"new_tsv","reconstructed":ratings,
+                  "live":ratings,"live_errors":{k:0. for k in ratings},"live_pb_identity_proven":True}
+        diagnostic={"kind":r31.KIND,"diagnostic":"baseline_binding","checks":{k:True for k in (
+            "capture_profile_path_matches","config_profile_path_matches","profile_guid_matches","engine_matches","installed_keys_match")},
+            "profile_hashes":{"r30_capture":"old","disk":"new"},
+            "rating_inventory_delta":{"added":["B"],"removed":[],"changed":["A"]}}
+        b=r31.rebased_capture(old,new,oldproof,newproof,diagnostic)
+        self.assertEqual(b["changed_rows"][0]["fields"],["pb"])
+        self.assertEqual(b["added_rows"],new[1:])
+        self.assertTrue(b["r30_metrics_unchanged"])
+        with self.assertRaisesRegex(ValueError,"delta changed"):
+            r31.rebased_capture(old,new[:1],oldproof,newproof,diagnostic)
+        with self.assertRaisesRegex(ValueError,"chart/rate identity"):
+            r31.rebased_capture(old,[dict(new[0],rate=.95),new[1]],oldproof,newproof,diagnostic)
+        with self.assertRaisesRegex(ValueError,"Exact refreshed"):
+            r31.rebased_capture(old,new,oldproof,dict(newproof,live_pb_identity_proven=False),diagnostic)
+
     def test_refresh_capture_requires_exact_rating_inventory(self):
         old=[{"score_key":"A","pb":True,"goal":.95},{"score_key":"B","pb":False,"goal":.90}]
         proof={"reconstructed":{"Overall":26.52},"live":{"Overall":26.52},"scores":2,"saved_scores":2,
