@@ -14,7 +14,7 @@ from tracker.incremental_store import file_hash
 from . import native_mina_prospective_r30 as r30
 from . import native_mina_library as lib
 from .native_mina_reconciled_baseline import reconcile
-from .native_mina_desktop_gain import current_grids,grid_at,read_baseline_scores
+from .native_mina_desktop_gain import current_grids,grid_at,read_baseline_scores,metadata,reconstruct
 from .native_mina_gain_batch import prepare_group
 from .native_mina_pattern_audit import raw_mapping
 from .native_mina_pattern_features import analyze
@@ -27,7 +27,7 @@ from .native_mina_supported_gain_audit import R23_SHA,R26_SHA,R26_CACHE_SHA
 from .native_mina_execution_envelope_audit import gain
 from .native_mina_service import NativeMinaService
 from .native_mina_rating import rate_key
-from .native_mina_export import digest,write_new
+from .native_mina_export import digest,write_new,load_manifest
 from .native_mina_playability_r31_model import exposure,completion_scenario,historical_support,select_queue,compare_exposure
 
 KIND="native527_playability_r31_v1"
@@ -112,6 +112,73 @@ def historical(a,m):
     if not out:raise ValueError("No historical successful replay witnesses")
     return out,dict(counts)
 
+def inventory_delta(old,current):
+    a={r["score_key"]:r for r in old};b={r["score_key"]:r for r in current}
+    if len(a)!=len(old) or len(b)!=len(current):raise ValueError("Duplicate rating inventory score")
+    return {"added":sorted(b.keys()-a.keys()),"removed":sorted(a.keys()-b.keys()),
+            "changed":sorted(k for k in a.keys()&b.keys() if a[k]!=b[k])}
+
+def original_capture(folder,proof,root):
+    folder=Path(folder).resolve(strict=True)
+    if file_hash(folder/"manifest.json")!=proof["capture_manifest_sha256"]:raise ValueError("Original R30 capture manifest differs")
+    m=load_manifest(folder)
+    if Path(m["root"]).resolve()!=root or m["profile_sha256"]!=proof["profile_sha256"]:
+        raise ValueError("Original R30 capture identity differs")
+    raw=(root/m["destination"]).resolve(strict=True)
+    if not raw.is_relative_to((root/"Save").resolve()) or file_hash(raw)!=proof["capture_sha256"]:
+        raise ValueError("Original R30 live TSV differs")
+    data=(folder/"saved_rows.json").read_bytes()
+    if digest(data)!=proof["capture_inventory_sha256"] or digest(data)!=m["saved_inventory_sha256"]:
+        raise ValueError("Original R30 capture inventory differs")
+    return m,json.loads(data)
+
+def same_r30_scores(xml,m,r):
+    bykey={s.score_key:s for s in xml};prior=m["prior_score_hashes"]
+    extras={s["score_key"]:s for s in r["unmatched_new_scores"]}
+    linked={x["score_key"]:x for x in r["rows"] if x.get("score_key")}
+    expected=set(prior)|set(extras)|set(linked)
+    if len(bykey)!=len(xml) or set(bykey)!=expected:raise ValueError("Post-R30 full saved score inventory changed")
+    if any(r30.score_hash(bykey[k])!=h for k,h in prior.items()):raise ValueError("Pre-R30 saved scores changed")
+    if any(r30.encode(bykey[k].to_dict())!=r30.encode(v) for k,v in extras.items()):raise ValueError("R30 unmatched score evidence changed")
+    for k,v in linked.items():
+        t=bykey[k]
+        if t.chart_key!=v["queue"]["chart_key"] or rate_key(t.rate)!=rate_key(v["queue"]["rate"]) or t.date_time!=v["date_time"] or t.wife_score!=v["raw_accuracy"] or t.grade!=v["grade"]:
+            raise ValueError("R30 linked score identity changed")
+    return len(bykey)
+
+def equivalent_capture(old_rows,new_rows,old_proof,new_proof):
+    diff=inventory_delta(old_rows,new_rows)
+    if any(diff.values()):raise ValueError("R30 rating inventory changed: "+str({k:len(v) for k,v in diff.items()}))
+    for k in ("reconstructed","live","scores","saved_scores","excluded_not_installed","selection_variants","equivalent_pb_ties"):
+        if old_proof[k]!=new_proof[k]:raise ValueError("R30 rating proof differs: "+k)
+    if any(new_proof["live_errors"].values()) or not new_proof["live_pb_identity_proven"]:
+        raise ValueError("Exact refreshed live rating parity required")
+    return {"method":"fresh_capture_exact_r30_rating_inventory","original_profile_sha256":old_proof["profile_sha256"],
+            "current_profile_sha256":new_proof["profile_sha256"],"original_capture_sha256":old_proof["capture_sha256"],
+            "current_capture_sha256":new_proof["capture_sha256"],"inventory_delta":diff}
+
+def baseline_diagnostic(a):
+    r=bound_json(a.r30_report,R30_SHA);m,_=r30.load(a.r30_folder);proof=r["rating"]["live_proof"]
+    with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
+        db.execute("BEGIN");config,root,engine,sha=lib.config_root(a.db)
+        p=metadata(db,"profile");path=Path(p["native_profile"]).resolve(strict=True)
+        old,rows=original_capture(a.rating_folder,proof,root)
+        h=file_hash(path);native=cache_metadata(root);xml,_=read_baseline_scores(path);current,_=reconstruct(xml,set(native))
+        diff=inventory_delta(rows,current)
+        try:count=same_r30_scores(xml,m,r);full={"same":True,"count":count}
+        except ValueError as e:full={"same":False,"reason":str(e)}
+        checks={"published_hash_matches_disk":p["profile_sha256"]==h,"capture_hash_matches_disk":old["profile_sha256"]==h,
+                "capture_profile_path_matches":Path(old["profile_path"]).resolve()==path,
+                "config_profile_path_matches":Path(config["profile"]).resolve()==path,
+                "profile_guid_matches":p["avatar_guid"]==old["expected_profile_guid"],
+                "engine_matches":sha==m["engine_sha256"],"installed_keys_match":sorted(native)==m["installed_keys"]}
+        if file_hash(path)!=h:raise ValueError("Profile changed during diagnostic")
+        return {"kind":KIND,"diagnostic":"baseline_binding","checks":checks,
+                "profile_hashes":{"disk":h,"published":p["profile_sha256"],"r30_capture":old["profile_sha256"]},
+                "rating_inventory_delta":diff,"full_saved_score_check":full,
+                "same_rating_inventory":not any(diff.values()),
+                "notes":"Read-only diagnostic; no gain authorization. Fresh capture required if profile bytes differ."}
+
 def prepare(a):
     if a.output.exists() or a.folder.exists():raise FileExistsError("New report and session folder required")
     r=bound_json(a.r30_report,R30_SHA);r29=bound_json(a.r29_report,r30.R29_SHA);r23=bound_json(a.recommendations,R23_SHA)
@@ -126,9 +193,17 @@ def prepare(a):
     with exclusive(update_lock(a.db)),readonly(a.db,check=True) as db:
         db.execute("BEGIN");config,root,engine,sha=lib.config_root(a.db);native=cache_metadata(root)
         scores,prepared,proof,path,token,verify=reconcile(db,root,config,sha,a.rating_folder,native=native)
-        if proof!=r["rating"]["live_proof"] or sha!=m["engine_sha256"] or str(root)!=m["root"] or str(path)!=m["profile_path"] or sorted(native)!=m["installed_keys"]:
-            raise ValueError("Post-R30 profile/rating snapshot changed")
+        if sha!=m["engine_sha256"] or str(root)!=m["root"] or str(path)!=m["profile_path"] or sorted(native)!=m["installed_keys"]:
+            raise ValueError("Post-R30 installation or profile identity changed")
         xml,_=read_baseline_scores(path);prior={s.score_key:r30.score_hash(s) for s in xml}
+        old_proof=r["rating"]["live_proof"]
+        if proof==old_proof:
+            baseline_binding={"method":"original_r30_capture"}
+        else:
+            if a.original_rating_folder is None:raise ValueError("Fresh capture requires --original-rating-folder")
+            _,old_rows=original_capture(a.original_rating_folder,old_proof,root)
+            baseline_binding=equivalent_capture(old_rows,scores,old_proof,proof)
+            baseline_binding["saved_scores_verified"]=same_r30_scores(xml,m,r)
         if len(prior)!=len(xml):raise ValueError("Duplicate score keys")
         played={s.chart_key for s in xml}
         grids,_,_,_=current_grids(a.db,root,config,sha,native=native,use_live_geometry=True)
@@ -200,6 +275,7 @@ def prepare(a):
         final_grids,_,_,_=current_grids(a.db,root,config,sha,native=native,use_live_geometry=True)
         if digest(lib.encode(sorted((cid,v) for cid,(_,v) in final_grids.items())))!=grid:raise ValueError("Current grid snapshot changed")
         analyzer.verify();verify()
+        if baseline_binding["method"]!="original_r30_capture":original_capture(a.original_rating_folder,old_proof,root)
         if file_hash(a.db)!=dbhash or file_hash(a.r30_report)!=R30_SHA or file_hash(a.r29_report)!=r30.R29_SHA or file_hash(a.recommendations)!=R23_SHA or file_hash(a.r26_report)!=R26_SHA or file_hash(a.r26_cache)!=R26_CACHE_SHA or file_hash(a.r25_cache)!=r26["r25_cache_sha256"] or file_hash(a.r30_folder/"frozen.json")!=diag["manifest_sha256"] or r30.journal(a.r30_folder,m,diag["manifest_sha256"])[1]!=diag["journal_sha256"]:
             raise ValueError("R31 source evidence changed")
         manifest={"kind":KIND,"report_sha256":r30.R29_SHA,"r30_report_sha256":R30_SHA,"frozen_at":r30.now(),"root":str(root),"profile_path":str(path),
@@ -215,7 +291,7 @@ def prepare(a):
             "completion_observed":{"started":n,"completed":completed,"fraction":completed/n},"completion_loo":loo,
             "completion_loo_brier":{k:mean((v["scenario"][k]-(v["outcome"]=="completed"))**2 for v in loo) for k in ("global_scenario","local_scenario")},
             "exposure_by_outcome":compare_exposure(evidence),
-            "ledger_sha256":ledger_hash,"rating":proof,"grid_charts":len(grids),"candidate_pool":len(pool),
+            "ledger_sha256":ledger_hash,"rating":proof,"baseline_binding":baseline_binding,"grid_charts":len(grids),"candidate_pool":len(pool),
             "admitted":sum(c["admitted"] for c in rows),"candidate_reasons":dict(Counter(c["r31_reason"] or "admitted" for c in rows)),
             "rows":rows,"prospective_queue":[e["queue"] for e in entries],
             "notes":"No comfort optimization. Frozen R29 shortlist and distributions, current rating and geometry checked; original R29 per-candidate geometry hashes were not exported, so identical MSD/head totals are not proof of exact old geometry. No full-library rescan or retraining. Completion scenario experimental; R30 timestamps not reassigned."}
@@ -262,6 +338,9 @@ def main():
     f=sub.add_parser("prepare")
     for k in ("db","r30-report","r30-folder","r29-report","recommendations","r26-report","r26-cache","r25-cache","analyzer","rating-folder","folder","ledger","output"):
         f.add_argument("--"+k,type=Path,required=True)
+    f.add_argument("--original-rating-folder",type=Path)
+    b=sub.add_parser("diagnose-baseline")
+    for k in ("db","r30-report","r30-folder","rating-folder","output"):b.add_argument("--"+k,type=Path,required=True)
     d=sub.add_parser("diagnose")
     for k in ("r30-report","r30-folder","output"):d.add_argument("--"+k,type=Path,required=True)
     for cmd in ("start","finish","skip"):
@@ -279,6 +358,8 @@ def main():
         except (OSError,ValueError,KeyError,TypeError,ArithmeticError,RuntimeError,NotImplementedError) as e:
             if not a.output.exists():r30.dump(a.output,{"kind":KIND,"passed":False,"reason":str(e)})
             print("R31 preparation failed:",str(e));return 1
+    if a.cmd=="diagnose-baseline":
+        result=baseline_diagnostic(a);r30.dump(a.output,result);print(json.dumps(result,indent=2));return 0
     if a.cmd=="diagnose":
         _,result=diagnose(a.r30_folder,bound_json(a.r30_report,R30_SHA));r30.dump(a.output,result)
         for r in result["rows"]:
