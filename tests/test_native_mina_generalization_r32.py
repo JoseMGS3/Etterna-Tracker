@@ -3,6 +3,15 @@ from scripts.native_mina_generalization_r32_model import families,session_contex
 from scripts.native_mina_generalization_r32 import attempt_analysis
 
 class GeneralizationTests(unittest.TestCase):
+    def test_original_r25_report_binds_its_own_cache(self):
+        from scripts.native_mina_generalization_r32 import r25_cache_binding
+        report={"kind":"native527_temporal_history_v1","passed":True,"feature_cache_sha256":"a"*64}
+        self.assertEqual(r25_cache_binding(report),"a"*64)
+        for altered in (dict(report,passed=False),dict(report,kind="native527_leoblack_history_v1"),
+                        dict(report,feature_cache_sha256="invalid")):
+            with self.assertRaisesRegex(ValueError,"Invalid original R25"):
+                r25_cache_binding(altered)
+
     def test_offset_and_small_timing_drift_same_family(self):
         a=[[1,0.],[2,.1],[4,.2],[8,.3]]
         b=[[1,5.],[2,5.101],[4,5.202],[8,5.3]]
