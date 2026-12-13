@@ -5,6 +5,7 @@ import os
 from collections import defaultdict
 from pathlib import Path
 import subprocess
+from .bundled_runtime import child_flags
 
 SKILLSETS = ("Overall", "Stream", "Jumpstream", "Handstream",
              "Stamina", "JackSpeed", "Chordjack", "Technical")
@@ -15,7 +16,8 @@ MATCHED = {"matched_cache", "matched_offset", "matched_geometry"}
 
 def default_engine():
     name = "etterna-ssr-engine" + (".exe" if os.name == "nt" else "")
-    return Path(__file__).resolve().parent.parent / "engine" / "target" / "release" / name
+    from .bundled_runtime import engine_binary
+    return engine_binary("etterna-ssr-engine",Path(__file__).resolve().parent.parent / "engine" / "target" / "release" / name)
 
 
 class Engine:
@@ -30,7 +32,7 @@ class Engine:
                                     "or specify --engine")
         self.process = subprocess.Popen([str(self.path)], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, encoding="utf-8",
-                                        errors="strict", bufsize=1)
+                                        errors="strict", bufsize=1, **child_flags())
         return self
 
     def __exit__(self, *exc):

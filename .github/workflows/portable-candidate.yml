@@ -1,0 +1,66 @@
+name: Phase 6M portable candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/desktop-ui]
+    paths: ['tracker/**','scripts/*.mjs','frontend/**','engine/**','dan-engine/**','scripts/build-theoretical-rate-engine.py','scripts/build_portable.py','scripts/smoke_portable.py','scripts/stage_native527_smoke.py','scripts/native_mina_*.py','native-engine/**','scripts/reference-source.mjs','tracker/bundled_runtime.py','frontend/src-tauri/src/main.rs','.github/workflows/portable-candidate.yml']
+permissions:
+  contents: read
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: aleju03/mania-hub
+          ref: ed96e5341fa5d73d13dbccbb2556c1aedee14a68
+          path: reference-mania-hub
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.13'
+          architecture: x64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.2'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release --manifest-path dan-engine/Cargo.toml
+      - run: cargo build --release --locked --manifest-path dan-engine/Cargo.toml
+      - run: cargo test --release --manifest-path engine/Cargo.toml
+      - run: cargo build --release --locked --manifest-path engine/Cargo.toml
+      - run: python scripts/build-theoretical-rate-engine.py --upstream reference-mania-hub --output "$env:RUNNER_TEMP/etterna-dan-theoretical.exe"
+      - run: python frontend/tools/icon.py
+      - run: python frontend/tools/dan_assets.py
+      - run: npm install --no-audit --no-fund
+        working-directory: frontend
+      - run: npm run tauri -- build --no-bundle
+        working-directory: frontend
+      - run: python scripts/build_portable.py --output distribution/portable --desktop frontend/src-tauri/target/release/etterna-tracker-desktop.exe --dan dan-engine/target/release/etterna-dan-engine.exe --ssr engine/target/release/etterna-ssr-engine.exe --upstream reference-mania-hub --theory "$env:RUNNER_TEMP/etterna-dan-theoretical.exe"
+      - run: python scripts/smoke_portable.py distribution/portable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Etterna-Tracker-windows-x64-portable-candidate
+          path: distribution/portable/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Native 527 C++ build prerequisites
+        shell: pwsh
+        run: |
+          $llvm = Join-Path $env:ProgramFiles "LLVM\bin"
+          if (!(Test-Path (Join-Path $llvm "libclang.dll"))) { choco install llvm --no-progress -y }
+          if (!(Test-Path (Join-Path $llvm "libclang.dll"))) { throw "libclang.dll not found" }
+          "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+      - run: cargo generate-lockfile --manifest-path native-engine/Cargo.toml
+      - run: cargo build --release --locked --manifest-path native-engine/Cargo.toml
+      - name: Test-only staged native runtime (never uploaded)
+        shell: pwsh
+        run: |
+          $native = "native-engine/target/release/etterna-native-engine.exe"
+          $sha = (Get-FileHash $native -Algorithm SHA256).Hash.ToLowerInvariant()
+          $testOnly = Join-Path $env:RUNNER_TEMP "tracker-native527-test-only"
+          python scripts/stage_native527_smoke.py --base distribution/portable --output $testOnly --native $native --sha256 $sha
+          if ($LASTEXITCODE -ne 0) { throw "Native staging failed" }
+          python scripts/smoke_portable.py $testOnly --require-native527
+          if ($LASTEXITCODE -ne 0) { throw "Native portable smoke failed" }

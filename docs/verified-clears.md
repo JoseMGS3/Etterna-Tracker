@@ -46,3 +46,15 @@ node scripts/verified-clears-reference.mjs <mania-hub-checkout>
 The phase is incomplete for the unavailable private practice catalog and
 real-profile matching until reference files and the user's local data
 can be read. Phase 4A–G remains unchanged.
+
+## Desktop local accreditation policy
+
+Approved public Jack/Tech/Speed/Stamina practice pack references (and explicit
+Makiba Alpha) can earn local practice clears at 96% V1 after the same locked
+reference, complete source and raw replay validation. Exact local geometry
+and the existing documented fixed-rate equivalences are eligible; no private
+Mania Hub registration is inferred. Only full clears affect the corresponding
+skillset floor. Near clears remain evidence. Old candidate reports are not
+retroactively promoted; re-run the audit. The Reform V1/V2 archive continues
+to validate complete original geometry at documented rates. Edited or cut
+originals without an independently verified full source remain unresolved.

@@ -33,7 +33,8 @@ def supported_rate(rate):
 def default_dan_engine():
     import os
     exe = "etterna-dan-engine" + (".exe" if os.name == "nt" else "")
-    return Path(__file__).resolve().parent.parent / "dan-engine" / "target" / "release" / exe
+    from .bundled_runtime import engine_binary
+    return engine_binary("etterna-dan-engine",Path(__file__).resolve().parent.parent / "dan-engine" / "target" / "release" / exe)
 
 
 def negative_raw_dan_floor(half):

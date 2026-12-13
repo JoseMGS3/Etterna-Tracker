@@ -131,6 +131,21 @@ class VerifiedClearTests(unittest.TestCase):
         self.assertTrue(all(x["registration"]=="public_pack_candidate" for x in rows))
         with self.assertRaises(ValueError): public_practice_candidates(raw,999,"speed")
 
+    def test_local_public_practice_scope(self):
+        from tracker.verified_clears import public_practice_eligible,local_practice_status,LOCAL_RATE_SCOPE
+        e={"beatmap_id":4969889,"beatmapset_id":2320002,"pack_metadata_sha256":"a"*64,
+           "kind":"practice","side":"rc","skillset":"speed","level":"8","registration":"public_pack_candidate"}
+        self.assertTrue(public_practice_eligible(e))
+        self.assertFalse(public_practice_eligible(dict(e,beatmapset_id=2316976)))
+        self.assertFalse(public_practice_eligible(dict(e,pack_metadata_sha256="")))
+        row=dict(credit(e,.97),**e,credential_scope=LOCAL_RATE_SCOPE,
+            ordinary_simulation_reproduced=True,verified_registry_credential=False,player_dan_credit=None,
+            played_rate=1.15,identity_relation="documented_rate_rounding_compatible",
+            rate_equivalence={"required_original_rate":1.15,"rounding_compatible":True,"upstream_registry_verified":False})
+        self.assertEqual(local_practice_status(row),"local_practice_clear")
+        self.assertIsNone(local_practice_status(dict(row,played_rate=1.14)))
+        self.assertIsNone(local_practice_status(dict(row,rate_equivalence={})))
+
     def test_untracked_local_reference_never_trusted(self):
         with TemporaryDirectory() as d:
             path=Path(d)

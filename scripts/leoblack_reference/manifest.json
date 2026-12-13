@@ -1,0 +1,111 @@
+{
+  "repository": "https://github.com/aleju03/mania-tracker",
+  "revision": "e841566697ccaf0a89ecf611d4b3039d61ce52d0",
+  "files": [
+    {
+      "path": "algorithms/LICENSE",
+      "sha": "2835a0e26e12c91eb0fd215450fa213e508d9451",
+      "size": 1064
+    },
+    {
+      "path": "algorithms/dan-calc/LICENSE-LEOBLACK",
+      "sha": "7adf58cd2da61ef51d44eb1f53d04bf943c39c1e",
+      "size": 1066
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-parser/Cargo.toml",
+      "sha": "88bb237cf1cfec350dbe4abc7ade24721ec55bec",
+      "size": 195
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-parser/src/lib.rs",
+      "sha": "3a3d71ca0161d67e62d0bf4cfc03110d65521f7d",
+      "size": 732
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-parser/src/osu_file_parser.rs",
+      "sha": "86e73acd6d7de67beffcd083ecd6470b272575d0",
+      "size": 12601
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-parser/src/pattern_parser.rs",
+      "sha": "a0fbab1a84d92200903cad5f344ce072290e47b4",
+      "size": 13295
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-patterns/Cargo.toml",
+      "sha": "18afc941324268fc09908c542b06fc19bd1be51c",
+      "size": 247
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-patterns/src/chart.rs",
+      "sha": "f9f97c3564cf182b14a4b9c36d5037199755f49d",
+      "size": 75
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-patterns/src/clustering.rs",
+      "sha": "492c3f83d5a44b2d0d2193978a83c3567536ec48",
+      "size": 6654
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-patterns/src/config.rs",
+      "sha": "105862ba53db53843a6baa901307dba214e500b6",
+      "size": 1937
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-patterns/src/defs.rs",
+      "sha": "a165d065459dea818c4206d3e5d9cf38474f9bae",
+      "size": 24348
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-patterns/src/find.rs",
+      "sha": "92d1a39ca661ec158706d18b5703349f217587aa",
+      "size": 3946
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-patterns/src/lib.rs",
+      "sha": "5c7472445e1b5b0df52a9d107b73c3cedb17c21d",
+      "size": 812
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-patterns/src/primitives.rs",
+      "sha": "324119581d47d8417a48793eae9fcdfd6487cf6d",
+      "size": 8047
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-patterns/src/summary.rs",
+      "sha": "f803b8934a221d7bb5aa8c4af4bf3c3aebf8b2b1",
+      "size": 4597
+    },
+    {
+      "path": "algorithms/dan-calc/crates/leoblack-patterns/src/vibro.rs",
+      "sha": "b3982717496b802a945462a4672a357039c7c895",
+      "size": 1425
+    },
+    {
+      "path": "algorithms/prism/crates/jsmath/Cargo.toml",
+      "sha": "ae6fe21ea125b8f434ad41e46e87286b7860ddbf",
+      "size": 119
+    },
+    {
+      "path": "algorithms/prism/crates/jsmath/src/fdlibm.rs",
+      "sha": "d5f58d5e47566a95678c15421003decd97d521fb",
+      "size": 42633
+    },
+    {
+      "path": "algorithms/prism/crates/jsmath/src/js.rs",
+      "sha": "f5fa125c90a8c968e6c9b1ea6edbd8125d36428c",
+      "size": 18791
+    },
+    {
+      "path": "algorithms/prism/crates/jsmath/src/lib.rs",
+      "sha": "152f9e0a98138384474d5ee3cab42ae838013d6e",
+      "size": 6329
+    },
+    {
+      "path": "algorithms/prism/crates/jsmath/src/sort.rs",
+      "sha": "15cfc5e798496860cb563bfd728dd0da6fc3a907",
+      "size": 19353
+    }
+  ]
+}
