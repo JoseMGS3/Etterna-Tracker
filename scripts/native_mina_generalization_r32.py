@@ -54,7 +54,8 @@ def attempt_analysis(attempts,family):
             "loo_brier":{k:mean((x["scenario"][k]-(x["outcome"]=="completed"))**2 for x in loo) for k in ("global_scenario","local_scenario")},
             "rows":loo,"notes":"First recorded attempt per other family, leave-family-out descriptive, both rounds used. No comfort labels."}
 
-def run(a):
+def run(a,*,reuse=None,search_fn=None):
+    if (reuse is None)!=(search_fn is None):raise ValueError('Family reuse requires a search callback')
     r25=bound_json(a.r25_report,R25_SHA);r28=bound_json(a.r28_report,R28_SHA)
     r29=bound_json(a.r29_report,r30.R29_SHA);r31r=bound_json(a.r31_report,R31_SHA)
     if not all(r["passed"] for r in (r25,r28,r29,r31r)):raise ValueError("Prior audit failed")
@@ -116,33 +117,43 @@ def run(a):
                         misses[j]=m
                     replays[sk]={key:(bins[key][0],misses.get(j,0)) for j,key in enumerate(keys)}
         if len(groups)!=len(cached) or len(replays)!=r28["replay_rows"] or sum(n for rs in replays.values() for n,m in rs.values())!=r28["replay_heads"] or sum(m for rs in replays.values() for n,m in rs.values())!=r28["replay_misses"]:raise ValueError("Historical local cache totals differ")
-        # Inspect every currently admitted chart, not only candidates.
-        # A failed geometry is listed and cannot count as family evidence.
-        for i,(cid,(item,v)) in enumerate(sorted(grids.items()),1):
-            try:
-                commands,check=prepare_group(root,item,v,[({"analysis_rate":1.},.93)])
-                rows=commands[0]["rows"];key=item[2]
-                if key in geometry_hashes and geometry_hashes[key]!=v["rows_sha256"]:raise ValueError("Conflicting geometry for same ChartKey")
-                geometries[key]=signature(rows);geometry_hashes[key]=v["rows_sha256"];checks.append(check)
-            except (OSError,ValueError,KeyError,TypeError,ArithmeticError,RuntimeError,NotImplementedError) as exc:
-                errors.append({"chart_id":cid,"chart_key":item[2],"reason":str(exc)})
-            if i%500==0:print("Family geometry",i,"/",len(grids),flush=True)
-        bad={e["chart_key"] for e in errors}
-        for key in bad:geometries.pop(key,None);geometry_hashes.pop(key,None)
-        for m,r,roundno in ((m30,r30r,30),(m31,r31r,31)):
-            for e,row in zip(m["entries"],r["rows"]):
-                c=e["queue"]
-                if c!=row["queue"]:raise ValueError("Attempt row differs")
-                geom,anchors,check,gproof=r30.prepare_frozen_geometry(root,tuple(e["item"]),e["geometry"],e,sha)
-                key=c["chart_key"]
-                gh=r30.digest(geometry_encode(geom))
-                if key in geometry_hashes and geometry_hashes[key]!=gh:raise ValueError("Attempt and library geometry differ")
-                geometries[key]=signature(geom);geometry_hashes[key]=gh;checks.append(check)
-                attempts.append({"round":roundno,"chart_key":key,"title":c["title"],"rate":c["rate"],"outcome":row["outcome"],"exposure":r31.extract(analyzer,geom,c["rate"])})
-        if not {p["chart_key"] for p in history}<=geometries.keys():raise ValueError("Missing historical family geometry")
-        family,edges=families(geometries,presigned=True)
-        print("Family backtest",len(history),"scores",len(set(family.values())),"families",flush=True)
-        result=backtest(history,features,bins_by_score,replays,family,r29)
+        if reuse is None:
+            # Inspect every currently admitted chart, not only candidates.
+            # A failed geometry is listed and cannot count as family evidence.
+            for i,(cid,(item,v)) in enumerate(sorted(grids.items()),1):
+                try:
+                    commands,check=prepare_group(root,item,v,[({"analysis_rate":1.},.93)])
+                    rows=commands[0]["rows"];key=item[2]
+                    if key in geometry_hashes and geometry_hashes[key]!=v["rows_sha256"]:raise ValueError("Conflicting geometry for same ChartKey")
+                    geometries[key]=signature(rows);geometry_hashes[key]=v["rows_sha256"];checks.append(check)
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,RuntimeError,NotImplementedError) as exc:
+                    errors.append({"chart_id":cid,"chart_key":item[2],"reason":str(exc)})
+                if i%500==0:print("Family geometry",i,"/",len(grids),flush=True)
+            bad={e["chart_key"] for e in errors}
+            for key in bad:geometries.pop(key,None);geometry_hashes.pop(key,None)
+            for m,r,roundno in ((m30,r30r,30),(m31,r31r,31)):
+                for e,row in zip(m["entries"],r["rows"]):
+                    c=e["queue"]
+                    if c!=row["queue"]:raise ValueError("Attempt row differs")
+                    geom,anchors,check,gproof=r30.prepare_frozen_geometry(root,tuple(e["item"]),e["geometry"],e,sha)
+                    key=c["chart_key"]
+                    gh=r30.digest(geometry_encode(geom))
+                    if key in geometry_hashes and geometry_hashes[key]!=gh:raise ValueError("Attempt and library geometry differ")
+                    geometries[key]=signature(geom);geometry_hashes[key]=gh;checks.append(check)
+                    attempts.append({"round":roundno,"chart_key":key,"title":c["title"],"rate":c["rate"],"outcome":row["outcome"],"exposure":r31.extract(analyzer,geom,c["rate"])})
+            if not {p["chart_key"] for p in history}<=geometries.keys():raise ValueError("Missing historical family geometry")
+            family,edges=families(geometries,presigned=True)
+            print("Family backtest",len(history),"scores",len(set(family.values())),"families",flush=True)
+            result=backtest(history,features,bins_by_score,replays,family,r29)
+        else:
+            if reuse["kind"]!=KIND or not reuse["passed"] or reuse["grid_fingerprint"]!=grid or reuse["rating"]!=proof:
+                raise ValueError("R32A grid or rating binding differs; rerun R32A on current snapshot")
+            family=reuse["family_by_key"]
+            if not {p["chart_key"] for p in history}<=family.keys():raise ValueError("Missing history family")
+            attempts=reuse["attempts"]
+            if len(attempts)!=24 or [(x["chart_key"],x["rate"],x["outcome"]) for x in attempts]!=[(x["queue"]["chart_key"],x["queue"]["rate"],x["outcome"]) for rr in (r30r,r31r) for x in rr["rows"]]:
+                raise ValueError("R32A attempt evidence differs")
+            result=search_fn(a,db,root,config,engine,sha,grids,prepared,scores,path,proof,native,history,features,bins_by_score,replays,family,attempts,analyzer,checks,grid)
         for check in checks:check()
         analyzer.verify();verify()
         final,_,_,_=current_grids(a.db,root,config,sha,native=native,use_live_geometry=True)
@@ -151,6 +162,7 @@ def run(a):
             if file_hash(folder/"frozen.json")!=h or r30.journal(folder,m,h)[1]!=r["journal_sha256"]:raise ValueError("Attempt evidence changed")
     for p,h in ((a.r25_report,R25_SHA),(a.r25_cache,cache_sha),(a.r28_report,R28_SHA),(a.local_cache,R28_CACHE_SHA),(a.r29_report,r30.R29_SHA),(a.r30_report,r31.R30_SHA),(a.r31_report,R31_SHA)):
         if file_hash(p)!=h:raise ValueError("Original evidence changed")
+    if reuse is not None:return result
     members=defaultdict(list)
     for k,v in family.items():members[v].append(k)
     return {"kind":KIND,"passed":True,"rating":proof,"grid_charts":len(grids),"grid_fingerprint":grid,
