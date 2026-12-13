@@ -205,8 +205,8 @@ def prepare_frozen_geometry(root,item,v,entry,sha):
             "stat_token_changed":tokens!=v["stat_digest"],"anchors_exact":True,
             "library_record_republished":False}
 
-def audit(a,*,manifest_loader=load,baseline_resolver=None):
-    m,h=manifest_loader(a.folder);events,jh,started,finished=journal(a.folder,m,h)
+def audit(a,*,manifest_loader=load,baseline_resolver=None,journal_loader=journal):
+    m,h=manifest_loader(a.folder);events,jh,started,finished=journal_loader(a.folder,m,h)
     if started is not None or finished!=len(m["entries"]):raise ValueError("Resolve all journal entries first")
     starts={e["index"]:e for e in events if e["action"]=="start"}
     ends={e["index"]:e for e in events if e["action"] in ("finish","skip")}
@@ -275,7 +275,7 @@ def audit(a,*,manifest_loader=load,baseline_resolver=None):
         verify()
         joint=rate_selected(selected)
         after=p.before
-        if any(file_hash(p)!=v for p,v in replay_hashes.items()) or file_hash(a.db)!=dbhash or file_hash(a.folder/"frozen.json")!=h or journal(a.folder,m,h)[1]!=jh:raise ValueError("Audit evidence changed")
+        if any(file_hash(p)!=v for p,v in replay_hashes.items()) or file_hash(a.db)!=dbhash or file_hash(a.folder/"frozen.json")!=h or journal_loader(a.folder,m,h)[1]!=jh:raise ValueError("Audit evidence changed")
     matched=[r for r in out if r["status"]=="matched_completed"]
     def metrics(arm):
         return {"n":len(matched),"mae_pp":100*mean(abs(r["predictions"][arm]["point"]-r["normalized_accuracy"]) for r in matched),
