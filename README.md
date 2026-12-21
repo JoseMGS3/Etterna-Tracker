@@ -1,8 +1,6 @@
 # Etterna-Tracker
 
-I wanted something like [Mania Hub](https://github.com/aleju03/mania-hub) for Etterna. After a session I'd look at my rating and wonder which scores actually moved it. Was it that messy 1.1x run, or the 97% I finally got at 1.0x?
-
-I built Etterna-Tracker so I could go back and check. It reads your local 4K scores and tracks both your Etterna rating and your Dan ranks for Rice and long notes (LN).
+Etterna-Tracker is a Windows app for tracking your 4K scores in Etterna. You can compare plays across rates, review replay timing, and follow your skill ratings and Dan ranks over time.
 
 [Quick start](#getting-started) · [How it works](#how-it-works) · [Dan ratings](#how-dan-works) · [Build from source](#building-from-source)
 
@@ -17,17 +15,9 @@ You'll need **Windows x64**, [WebView2](https://developer.microsoft.com/en-us/mi
 
 This is an unsigned preview. Each build stays available for 14 days.
 
-## What I use it for
-
-- **Progression** — Pick a skillset and drag across the graph to see which scores helped you gain rating over that period.
-- **Charts** — Compare your runs at different rates, or filter by MSD and skillset to find charts you haven’t played.
-- **My stats** — Go through your recent plays, check your top scores, or see how long your sessions usually last.
-- **Score details** — With a replay, you can zoom in on a tricky section and see if one hand was hitting early.
-- **Clears** — See your course clears and near misses, then open the score behind each one.
-
 ## How it works
 
-Tracker reads the files Etterna already saves on your PC. It keeps its own databases in `%LOCALAPPDATA%\Etterna-Tracker\data` and leaves your game files alone.
+Tracker reads your local profile, charts, and replays without modifying them. It stores its own data in `%LOCALAPPDATA%\Etterna-Tracker\data`.
 
 ```mermaid
 flowchart LR
@@ -50,15 +40,9 @@ flowchart LR
 
 Once Etterna saves your scores, click **Reload** or turn on **Automatic updates**. Tracker reuses previous results when it can. If an update fails, you can still browse your last successful import.
 
-### Why does my rating look different on the graph?
-
-**My stats** shows the rating Etterna saved in your profile. For **Progression**, Tracker goes through your saved scores in date order and estimates your rating at the end of each day. Deleted or undated scores can leave gaps.
-
-Play a chart twice at 1.0x and its **MSD** (chart difficulty) stays the same. Your **SSR** (the rating for that play) can change with each attempt.
-
 ## How Dan works
 
-For Dan, I use the chart difficulty at the rate you played and the accuracy from a replay simulation. That's why the accuracy you see under **Dan Simulation** can differ from your Wife score in Etterna.
+Dan credit depends on chart difficulty at the rate played and accuracy in the replay simulation. The simulation uses different judgment rules, so its accuracy can differ from your Wife score in Etterna.
 
 ```mermaid
 flowchart TD
@@ -78,9 +62,7 @@ flowchart TD
     best --> ln
 ```
 
-**What if I play the same chart at five different rates?**
-
-All five scores stay in your history. Only the one with the highest Dan credit counts for that chart family on each side. A cleaner run at a lower rate can beat a faster one.
+If you play the same chart at several rates, all attempts stay in your history. Only the highest credit per chart family counts toward each rank.
 
 <details>
 <summary>How many clears do I need?</summary>
@@ -103,25 +85,32 @@ A verified course clear can raise your current Dan. The graph only uses ordinary
 | A play has no Dan rating | Check **My stats → Unrated**. Tracker may be missing the replay or unable to match the chart. |
 | An import failed | Go to **Settings → Diagnostics & recovery** and click **Check data**, then **Retry import**. |
 
-If you're still stuck, [open an issue](https://github.com/JoseMGS3/Etterna-Tracker/issues) and tell me what you were doing when it happened. You can attach the report from **Export diagnosis**. Please keep your profile and replays private.
+To [report a bug](https://github.com/JoseMGS3/Etterna-Tracker/issues), include the steps to reproduce it. You can attach the report from **Export diagnosis**. Keep your profile and replays private.
 
 </details>
 
 ## Building from source
 
-<details>
-<summary>Windows setup and dependencies</summary>
-
-The desktop app uses React and TypeScript inside Tauri 2. Python handles imports and SQLite queries. Rust runs the Dan and SSR engines, and Node.js runs the replay and reference scripts.
-
-Install Git, Python 3.13, Node.js 22 with npm, stable Rust with Cargo, MSVC C++ Build Tools, and WebView2. From the repository root on `release/public-r38`, run these commands in PowerShell.
+From the root of `release/public-r38`, run this command in PowerShell on Windows x64 with [WinGet](https://github.com/microsoft/winget-cli) available.
 
 ```powershell
-python scripts/prepare_desktop_engines.py
-python scripts/desktop_dev.py
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\setup_windows.ps1
 ```
 
-The first command fetches the pinned Mania Hub reference and builds both engines. The second installs missing frontend dependencies and opens the app. Install Pillow if you want chart artwork in development.
+The [setup script](scripts/setup_windows.ps1) installs missing tools and adds the C++ workload to Visual Studio 2022 Build Tools if needed. It creates a Python virtual environment in `.venv`, installs Pillow and the frontend dependencies, and builds the Dan and SSR engines. Windows may ask for administrator approval or a restart. If you restart, run the same command again.
+
+Open a new PowerShell window in the same folder to launch the development build.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\desktop_dev.py
+```
+
+<details>
+<summary>Build dependencies and project files</summary>
+
+- **Windows** — Git, Visual Studio C++ Build Tools, Windows SDK, and WebView2.
+- **Desktop** — Rust with Cargo, Tauri 2, Node.js 22.12+ with npm, React, and TypeScript.
+- **Data and scoring** — Python 3.13, SQLite, Pillow, and the pinned Mania Hub reference.
 
 [Build workflow](.github/workflows/portable-candidate.yml) · [Packaging notes](docs/public-r38.md) · [Importer](docs/phase-1.md) · [SSR calculations](docs/phase-2.md)
 
@@ -129,6 +118,6 @@ The first command fetches the pinned Mania Hub reference and builds both engines
 
 ## Credits and license
 
-Thanks to [aleju03](https://github.com/aleju03) for [Mania Hub](https://github.com/aleju03/mania-hub). I adapted parts of the interface and the Dan calculations from that project.
+The interface and Dan calculations are based in part on [Mania Hub](https://github.com/aleju03/mania-hub) by [aleju03](https://github.com/aleju03).
 
 Etterna-Tracker is an independent project by [JoseMGS3](https://github.com/JoseMGS3) under the [MIT License](LICENSE). See the [frontend credits](frontend/THIRD_PARTY_NOTICES.md) and `runtime/notices` for third-party licenses.
