@@ -135,6 +135,15 @@ def search(a,db,root,config,engine,sha,grids,prepared,scores,path,proof,native,h
             rows.append(row)
             if i%24==0 or i==len(candidates):print("R32B detailed",i,"/",len(candidates),flush=True)
     q=queue(rows);meta=r30.library_index(db);lookup={(r["chart_key"],rate_key(r["rate"])):r for r in rows}
+    # Optional desktop preview. Save the verified anchors for each admissible
+    # rate so replacements never inherit another chart's geometry.
+    if getattr(a, "preview_pool", None) is not None:
+        for r in rows:
+            if not r["admitted"]:continue
+            item,v,heads,anchor=geometry[(r["chart_key"],rate_key(r["rate"]))]
+            a.preview_pool.append({"chart_id":r["chart_id"],"rate":r["rate"],"item":list(item),"geometry":v,
+                "heads":heads,"anchor_sha256":anchor,"library_metadata":{k:meta[r["chart_id"]].get(k)
+                for k in ("title","pack","difficulty","description","variant_key","chart_key","chart_id")}})
     entries=[]
     for i,c in enumerate(q,1):
         k=(c["chart_key"],rate_key(c["rate"]));r=lookup[k];item,v,heads,anchor=geometry[k]

@@ -113,3 +113,7 @@ export const getRecommendations=(args:RecommendationOptions)=>invoke<Recommendat
 export type HealthReport={schema:string;ok:boolean;checks:{code:string;status:"ok"|"warning"|"error"}[];counts:Record<string,number>;elapsed_ms:number};
 export const snapshotHealth=()=>invoke<HealthReport>("desktop_query",{command:"health",args:{}});
 export const exportHealth=()=>invoke<{report:HealthReport;path:string}>("desktop_query",{command:"export_health",args:{}});
+
+export function sessionRequest<T>(args:object={}) {
+  return invoke<T>("desktop_runtime", {command:"r33_session", args});
+}

@@ -411,13 +411,18 @@ class Controller:
     def __init__(self,db,*,start_thread=True,first_run=False):
         self.first_run=first_run
         self.db=Path(db);self.stop=threading.Event();self.guard=threading.RLock()
-        self.child=None;self.library_child=None;self.last_token=None;self.stable=0;self.attempted=None;self.initial=True
+        self.session_child=None;self.child=None;self.library_child=None;self.last_token=None;self.stable=0;self.attempted=None;self.initial=True
         self.retry_at=0.;self.monitor={"state":"starting","detail":"Waiting for stable profile"}
         self.thread=threading.Thread(target=self.watch,daemon=True)
         if start_thread:self.thread.start()
     def note(self,state,detail,**extra):
         self.monitor={"state":state,"detail":detail,"checked_at":now(),**extra}
-    def busy(self):return bool(self.child and self.child.poll() is None) or bool(self.library_child and self.library_child.poll() is None) or is_busy(self.db)
+    def session_busy(self):
+        if bundle_root():return False
+        from .desktop_sessions import running
+        return bool(self.session_child and self.session_child.poll() is None) or running(self.db)
+
+    def busy(self):return self.session_busy() or bool(self.child and self.child.poll() is None) or bool(self.library_child and self.library_child.poll() is None) or is_busy(self.db)
     def start(self,trigger):
         with self.guard:
             if self.busy():return {"accepted":False,"reason":"Update already running"}
@@ -446,6 +451,9 @@ class Controller:
         return True
     def tick(self):
         with self.guard:
+            if self.session_busy():
+                self.note("session","Experimental session job in progress")
+                return
             c=settings(self.db);token=profile_token(c)
             from .desktop_library_analysis import status as library_status,RUNNING
             if library_status(self.db).get("state") in RUNNING:
@@ -530,6 +538,9 @@ class Controller:
         if not isinstance(action,str) or action=="r33_session" or action.startswith(("native_mina_","native_rating_")):
             raise ValueError("Unavailable in the public edition")
         with self.guard:
+            if action=="r33_session":
+                from .desktop_sessions import dispatch
+                return dispatch(self,args)
             if action=="status":
                 from .desktop_library_analysis import status as library_status,RUNNING
                 library=library_status(self.db)
