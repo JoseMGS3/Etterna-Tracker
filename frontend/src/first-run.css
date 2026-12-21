@@ -1,0 +1,15 @@
+main.first-run{max-width:760px;width:94%;margin:5vh auto;padding:24px;overflow-wrap:anywhere}
+.first-run .welcome-brand{letter-spacing:.16em;color:var(--accent-light);font-weight:700;font-size:12px}
+.first-run h1{margin:10px 0;font-size:30px}
+.first-run p,.first-run small{color:var(--muted);line-height:1.55}
+.first-run fieldset{min-width:0;border-radius:12px;background:var(--b5);border:1px solid var(--b3);margin:22px 0;padding:18px}
+.first-run legend{font-weight:650;padding:0 7px}
+.first-run input:not([type=radio]){display:block;width:100%;box-sizing:border-box;margin-top:8px;padding:10px}
+.first-run .installations{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}
+.first-run button{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.first-run button[aria-pressed=true]{border-color:var(--accent-light)}
+.first-run .profile-choice{display:flex;align-items:center;gap:12px;padding:12px;background:var(--b4);border-radius:8px;cursor:pointer;margin:6px 0}
+.first-run .profile-choice span{min-width:0}
+.first-run small{display:block}
+.first-run .import-now{background:var(--accent-light);color:var(--accent-ink);font-weight:700}
+.first-run p[role=alert]{color:#ffb4b4}

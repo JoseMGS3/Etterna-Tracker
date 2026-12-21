@@ -1,7 +1,7 @@
 // 4K Rice tile assignment; execute the pinned upstream functions, not a
 // reimplementation of their bucketing model. MIT upstream:
 // https://github.com/aleju03/mania-hub/blob/ed96e5341fa5d73d13dbccbb2556c1aedee14a68/LICENSE
-import {execFileSync} from "node:child_process";
+import {referenceSource} from "./reference-source.mjs";
 import {stripTypeScriptTypes} from "node:module";
 import assert from "node:assert/strict";
 
@@ -76,8 +76,7 @@ function checkedValues(v) {
 
 export async function loadRiceTiles(root) {
   const src=slices.map(([path,ranges])=>{
-    const lines=execFileSync("git",["-C",root,"show",REV+":"+path],
-      {encoding:"utf8",maxBuffer:4*1024*1024}).split(/\r?\n/);
+    const lines=referenceSource(root,REV,path).split(/\r?\n/);
     return ranges.map(([a,b])=>lines.slice(a-1,b).join("\n")).join("\n");
   }).join("\n")+adapter;
   const upstream=await import("data:text/javascript;base64,"+

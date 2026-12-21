@@ -29,7 +29,8 @@ def inventory(m):
 
 def identity(s):
     return {"score_key":s.score_key,"chart_key":s.chart_key,"rate":rate_key(s.rate),
-            "date_time":s.date_time,"wife":s.wife_score,"normalized":s.ssr_norm_percent,"grade":s.grade}
+            "date_time":s.date_time,"wife":s.wife_score,"normalized":s.ssr_norm_percent,"grade":s.grade,
+            "calc_version":s.calc_version,"valid":s.valid,"no_cc":s.no_chord_cohesion,"ssrs":s.stored_ssrs,"modifiers":s.modifiers}
 
 def snapshot(new):
     return sorted((identity(s) for s in new),key=lambda v:v["score_key"])
@@ -133,6 +134,13 @@ def audit(a):
         attempt_gain_evaluable=len(evaluable),completion_metrics={"n":len(started),"observed":mean(r["outcome"]=="completed" for r in started) if started else None,
             "brier":{k:mean((r["queue"]["completion"][k]-(r["outcome"]=="completed"))**2 for r in started) if started else None for k in ("global_scenario","local_scenario")}},
         session_notes="A unique saved score within the session window is inferred completed/failed; no independent proof of first attempt or order. Unsaved attempts require manual notes. Unknown, conflicting and multiple-score cases excluded from completion/gain metrics. No per-map start timestamps fabricated or persisted.")
+    result["strategy_outcomes"]={}
+    for arm in ARMS:
+        rs=[r for r in result["rows"] if r["queue"]["strategy"]==arm]
+        es=[r for r in evaluable if r["queue"]["strategy"]==arm]
+        result["strategy_outcomes"][arm]={"n":len(rs),"outcomes":dict(Counter(r["outcome"] for r in rs)),
+            "gain_evaluable":len(es),"mean_observed_marginal_gain":mean(r.get("actual_marginal_gain",{"Overall":0.})["Overall"] for r in es) if es else None}
+    result["saved_score_order"]=[r["index"] for r in sorted((r for r in result["rows"] if r["session_evidence"]["source"]=="unique_saved_score" and r.get("date_time")),key=lambda r:(timestamp(r["date_time"]),r["index"]))]
     result["ledger_sha256"]=r31.ledger_append(a.ledger,{"id":"r32b:"+h+":"+jh,"kind":"session_attempts","manifest_sha256":h,"journal_sha256":jh,
             "rows":[{k:r[k] for k in ("index","queue","outcome","status","session_evidence")} for r in result["rows"]]})
     return result

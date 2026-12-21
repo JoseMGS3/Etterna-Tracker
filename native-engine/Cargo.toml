@@ -1,0 +1,11 @@
+[package]
+name = "etterna-native-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# Pin the audited wrapper, including its minacalc-sys path dependency.
+minacalc-rs = { git = "https://github.com/Glubus/minacalc-rs", rev = "99a9d6a2995e57f9e134b2175aecc337fbb80efd" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -1,0 +1,57 @@
+name: Public Windows x64 portable (R38)
+on:
+  workflow_dispatch:
+  push:
+    branches: [release/public-r38]
+permissions:
+  contents: read
+concurrency:
+  group: public-portable-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: aleju03/mania-hub
+          ref: ed96e5341fa5d73d13dbccbb2556c1aedee14a68
+          path: reference-mania-hub
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.13'
+          architecture: x64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.2'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Validate public boundaries and first run
+        shell: pwsh
+        run: |
+          foreach ($test in @("test_desktop_runtime.py", "test_public_r34.py", "test_first_run_r35.py", "test_public_r37.py", "test_public_r38.py", "test_bundled_runtime.py")) {
+            python -B -m unittest discover -s tests -p $test -v
+            if ($LASTEXITCODE -ne 0) { throw "Failed: $test" }
+          }
+      - run: cargo test --release --manifest-path dan-engine/Cargo.toml
+      - run: cargo build --release --locked --manifest-path dan-engine/Cargo.toml
+      - run: cargo test --release --manifest-path engine/Cargo.toml
+      - run: cargo build --release --locked --manifest-path engine/Cargo.toml
+      - run: python scripts/build-theoretical-rate-engine.py --upstream reference-mania-hub --output "$env:RUNNER_TEMP/etterna-dan-theoretical.exe"
+      - run: python frontend/tools/icon.py
+      - run: npm install --no-audit --no-fund
+        working-directory: frontend
+      - run: npm run tauri -- build --no-bundle
+        working-directory: frontend
+      - run: python scripts/build_portable.py --output distribution/portable --desktop frontend/src-tauri/target/release/etterna-tracker-desktop.exe --dan dan-engine/target/release/etterna-dan-engine.exe --ssr engine/target/release/etterna-ssr-engine.exe --upstream reference-mania-hub --theory "$env:RUNNER_TEMP/etterna-dan-theoretical.exe"
+      - run: python scripts/smoke_portable.py distribution/portable --public
+      - name: Verify portable package for download
+        run: python scripts/public_portable.py distribution/portable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Etterna-Tracker-R38-windows-x64
+          path: distribution/portable/
+          if-no-files-found: error
+          retention-days: 14

@@ -2,7 +2,7 @@
 // verified local clear evidence. No imitation of the upstream aggregation.
 // The adapters substitute Etterna ChartKeys and pre-validated tiles for
 // osu beatmap ids/SSR/catalog data. Numeric parity, not osu ingestion parity.
-import {execFileSync} from "node:child_process";
+import {referenceSource} from "./reference-source.mjs";
 import {stripTypeScriptTypes} from "node:module";
 import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
@@ -31,8 +31,7 @@ export {danFromClears};
 `;
 export async function loadReference(root) {
   const src=slices.map(([path,ranges])=>{
-    const lines=execFileSync("git",["-C",root,"show",REV+":"+path],
-      {encoding:"utf8",maxBuffer:4*1024*1024}).split(/\r?\n/);
+    const lines=referenceSource(root,REV,path).split(/\r?\n/);
     return ranges.map(([a,b])=>lines.slice(a-1,b).join("\n")).join("\n");
   }).join("\n")+adapter;
   return import("data:text/javascript;base64,"+Buffer.from(stripTypeScriptTypes(src,{mode:"strip"})).toString("base64"));

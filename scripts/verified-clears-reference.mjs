@@ -2,6 +2,7 @@
 // code, not against a second reimplementation. No registry/geometry claims
 // for private catalog entries.
 import {execFileSync} from "node:child_process";
+import {referenceSource} from "./reference-source.mjs";
 import {stripTypeScriptTypes} from "node:module";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -9,7 +10,7 @@ const rev="ed96e5341fa5d73d13dbccbb2556c1aedee14a68";
 const root=process.argv[2];
 if(!root)throw Error("Usage: node scripts/verified-clears-reference.mjs <upstream checkout>");
 function lines(path,a,b){
-  return execFileSync("git",["-C",root,"show",rev+":"+path],{encoding:"utf8"}).split(/\r?\n/).slice(a-1,b).join("\n");
+  return referenceSource(root,rev,path).split(/\r?\n/).slice(a-1,b).join("\n");
 }
 const source=lines("algorithms/player/dan-credit.ts",3,168)+"\n"+
  lines("algorithms/player/dan-courses.ts",7,365)+"\n"+
@@ -25,7 +26,7 @@ const registered=catalog.entries.filter(e=>e.registration==="upstream_registry")
 assert.deepEqual(registered.map(e=>[e.beatmap_id,e.side,e.level,e.name,e.added??null]),
  ref.listDanCourses().filter(e=>e.keyCount===4).map(e=>[e.beatmapId,e.side,e.level,e.courseName,e.added??null]));
 const python=process.env.PYTHON||"python";
-const fixtures=JSON.parse(execFileSync(python,["-c",`
+const fixtures=JSON.parse(execFileSync(python,["-B","-c",`
 import json
 from tracker.verified_clears import credit
 cases=[]
