@@ -7,7 +7,7 @@ away from the runtime directory.
 
 ## CI
 
-The existing portable-candidate workflow runs on push to release/public-r38.
+The existing portable-candidate workflow runs on push to main.
 Go to Actions > Public Windows x64 portable (R38) > successful run >
 Artifacts > Etterna-Tracker-R38-windows-x64. Extract the archive and open
 START-HERE.txt, then Etterna-Tracker.exe. Artifacts expire after 14 days.

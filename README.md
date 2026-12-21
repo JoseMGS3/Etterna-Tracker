@@ -120,7 +120,7 @@ To [report a bug](https://github.com/JoseMGS3/Etterna-Tracker/issues), include t
 
 ## Building from source
 
-From the root of `release/public-r38`, run this command in PowerShell on Windows x64 with [WinGet](https://github.com/microsoft/winget-cli) available.
+From the root of the repository, run this command in PowerShell on Windows x64 with [WinGet](https://github.com/microsoft/winget-cli) available.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\setup_windows.ps1

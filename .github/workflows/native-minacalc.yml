@@ -1,7 +1,7 @@
 name: Phase 6O native MinaCalc candidate
 on:
   push:
-    branches: [feat/desktop-ui]
+    branches: [main, dev]
     paths: ['native-engine/**', 'scripts/native_mina_*.py', 'scripts/native_mina_export.lua', 'tests/test_native_mina_*.py', '.github/workflows/native-minacalc.yml']
   pull_request:
     paths: ['native-engine/**', 'scripts/native_mina_*.py', 'scripts/native_mina_export.lua', 'tests/test_native_mina_*.py', '.github/workflows/native-minacalc.yml']

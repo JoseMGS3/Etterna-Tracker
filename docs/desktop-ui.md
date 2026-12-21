@@ -119,8 +119,8 @@ copies are made.
 From the repository root:
 
     git fetch origin
-    git switch feat/desktop-ui
-    git pull --ff-only origin feat/desktop-ui
+    git switch dev
+    git pull --ff-only origin dev
     python scripts/desktop_dev.py --prepare-only
     python scripts/desktop_dev.py
 

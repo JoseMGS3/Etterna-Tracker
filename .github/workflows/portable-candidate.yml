@@ -2,7 +2,7 @@ name: Public Windows x64 portable (R38)
 on:
   workflow_dispatch:
   push:
-    branches: [release/public-r38]
+    branches: [main]
 permissions:
   contents: read
 concurrency:
