@@ -40,6 +40,10 @@ def prepare_request(timeline, notes, od, clock, *, chart_category, profile_modif
         raise ValueError("theoretical rate flag requires out-of-interval rate")
     if not math.isfinite(od) or not 0 <= od <= 10:
         raise ValueError("invalid OD")
+    from .replay_transform import mirror_enabled, blocked_transforms
+    if blocked_transforms(profile_modifiers, header.modifiers):
+        raise ValueError("invalid score modifier")
+    mirror_enabled(profile_modifiers, header.modifiers)
     if invalid_score_modifiers(profile_modifiers, header.modifiers):
         raise ValueError("invalid score modifier")
     residual = clock.get("global_corrected_max_abs_ms")

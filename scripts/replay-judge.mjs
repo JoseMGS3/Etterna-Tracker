@@ -19,7 +19,8 @@ const upstream = await import("data:text/javascript;base64," +
   Buffer.from(stripTypeScriptTypes(src, {mode:"strip"})).toString("base64"));
 const { getManiaReplayRuleset, getManiaReplayHitWindows, buildReplaySegments,
   simulateManiaReplayJudgements, calculateReplayAccuracy } = upstream;
-const blocked = new Set(["left", "right", "noholds", "failimmediatecontinue"]);
+const blocked = new Set("left right noholds failimmediatecontinue shuffle supershuffle softshuffle backwards leftright rightleft little wide big quick bmrize skippy echo stomp planted floored twister nohands noquads nojumps nostretch norolls nomines mines attackmines holdrolls holdstorolls nolifts nofakes invert".split(" "));
+const modifierTokens = mods => mods.split(",").map(m => m.trim().toLowerCase().replace(/^100%\s+/, ""));
 
 function finite(v) {
   if (!Number.isFinite(v)) throw Error("nonfinite number");
@@ -42,8 +43,10 @@ function judge(r) {
       (r.profile_modifiers != null && typeof r.profile_modifiers !== "string"))
     throw Error("missing or malformed modifier evidence");
   for (const mods of [r.header_modifiers, r.profile_modifiers ?? ""])
-    if (mods.split(",").some(m => blocked.has(m.trim().toLowerCase())))
+    if (modifierTokens(mods).some(m => blocked.has(m)))
       throw Error("invalid score modifier");
+  if (modifierTokens(r.header_modifiers).includes("mirror") !== modifierTokens(r.profile_modifiers ?? "").includes("mirror"))
+    throw Error("Mirror modifier differs between profile and replay");
 
   if (!Array.isArray(r.notes) || !r.notes.length || !Array.isArray(r.events) || !r.events.length)
     throw Error("missing chart notes or input events");
@@ -180,7 +183,7 @@ if (process.argv.includes("--self-test")) {
   assert.deepEqual(judge(broken).counts,[0,1,0,0,0,1,0]);
   assert.ok(Math.abs(calculateReplayAccuracy([0,2762,2746,1712,633,142,182],
     "stable-scorev2")-83.360966)<1e-6);
-  assert.deepEqual(judge({...base,header_modifiers:"NoMines",profile_modifiers:"nomines"}),judge(base));
+  assert.throws(()=>judge({...base,header_modifiers:"NoMines",profile_modifiers:"nomines"}),/invalid score modifier/);
   assert.throws(()=>judge({...base,header_modifiers:"NoMines, Left"}),/invalid score modifier/);
   assert.throws(()=>judge({...base,events:[event(0,true,1000)]}),/unreleased/);
   assert.throws(()=>judge({...base,events:[event(0,true,1000),event(0,true,1001)]}),/duplicate/);

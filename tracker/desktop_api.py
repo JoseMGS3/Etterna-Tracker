@@ -142,6 +142,37 @@ def native_summary(profile):
     if overall is not None:ratings["Overall"]=overall
     return {"name":general.findtext("DisplayName") or general.findtext("LastUsedHighScoreName") or "Local player","ratings":ratings}
 
+def display_simulations(trial, side_counts, *, verified):
+    """Presentation-only full simulations; never feed these into Dan credit,
+    side eligibility, insights, or ranking queries."""
+    out={}
+    status=trial.get("status")
+    if verified and status=="simulated":
+        for side,counts in side_counts.items():
+            out[side]={"counts":counts,"od":trial["od"],"scope":"verified"}
+    if status not in ("simulated","diagnostic_simulated"):
+        return out
+    if not verified and status!="diagnostic_simulated" and trial.get("credit_eligible") is not False:
+        return out
+    sim=trial.get("simulation")
+    cat=trial.get("chart_category")
+    side="rc" if cat=="rice" else "ln" if cat in ("ln","hybrid") else None
+    if not side or side in out:return out
+    try:
+        od=finite(trial.get("od"))
+        if od is None or not 0<=od<=10:return out
+        accuracy_for(sim,trial,side)
+        counts=judgment_counts(sim)
+        if counts is None:return out
+    except (ValueError,TypeError,KeyError,ArithmeticError):
+        return out
+    # Hybrid's base ScoreV2 simulation is not evidence of secondary LN
+    # eligibility. Its display slot describes the judgment mode only.
+    out[side]={"counts":counts,"od":od,
+               "scope":"simulation_only" if verified else "diagnostic"}
+    return out
+
+
 def make_rows(scores,report,aggregation,root,native,*,resolver=None):
     resolver=resolver if resolver is not None else LibraryResolver(root)
     candidates=defaultdict(dict)
@@ -152,11 +183,12 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
         p=score.to_dict();key=p["score_key"];r=report["scores"][key]
         if p["chart_key"]!=r.get("chart_key") or p["rate"]!=r.get("rate"):raise ValueError("Profile/report identity differs")
         if r["status"]=="ignored_non_4k":continue
-        trial=r;sides=set();dan_tiles=[];side_labels={};primary_counts=None;side_details={};side_counts={};verified_category=None
+        trial=r;verified=False;sides=set();dan_tiles=[];side_labels={};primary_counts=None;side_details={};side_counts={};verified_category=None
         try:
             t=select_trial(r);validate_trial(t)
             verified_category=t.get("chart_category")
-            targets,_=side_targets(t);trial=t
+            trial=t;verified=True
+            targets,_=side_targets(t)
             for side,item in targets:
                 try:
                     if not item.get("unavailable"):
@@ -181,6 +213,11 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
         normalized=j4_accuracy(p)
         audit=aggregation['score_audit'][key]
         reasons=rejection_details(r,audit) if not sides else []
+        simulation_display=display_simulations(trial,side_counts,verified=verified) if r["status"]!="simulated_ambiguous_variant" else {}
+        simulation_reasons=(rejection_details(r,audit)
+                            if not credits or not simulation_display or audit.get("rejections")
+                            or any(x["scope"]!="verified" for x in simulation_display.values())
+                            else [])
         # All fields used by metadata_for, including source identity, are
         # in this key. Do not share a result across distinct variants.
         mk=tuple(trial.get(k) for k in ("chart_key","file_sha256","chart_name","description"))
@@ -223,6 +260,8 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
         data.update(library_id=library_id,art_id=library_id or art_ids[ck],
                     max_combo=p.get("max_combo"),played_seconds=p.get("played_seconds"),
                     judgments=primary_counts,side_judgments=side_counts,dan_detail=side_details,
+                    display_simulations=simulation_display,simulation_reasons=simulation_reasons,
+                    geometry_transform=trial.get("geometry_transform"),
                     native_judgments=native_judgment_summary(score),
                     category=verified_category,
                     note_count=trial.get("note_count") if sides else None,holds=trial.get("source_holds") if sides else None)

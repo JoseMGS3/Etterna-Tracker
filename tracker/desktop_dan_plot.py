@@ -15,7 +15,7 @@ from .replay_geometry import full_geometry,validate_full_markers
 from .replay_clock import clock_residuals
 from .replay_events import load_input_timeline,canonicalize_cross_lane_order
 from .replay_judge import prepare_request,UPSTREAM_REV
-from .replay_rice_pilot import geometry_modifiers
+from .replay_transform import mirror_enabled, mirrored_geometry
 from .__main__ import replay_paths
 from .incremental_store import file_hash
 from .bundled_runtime import node_binary,child_flags
@@ -86,9 +86,19 @@ def release_evidence(request,trace):
 
 def detail(root,play,side,upstream):
     if side not in ("rc","ln"):raise ValueError("Invalid Dan side")
+    display=(play.get("display_simulations") or {}).get(side)
     expected=(play.get("side_judgments") or {}).get(side)
-    if not expected or play.get("status")!="simulated" or not play.get("variant_key"):
-        raise ValueError("No unambiguous published simulation for this side")
+    od=play.get("od")
+    scope="verified"
+    if not expected and isinstance(display,dict):
+        scope=display.get("scope")
+        if scope not in ("simulation_only","diagnostic"):
+            raise ValueError("Unknown simulation display scope")
+        expected=display.get("counts")
+        od=display.get("od")
+    allowed=("diagnostic_simulated","simulated") if scope=="diagnostic" else ("simulated",)
+    if not expected or play.get("status") not in allowed or not play.get("variant_key"):
+        raise ValueError("No unambiguous published simulation source for this side")
     if not root or not upstream:raise ValueError("Configure the native installation and Mania Hub reference")
     root=Path(root).resolve()
     matches=[]
@@ -109,10 +119,16 @@ def detail(root,play,side,upstream):
     score=SimpleNamespace(score_key=play["score_key"],chart_key=play["chart_key"],rate=play["rate"])
     timeline=load_input_timeline(path,score,compressed=bool(paths.get("InputDataCompressed")))
     timeline=canonicalize_cross_lane_order(timeline)
-    if geometry_modifiers(play.get("modifiers"),timeline.header.modifiers):raise ValueError("Geometry-changing modifier unsupported")
+    mirror=mirror_enabled(play.get("modifiers"),timeline.header.modifiers)
+    if mirror:
+        if play.get("geometry_transform")!="mirror_4k_v1":
+            raise ValueError("Mirror simulation has no verified transform evidence")
+        geometry=mirrored_geometry(geometry)
+    elif play.get("geometry_transform"):
+        raise ValueError("Published geometry transform differs")
     validate_full_markers(timeline,geometry)
     clock=clock_residuals(timeline,geometry.anchors,mine_rows=geometry.mines,lift_rows=geometry.lifts)
-    request=prepare_request(timeline,geometry.notes,play["od"],clock,chart_category="rice" if side=="rc" else "ln",profile_modifiers=play.get("modifiers"))
+    request=prepare_request(timeline,geometry.notes,od,clock,chart_category="rice" if side=="rc" else "ln",profile_modifiers=play.get("modifiers"))
     # Use a distinct trace worker; the normal scoring worker and its caches
     # are not modified. Comparison is against the currently published side.
     run=subprocess.run([node_binary(),str(SCRIPT),str(upstream)],input=json.dumps(request,allow_nan=False),
@@ -125,4 +141,4 @@ def detail(root,play,side,upstream):
         n=geometry.notes[e["index"]]
         events.append({**e,"lane":n[0],"start_ms":n[1],"end_ms":n[2]})
     events.sort(key=lambda e:(e["note_time"],e["lane"],e["index"]))
-    return {**trace,"events":events,"side":side,"od":play["od"],"rate":play["rate"],"complete":True}
+    return {**trace,"events":events,"side":side,"od":od,"rate":play["rate"],"complete":True,"scope":scope}

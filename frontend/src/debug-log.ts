@@ -25,7 +25,7 @@ type Obj=Record<string,unknown>;
 function obj(x:unknown):Obj{return x&&typeof x==="object"&&!Array.isArray(x)?x as Obj:{}}
 function pick(x:unknown,keys:string[]){const o=obj(x);return Object.fromEntries(keys.filter(k=>k in o).map(k=>[k,o[k]]))}
 export function scoreDebug(x:unknown){
- return pick(x,["title","chart_key","score_key","variant_key","library_id","rate","date_time","status","reason","category","od","note_count","holds","modifiers","judge_scale","ssr_calc_version","ssr","ssrs","msd","dominant","wife","wife_original","accuracy_v1","accuracy_v2","raw_dan","rc","ln","dan_tiles","dan_sides","selected_sides","side_judgments","dan_detail","dan_audit","unrated_reasons"]);
+ return pick(x,["title","chart_key","score_key","variant_key","library_id","rate","date_time","status","reason","category","od","note_count","holds","modifiers","judge_scale","ssr_calc_version","ssr","ssrs","msd","dominant","wife","wife_original","accuracy_v1","accuracy_v2","raw_dan","rc","ln","dan_tiles","dan_sides","selected_sides","side_judgments","display_simulations","simulation_reasons","geometry_transform","dan_detail","dan_audit","unrated_reasons"]);
 }
 export function formatDebugEntry(entry:DebugEntry){
  const line=entry.time+" ["+entry.level.toUpperCase()+"] "+entry.label+" "+JSON.stringify(entry.data);
