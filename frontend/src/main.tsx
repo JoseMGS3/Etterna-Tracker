@@ -5,7 +5,7 @@ import {getProfile,getPlays,getScore,skills,runtimeStatus,updateProfile,setQuery
 import type {RuntimeStatus,NativeRatingShadow} from "./api";
 import {FirstRun} from "./first-run";
 import {SettingsPage,UpdateStrip} from "./settings";
-import type {Profile,Play,Page,Tab,Sort,Skill,Side,Chart} from "./api";
+import type {Profile,Play,Page,Tab,Sort,Skill,Side,Chart,SimulationStatus} from "./api";
 import {ChartArt,ArtPreferences} from "./chart-art";
 import {ChartDetail} from "./chart-detail";
 import type {DetailContext,DetailTab} from "./chart-detail";
@@ -25,6 +25,7 @@ import type {PlayFilters} from "./list-filters";
 import "./styles.css";
 
 const tabs: Array<[Tab,string]>=[["tracked","Tracked"],["top","Top plays"],["rated","Rated plays"],["dan","Dan plays"],["unrated","Unrated"]];
+const simulationStatuses: [SimulationStatus,string][]=[["all","All simulation statuses"],["simulated","Simulated"],["diagnostic_simulated","Diagnostic simulated"],["pending","Pending"],["diagnostic_pending","Diagnostic pending"],["invalid","Invalid"],["failed","Failed"],["unavailable_chart","Chart unavailable"],["simulated_ambiguous_variant","Ambiguous source"]];
 const sortLabels:Record<Sort,string>={date:"Date",msd:"MSD",dan:"Contributed Dan",wife:"Wife accuracy (J4)",ssr:"SSR"};
 const colors=["#8f6bd8","#6f87d8","#b06bc0","#ad6b5d","#c66f84","#c59a5c","#83a86f"];
 const fmt=(n:number|null|undefined,d=2)=>n==null?"—":n.toFixed(d);
@@ -64,7 +65,7 @@ function ScoreRow({play,tab,skill,side,sort,onOpen}:{play:Play;tab:Tab;skill:Ski
     <ChartArt id={play.art_id??play.library_id} size="small" className="chart-icon"/>
     <div className="song-info"><b title={play.title}>{play.title}</b>
       <span>{[play.artist,play.charter&&"by "+play.charter,play.difficulty].filter(Boolean).join(" · ")||play.pack||(debug?play.chart_key:"Unknown chart")}</span>
-      <small>{play.date_time??"Unknown date"} · <RateBadge rate={play.rate}/>{debug&&<> · {play.status.replaceAll("_"," ")}</>}</small>
+      <small>{play.date_time??"Unknown date"} · <RateBadge rate={play.rate}/>{(debug||((tab==="tracked"||tab==="unrated")&&play.status!=="simulated"))&&<> · {simulationStatuses.find(([id])=>id===play.status)?.[1]??play.status.replaceAll("_"," ")}</>}</small>
       {tab==="dan"&&<div className="dan-tags">{tiles.length?tiles.map(t=><span key={t} style={{color:danColors[t]??"inherit"}}>{t.toUpperCase()}</span>):<span>Skillset unavailable</span>}</div>}
       {tab==="unrated"&&<div className="unrated-reason" title={debug?(play.unrated_reasons??[]).join(" · "):undefined}>{debug?(play.unrated_reasons?.length?play.unrated_reasons:[play.reason??play.status]).join(" · "):playerUnratedReason(play.unrated_reasons)}</div>}
     </div>
@@ -102,6 +103,8 @@ function App(){
   async function reload(){try{const result=await updateProfile();await pollRuntime();if(!result.accepted)setRuntimeError(result.reason??"Update unavailable")}catch(e){setRuntimeError(errorText(e))}}
   const [tab,setTab]=useState<Tab>("tracked"),[filters,setFilters]=useState(()=>playFilters(readFilters(PLAY_KEY)));
   const {sort,direction,skill,side,query}=filters[tab];
+  const [simulationStatus,setSimulationStatus]=useState<SimulationStatus>("all");
+  const statusFilter=tab==="tracked"||tab==="unrated"?simulationStatus:"all";
   const [offset,setOffset]=useState(0),[page,setPage]=useState<Page|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState("");
   useEffect(()=>writeFilters(PLAY_KEY,filters),[filters]);
   function updateFilter(patch:Partial<PlayFilters>,target:Tab=tab){
@@ -114,7 +117,7 @@ function App(){
   const detailRequest=React.useRef(0);
   const [screen,setScreen]=useState<"stats"|"charts"|"recommended"|"sessions"|"progression"|"clears"|"settings">("stats"),[chart,setChart]=useState<Chart|null>(null),[detailContext,setDetailContext]=useState<DetailContext>({tab:"tracked",skill:"Overall",side:"rc"});
   useEffect(()=>{if(!publication.current)return;let active=true;setProfileError("");getProfile().then(x=>{if(active){if(x.ui_revision!==7){setProfileError("Desktop data needs preparation. Use Settings and Reload.");setProfile(null)}else setProfile(x)}},e=>{if(active)setProfileError(errorText(e))});return()=>{active=false}},[revision]);
-  useEffect(()=>{if(screen!=="stats"||!publication.current)return;const started=perfStart();let cancelFrame=()=>{};let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,limit:30,offset}).then(x=>{if(active){setPage(x);cancelFrame=afterFrame("Score list ready",started,{tab,items:x.items.length,offset})}},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id);cancelFrame()}},[screen,tab,sort,direction,skill,side,query,offset,revision]);
+  useEffect(()=>{if(screen!=="stats"||!publication.current)return;const started=perfStart();let cancelFrame=()=>{};let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,status:statusFilter,limit:30,offset}).then(x=>{if(active){setPage(x);cancelFrame=afterFrame("Score list ready",started,{tab,items:x.items.length,offset})}},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id);cancelFrame()}},[screen,tab,sort,direction,skill,side,query,statusFilter,offset,revision]);
   function changeTab(next:Tab){setTab(next);setOffset(0)}
   function selectSkill(s:Skill){changeTab("rated");updateFilter({skill:s,sort:"ssr"},"rated")}
   function browseSide(s:Side){changeTab("dan");updateFilter({side:s,sort:"dan"},"dan")}
@@ -151,6 +154,7 @@ function App(){
     <div className="layout"><section className="feed"><div className="tabs" role="tablist" aria-label="Plays">{tabs.map(([id,label])=><button key={id} role="tab" aria-selected={tab===id} className={tab===id?"active":""} onClick={()=>changeTab(id)}>{label}</button>)}</div>
     <div className="controls">
       {tab!=="top"&&<input aria-label="Search plays" value={query} maxLength={300} onChange={e=>{updateFilter({query:e.target.value})}} placeholder="Search chart, charter or artist…"/>}
+      {(tab==="tracked"||tab==="unrated")&&<select aria-label="Simulation status" value={simulationStatus} onChange={e=>{setSimulationStatus(e.target.value as SimulationStatus);setOffset(0)}}>{simulationStatuses.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>}
       {tab==="rated"&&<select aria-label="Skillset" value={skill} onChange={e=>{updateFilter({skill:e.target.value as Skill})}}>{skills.map(s=><option key={s}>{s}</option>)}</select>}
       {tab==="dan"&&<select aria-label="Dan family" value={side} onChange={e=>{updateFilter({side:e.target.value as Side})}}><option value="rc">Regular (Rice)</option><option value="ln">LN</option></select>}
       <select aria-label="Sort by" value={sort} onChange={e=>{updateFilter({sort:e.target.value as Sort})}}>{sorts[tab].map(s=><option key={s} value={s}>{sortLabels[s]}</option>)}</select>

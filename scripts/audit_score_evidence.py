@@ -5,7 +5,7 @@ from pathlib import Path
 
 from tracker.desktop_runtime import config_path,published
 
-def audit(db, key, limit=12):
+def audit(db, key, limit=12, *, simulation_display=False):
     db=Path(db).resolve(strict=True)
     config=json.loads(config_path(db).read_text(encoding="utf-8"))
     path=Path(config["last_report"])
@@ -21,6 +21,26 @@ def audit(db, key, limit=12):
             "input_sequence_diagnostic_unavailable","recorded_v2_failure","recorded_v2_tap_estimate_unavailable")
     out={k:score.get(k) for k in fields if k in score}
     out["score_key"]=key
+    if simulation_display:
+        from tracker.desktop_api import dispatch,display_simulations
+        from tracker.player_dan import select_trial,validate_trial
+        play=dispatch(db,"score",{"score_key":key})
+        out["published_display"]={k:play.get(k) for k in (
+            "status","category","od","side_judgments","display_simulations","simulation_reasons","rc","ln")}
+        out["published_display"]["has_r40_fields"]="display_simulations" in play
+        trial=score
+        verified=False
+        try:
+            trial=select_trial(score);validate_trial(trial);verified=True
+        except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
+            out["display_trial_validation_failure"]=str(exc)
+        out["base_simulation"]=(trial.get("simulation") or {})
+        out["base_simulation"]={k:out["base_simulation"].get(k) for k in (
+            "status","version","upstream_revision","accuracy_mode","chart_category","rate","od","counts",
+            "total_judgments","accuracy_percent","accuracy_v1_percent","accuracy_v2_percent")}
+        errors=[]
+        out["current_display_check"]=display_simulations(trial,{},verified=verified,diagnostics=errors)
+        out["display_check_errors"]=errors
     markers=score.get("hold_marker_associations") or []
     if markers:
         unresolved=[m for m in markers if m.get("policy") in ("unresolved","ambiguous_global_assignment","no_unique_global_assignment")]
@@ -142,9 +162,10 @@ def main():
     p.add_argument("--score-key",required=True)
     p.add_argument("--examples",type=int,default=12)
     p.add_argument("--hold-context",action="store_true",help="Inspect nearby current chart holds and native inputs for the saved marker")
+    p.add_argument("--simulation-display",action="store_true",help="Compare saved base simulation against the published display; read-only")
     a=p.parse_args()
     if a.examples<0:p.error("examples must be nonnegative")
-    result=audit(a.db,a.score_key,a.examples)
+    result=audit(a.db,a.score_key,a.examples,simulation_display=a.simulation_display)
     if a.hold_context:result["hold_context"]=hold_context(a.db,result)
     print(json.dumps(result,indent=2,ensure_ascii=True))
 if __name__=="__main__":main()

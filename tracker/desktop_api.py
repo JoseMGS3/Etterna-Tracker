@@ -142,10 +142,12 @@ def native_summary(profile):
     if overall is not None:ratings["Overall"]=overall
     return {"name":general.findtext("DisplayName") or general.findtext("LastUsedHighScoreName") or "Local player","ratings":ratings}
 
-def display_simulations(trial, side_counts, *, verified):
+def display_simulations(trial, side_counts, *, verified, diagnostics=None):
     """Presentation-only full simulations; never feed these into Dan credit,
     side eligibility, insights, or ranking queries."""
     out={}
+    def note(reason):
+        if diagnostics is not None and reason not in diagnostics:diagnostics.append(reason)
     status=trial.get("status")
     if verified and status=="simulated":
         for side,counts in side_counts.items():
@@ -153,18 +155,27 @@ def display_simulations(trial, side_counts, *, verified):
     if status not in ("simulated","diagnostic_simulated"):
         return out
     if not verified and status!="diagnostic_simulated" and trial.get("credit_eligible") is not False:
+        note("Full replay failed publication validation")
         return out
     sim=trial.get("simulation")
     cat=trial.get("chart_category")
     side="rc" if cat=="rice" else "ln" if cat in ("ln","hybrid") else None
-    if not side or side in out:return out
+    if not side:
+        note("Base simulation category unavailable")
+        return out
+    if side in out:return out
     try:
         od=finite(trial.get("od"))
-        if od is None or not 0<=od<=10:return out
+        if od is None or not 0<=od<=10:
+            note("Base simulation OD unavailable or invalid")
+            return out
         accuracy_for(sim,trial,side)
         counts=judgment_counts(sim)
-        if counts is None:return out
-    except (ValueError,TypeError,KeyError,ArithmeticError):
+        if counts is None:
+            note("Base simulation judgments do not match the reported accuracies")
+            return out
+    except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
+        note("Base simulation display: "+str(exc))
         return out
     # Hybrid's base ScoreV2 simulation is not evidence of secondary LN
     # eligibility. Its display slot describes the judgment mode only.
@@ -183,7 +194,7 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
         p=score.to_dict();key=p["score_key"];r=report["scores"][key]
         if p["chart_key"]!=r.get("chart_key") or p["rate"]!=r.get("rate"):raise ValueError("Profile/report identity differs")
         if r["status"]=="ignored_non_4k":continue
-        trial=r;verified=False;sides=set();dan_tiles=[];side_labels={};primary_counts=None;side_details={};side_counts={};verified_category=None
+        trial=r;verified=False;display_diagnostics=[];sides=set();dan_tiles=[];side_labels={};primary_counts=None;side_details={};side_counts={};verified_category=None
         try:
             t=select_trial(r);validate_trial(t)
             verified_category=t.get("chart_category")
@@ -204,7 +215,8 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
                             try:dan_tiles=tiles_for(item.get('rice_tile_evidence'),t)
                             except (ValueError,TypeError,KeyError):pass
                 except (ValueError,TypeError,KeyError,ArithmeticError):pass
-        except (ValueError,TypeError,KeyError,ArithmeticError):pass
+        except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
+            if r["status"]=="simulated":display_diagnostics.append("Publication validation: "+str(exc))
         credits=candidates[key];sides.update(credits)
         if 'rc' in credits:dan_tiles=credits['rc'].get('tiles',[])
         for side,c in credits.items():
@@ -213,11 +225,13 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
         normalized=j4_accuracy(p)
         audit=aggregation['score_audit'][key]
         reasons=rejection_details(r,audit) if not sides else []
-        simulation_display=display_simulations(trial,side_counts,verified=verified) if r["status"]!="simulated_ambiguous_variant" else {}
+        simulation_display=display_simulations(trial,side_counts,verified=verified,diagnostics=display_diagnostics) if r["status"]!="simulated_ambiguous_variant" else {}
         simulation_reasons=(rejection_details(r,audit)
                             if not credits or not simulation_display or audit.get("rejections")
                             or any(x["scope"]!="verified" for x in simulation_display.values())
                             else [])
+        if not simulation_display:
+            simulation_reasons=list(dict.fromkeys(simulation_reasons+display_diagnostics))
         # All fields used by metadata_for, including source identity, are
         # in this key. Do not share a result across distinct variants.
         mk=tuple(trial.get(k) for k in ("chart_key","file_sha256","chart_name","description"))
@@ -384,6 +398,13 @@ def query_plays(db,args):
         if sort=="dan":column=side
     if tab=="top":where.append("p."+column+" IS NOT NULL")
     if tab=="unrated":where.append("p.unrated=1")
+    status=args.get("status","all")
+    if not isinstance(status,str) or status not in ("all","simulated","diagnostic_simulated",
+            "pending","diagnostic_pending","invalid","failed","unavailable_chart","simulated_ambiguous_variant"):
+        raise ValueError("Invalid simulation status")
+    if status!="all":
+        if tab not in ("tracked","unrated"):raise ValueError("Simulation status filter requires Tracked or Unrated")
+        where.append("p.status=?");values.append(status)
     for token in search.casefold().split():where.append("instr(p.search,?)>0");values.append(token)
     col=column if "." in column else "p."+column
     base=" FROM plays p"+join+(" WHERE "+" AND ".join(where) if where else "")

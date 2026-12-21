@@ -52,7 +52,7 @@ class R40ReplayTests(unittest.TestCase):
         from tracker.replay_rice_pilot import pilot
         g=Geometry({(0,48):1.},[(0,1000,None)],set(),{}, {},0.,0.)
         with TemporaryDirectory() as tmp, ExitStack() as stack:
-            root=Path(tmp);(root/"Save").mkdir()
+            root=Path(tmp).resolve();(root/"Save").mkdir()
             def play(key,mods):
                 return dict(chart_key="X",score_key=key,rate=1.,grade="Tier01",
                             valid=True,modifiers=mods,replay_paths={"InputData":str(root/"Save"/key)})
@@ -86,6 +86,21 @@ class R40ReplayTests(unittest.TestCase):
             self.assertEqual([call.args[0]["notes"] for call in judge.judge.call_args_list],
                              [[(3,1000,None)],[(0,1000,None)]])
             self.assertEqual(g.notes,[(0,1000,None)])
+
+    def test_hybrid_base_scorev2_display_below_both_side_floors(self):
+        from tracker.player_dan import validate_trial
+        t=trial(od=5.)
+        t.update(chart_category="hybrid",source_holds=10)
+        s=dict(t["simulation"],chart_category="hybrid",accuracy_mode="stable-scorev2",
+               counts=[0,110,0,0,0,0,0],total_judgments=110,
+               accuracy_percent=100.,accuracy_v1_percent=100.,accuracy_v2_percent=100.)
+        t["simulation"]=s
+        validate_trial(t)
+        self.assertEqual(display_simulations(t,{},verified=True),
+            {"ln":{"counts":[0,110,0,0,0,0,0],"od":5.,"scope":"simulation_only"}})
+        errors=[]
+        self.assertEqual(display_simulations(dict(t,simulation={}),{},verified=True,diagnostics=errors),{})
+        self.assertIn("incompatible side-specific simulation",errors[0])
 
     def test_display_never_awards_credit(self):
         t=trial()
