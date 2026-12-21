@@ -15,7 +15,7 @@ from .profile import read_profile, _load_xml, number
 from .player_dan import aggregate, select_trial, validate_trial, side_targets, accuracy_for, tiles_for, label
 from .profile_view import read_view, compose
 from .ssr import SKILLSETS
-from .desktop_presentation import activity, avatar_data, grade_for, j4_accuracy, rejection_details
+from .desktop_presentation import activity, avatar_data, grade_for, j4_accuracy, rejection_details, mixed_rejection
 from .desktop_insights import insights, judgment_counts
 from .desktop_progression import dan_history, native_history
 from .desktop_clears import clears_view
@@ -211,7 +211,7 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
               "dan_sides":sorted(sides),"dan_tiles":dan_tiles,"dan_labels":side_labels,"selected_sides":sorted(s for s in credits if (key,s) in selected),
               "raw_dan":trial.get("raw_dan") if sides else None,"od":trial.get("od") if sides else None,
               "variant_key":trial.get("variant_key"),"status":r["status"],"reason":r.get("reason"),
-              "dan_audit":audit,"unrated_reasons":reasons,"grade":p["grade"],"modifiers":p["modifiers"],
+              "dan_audit":audit,"mixed_evidence":verified_category=="hybrid" or mixed_rejection(audit.get("rejections")),"unrated_reasons":reasons,"grade":p["grade"],"modifiers":p["modifiers"],
               "accuracy_v1":sim.get("accuracy_v1_percent"),"accuracy_v2":sim.get("accuracy_v2_percent")}
         ck=p["chart_key"]
         if ck not in art_ids:
@@ -502,12 +502,21 @@ def dispatch(path,command,args):
             size=args.get("size")
             if size=="small" and not prefs.get("thumbnails",True) or size=="large" and not prefs.get("backgrounds",True):return None
             return artwork(root or os.environ.get("ETTERNA_TRACKER_NATIVE_ROOT"),Path(path).resolve().parent/"chart-art-v1",row[0],size,cache_limit=prefs.get("cache_mib",250)*1024*1024) if row else None
-        if command in ("score","judgments","dan_judgments"):
+        if command in ("score","judgments","dan_judgments","score_chart_difficulty"):
             key=args.get("score_key")
             if not isinstance(key,str) or len(key)>200:raise ValueError("Invalid ScoreKey")
             row=db.execute("SELECT payload FROM plays WHERE score_key=?",(key,)).fetchone()
             if row is None:raise ValueError("Unknown score")
             play=json.loads(row[0])
+            if command=="score_chart_difficulty":
+                from .desktop_runtime import settings
+                from .desktop_presentation import score_chart_difficulty
+                import subprocess
+                meta=db.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
+                profile=json.loads(meta[0]) if meta else {}
+                try:return score_chart_difficulty(profile.get("native_root"),play,settings(path))
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,subprocess.SubprocessError) as e:
+                    return {"complete":False,"reason":str(e)[:500],"production_rating_changed":False}
             if command=="dan_judgments":
                 from .desktop_runtime import settings
                 from .desktop_dan_plot import detail

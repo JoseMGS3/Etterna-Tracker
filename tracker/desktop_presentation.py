@@ -105,3 +105,67 @@ def rejection_details(r,audit):
         else:add(v)
     if not out:add(str(r.get("status") or "Unknown reason"))
     return out[:12]
+
+def mixed_rejection(rejections):
+    """Recognize explicit secondary Hybrid policy evidence in older publications."""
+    if not isinstance(rejections,dict):return False
+    for side,reason in rejections.items():
+        if not isinstance(reason,str):continue
+        if "hybrid" in reason.casefold():return True
+        if side=="ln" and (reason in (
+            "hold share below 35 percent","verified LN section analysis unavailable",
+            "LN section note share below 30 percent","LN sections less than 0.5 Dan above Rice",
+            "secondary LN credit requires 1.0x","LN section or Rice difficulty unavailable",
+        ) or reason.startswith("LN section analysis failed:")):return True
+        if side=="rc" and reason in ("secondary Rice credit not defined at this rate",
+                                        "secondary Rice half unresolved"):return True
+    return False
+
+def score_chart_difficulty(root, play, config):
+    """Display-only fresh chart difficulty, independent of replay credit.
+
+    Never guess a chart from title. Require the exact published source variant.
+    If no simulation OD was published, use the ordinary chart OD assignment,
+    explicitly distinguished from the historical score simulation.
+    """
+    import math
+    from .charts import build_index,normalize
+    from .chart_variant import variant_key
+    from .dan import DanEngine,chart_source,classify_one
+    from .incremental_store import file_hash
+    if not root or Path(root).resolve()!=Path(config.get("root") or ".").resolve():
+        raise ValueError("Published Etterna installation differs from the selected installation")
+    pin=play.get("variant_key")
+    if not pin:raise ValueError("Exact published chart variant unavailable")
+    engine=Path(config["engine"]).resolve(strict=True)
+    expected=(config.get("baseline") or {}).get("engine_sha256")
+    if expected and file_hash(engine)!=expected:raise ValueError("Dan engine differs from validated publication")
+    rate=play.get("rate")
+    if type(rate) not in (float,int) or not math.isfinite(rate) or rate<=0:raise ValueError("Invalid chart rate")
+    chart=None
+    for entry in build_index(root).get(play["chart_key"],[]):
+        try:
+            candidate=normalize(entry)
+            if variant_key(candidate["file_sha256"],candidate["chart_index"])==pin:
+                chart=candidate;break
+        except (OSError,ValueError,KeyError,TypeError,ArithmeticError):continue
+    if chart is None:raise ValueError("Exact published chart variant is no longer available")
+    od=play.get("od")
+    with DanEngine(engine) as worker:
+        if type(od) in (int,float) and math.isfinite(od) and 0<=od<=10:
+            row=worker.estimate(chart_source(chart),od,rate)
+            source="published_simulation_od"
+        else:
+            result=classify_one(chart,[rate],worker)
+            od=result["reference_od"]
+            row=result["rate_verdicts"].get(format(rate,".15g"))
+            source="current_chart_reference_od"
+    if not row:raise ValueError("Chart difficulty unavailable at this rate")
+    def half(value,family):
+        if not isinstance(value,dict) or value.get("family")!=family:return None
+        raw=value.get("raw_dan")
+        if type(raw) not in (int,float) or not math.isfinite(raw):return None
+        return {k:value.get(k) for k in ("raw_dan","label","display_name","family")}
+    return {"complete":True,"category":row.get("category"),"rate":rate,"od":od,"od_source":source,
+            "rc":half(row.get("rice"),"rice"),"ln":half(row.get("ln"),"ln"),
+            "production_rating_changed":False}

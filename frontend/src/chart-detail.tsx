@@ -1,9 +1,9 @@
 import React,{useEffect,useState} from "react";
-import {getHistory,getJudgments,skills} from "./api";
+import {getHistory,getJudgments,getScoreChartDifficulty,skills} from "./api";
 import {perfStart,afterFrame} from "./ui-perf";
 import {NativeJudgmentPlot} from "./judgment-plot";
 import {DanJudgmentPlot} from "./dan-judgment-plot";
-import type {Chart,Page,Play,Skill,Side,Tab,JudgmentDetail} from "./api";
+import type {Chart,Page,Play,Skill,Side,Tab,JudgmentDetail,ScoreChartDifficulty} from "./api";
 import {msdColor,RateBadge} from "./presentation";
 import {DanCreditRail} from "./dan-credit-rail";
 import {ChartArt} from "./chart-art";
@@ -14,6 +14,7 @@ function danCreditReason(reason:string|undefined){
  if(reason==="below_bar")return "Below the minimum Dan credit accuracy";
  if(reason==="low_od"||reason==="reference OD below side floor")return "OD below the eligible Dan range";
  if(reason.includes("secondary")&&reason.includes("rate"))return "Secondary credit is not defined at this rate";
+ if(reason.includes("LN section analysis")||reason.includes("LN section or Rice difficulty"))return "Verified secondary LN section analysis unavailable";
  if(reason.includes("hold share"))return "Hold share below the secondary LN requirement";
  if(reason.includes("note share"))return "LN section too small for secondary credit";
  if(reason.includes("0.5 Dan"))return "LN section difficulty is less than 0.5 Dan above RC";
@@ -21,14 +22,23 @@ function danCreditReason(reason:string|undefined){
  if(reason.includes("Hybrid")||reason.includes("hybrid"))return "Required Mixed side evidence unavailable";
  return "Replay or chart evidence does not qualify";
 }
-function MixedDanCredit({play}:{play:Play}){
- const audit=play.dan_audit as {rejections?:Record<string,string>;candidate_sides?:Side[];kept_sides?:Side[]}|null;
+function mixedEvidence(play:Play|null|undefined){
+ const audit=play?.dan_audit as {rejections?:Record<string,string>}|null;
+ return Boolean(play?.category==="hybrid"||play?.mixed_evidence||Object.values(audit?.rejections??{}).some(r=>typeof r==="string"&&/hybrid|hold share below 35 percent|verified LN section analysis unavailable|LN section note share below 30 percent|LN sections less than 0.5 Dan above Rice|secondary LN credit requires 1.0x|secondary Rice credit not defined|LN section analysis failed|LN section or Rice difficulty unavailable|secondary Rice half unresolved/i.test(r)));
+}
+function MixedDanCredit({play,difficulty,loading,onAnalyze}:{play:Play;difficulty:ScoreChartDifficulty|null;loading:boolean;onAnalyze:()=>void}){
+ const audit=play.dan_audit as {rejections?:Record<string,string>}|null;
  const rejected=audit?.rejections??{};
- if(play.category!=="hybrid"&&!Object.values(rejected).some(r=>typeof r==="string"&&/hybrid/i.test(r)))return null;
- return <section className="panel"><h3>Mixed chart · Dan credit</h3>{(["rc","ln"] as const).map(side=>{
- const credit=play[side],raw=play.dan_detail?.[side]?.raw;
- return <div key={side}><b>{side==="rc"?"RC (Regular)":"LN"}</b> · Chart Dan {fmt(raw)} · Credit {fmt(credit)}<p className="muted foot">{credit!=null?(play.selected_sides.includes(side)?"Selected clear for this chart family":"Eligible clear; not the selected clear for this side"):danCreditReason(rejected[side]??rejected.score)}</p></div>;
- })}</section>;
+ if(!mixedEvidence(play))return null;
+ return <section className="panel"><h3>Mixed chart · Difficulty and credit</h3>{(["rc","ln"] as const).map(side=>{
+ const credit=play[side],half=difficulty?.[side],basis=play.dan_detail?.[side]?.raw;
+ return <div key={side}><b>{side==="rc"?"RC (Regular)":"LN"}</b> · Chart Dan {half?((half.display_name??half.label??"")+" ("+fmt(half.raw_dan)+")"):"—"} · Credited Dan {fmt(credit)}
+ {basis!=null&&<small className="muted"> · Credit difficulty basis {fmt(basis)}</small>}
+ <p className="muted foot">{credit!=null?(play.selected_sides.includes(side)?"Selected clear for this chart family":"Eligible clear; not the selected clear for this side"):danCreditReason(rejected[side]??rejected.score)}</p></div>;
+ })}
+ <button type="button" onClick={onAnalyze} disabled={loading||!play.variant_key}>{loading?"Calculating…":difficulty?.complete?"Recheck chart difficulty":"Calculate chart difficulty"}</button>
+ <p className="muted foot">{!play.variant_key?"Exact chart identity unavailable.":difficulty?.complete?(difficulty.od_source==="published_simulation_od"?"Calculated at the published score OD and rate.":"Calculated using the current chart reference OD; no historical simulation inferred.")+" Player credit unchanged.":difficulty?.reason??"Calculate both chart difficulties without changing score credit."}</p>
+ </section>;
 }
 const fmt=(x:number|null|undefined,d=2)=>x==null?"—":x.toFixed(d);
 const acc=(x:number|null|undefined)=>x==null?"—":fmt(x*100)+"%";
@@ -55,6 +65,17 @@ export function ChartDetail({play,chart,context,player,onClose,onBack,onSelect,e
  useEffect(()=>setPlotMode("native"),[play?.score_key]);
  useEffect(()=>{if(play)debugLog("Judgment view",{score_key:play.score_key,chart_key:play.chart_key,view:tab,plot_mode:plotMode,side:context.side,published_status:play.status})},[play?.score_key,tab,plotMode,context.side]);
  const [judgmentData,setJudgmentData]=useState<JudgmentDetail|null>(null),[judgmentError,setJudgmentError]=useState("");
+ const [chartDifficulty,setChartDifficulty]=useState<ScoreChartDifficulty|null>(null),[difficultyLoading,setDifficultyLoading]=useState(false);
+ const difficultySequence=React.useRef(0);
+ useEffect(()=>{difficultySequence.current++;setChartDifficulty(null);setDifficultyLoading(false);if(mixedEvidence(play)&&play?.variant_key)void analyzeChart();return()=>{difficultySequence.current++}},[play?.score_key]);
+ async function analyzeChart(){
+   if(!play?.variant_key)return;
+   const seq=++difficultySequence.current;setDifficultyLoading(true);setChartDifficulty(null);
+   try{const result=await getScoreChartDifficulty(play.score_key);if(seq===difficultySequence.current)setChartDifficulty(result)}
+   catch(e){if(seq===difficultySequence.current)setChartDifficulty({complete:false,reason:String(e),production_rating_changed:false})}
+   finally{if(seq===difficultySequence.current)setDifficultyLoading(false)}
+ }
+
  useEffect(()=>{const started=perfStart();let cancelFrame=()=>{};let active=true;setJudgmentData(null);setJudgmentError("");if(play&&tab==="score")getJudgments(play.score_key).then(d=>{if(active){setJudgmentData(d);cancelFrame=afterFrame("Native judgments ready",started,{events:d.events.length})}},e=>{if(active)setJudgmentError(String(e))});return()=>{active=false;cancelFrame()}},[play?.score_key,tab]);
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){e.preventDefault();onBack()}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[onBack]);
  const source=play??chart;if(!source)return null;
@@ -78,13 +99,13 @@ export function ChartDetail({play,chart,context,player,onClose,onBack,onSelect,e
     {simulated&&<details className="dan-judgment-details"><summary>Dan simulation judgments (not native)</summary><div className="detail-judgments">{["MAX","300","200","100","50","Miss"].map((l,i)=><div key={l}><strong style={{color:colors[i]}}>{count(simulated[i+1])}</strong><small>{l}</small></div>)}</div><small>These judgments use the Dan simulation rules and may differ from Etterna.</small></details>}
     {judgmentError&&<p className="error foot">{judgmentError}</p>}
     <div className="detail-bottom"><Stat label="Max combo" value={play.max_combo==null?"—":count(play.max_combo)+"x"}/><div className="detail-stat"><div><RateBadge rate={play.rate}/></div><small>Rate</small></div><Stat label="Dan accuracy V1" value={play.accuracy_v1==null?"—":fmt(play.accuracy_v1)+"%"}/><Stat label="Dan accuracy V2" value={play.accuracy_v2==null?"—":fmt(play.accuracy_v2)+"%"}/></div>
-    <MixedDanCredit play={play}/><p className="muted foot">{play.modifiers||"No recorded modifiers"}{debug&&<> · {play.status.replaceAll("_"," ")}</>}</p>{play.unrated_reasons?.length?<p className="muted foot">{debug?play.unrated_reasons.join(" · "):playerUnratedReason(play.unrated_reasons)}</p>:null}
+    <MixedDanCredit play={play} difficulty={chartDifficulty} loading={difficultyLoading} onAnalyze={()=>void analyzeChart()}/><p className="muted foot">{play.modifiers||"No recorded modifiers"}{debug&&<> · {play.status.replaceAll("_"," ")}</>}</p>{play.unrated_reasons?.length?<p className="muted foot">{debug?play.unrated_reasons.join(" · "):playerUnratedReason(play.unrated_reasons)}</p>:null}
    </div>{context.tab==="rated"&&<div className="detail-side"><div className="skill-detail-head"><div><small>SKILL RATING</small><div>{context.skill}</div></div><strong style={{color:msdColor(ssr)}}>{fmt(ssr)}</strong></div><Bars values={play.ssrs} selected={context.skill}/></div>}{context.tab==="dan"&&<div className="detail-side"><DanCreditRail key={play.score_key+":"+context.side} play={play} side={context.side}/></div>}
    <div className="score-replay-panel">
     <div className="tabs judgment-mode"><button className={plotMode==="native"?"active":""} onClick={()=>setPlotMode("native")}>Etterna Native</button><button className={plotMode==="dan"?"active":""} onClick={()=>setPlotMode("dan")}>Dan Simulation</button></div>
     {plotMode==="native"?(judgmentData&&<NativeJudgmentPlot key={play.score_key} data={judgmentData}/>):<DanJudgmentPlot key={play.score_key} play={play} initialSide={context.side}/>}
    </div></div>}
-   {tab==="map"&&<><div className="detail-bottom"><Stat label="Pack" value={source.pack??"—"}/><Stat label="Difficulty" value={source.difficulty??"—"}/><Stat label={play?"MSD at played rate":"MSD at "+(chart?.analysis_rate??1).toFixed(2)+"x"} value={fmt(source.msd)}/><Stat label="Notes" value={count(play?.note_count)}/><Stat label="Holds" value={count(play?.holds)}/><Stat label={play?"OD (simulation)":"Reference OD"} value={fmt(play?.od??chart?.analysis?.od)}/><Stat label="Played duration" value={play?.played_seconds==null?"—":fmt(play.played_seconds,1)+" s"}/><Stat label="Chart Dan (Regular)" value={fmt(play?.dan_detail?.rc?.raw??chart?.analysis?.rice?.raw_dan)}/><Stat label="Chart Dan (LN)" value={fmt(play?.dan_detail?.ln?.raw??chart?.analysis?.ln?.raw_dan)}/></div>{!play&&chart?.analysis&&<><div className="detail-bottom"><Stat label="Category" value={chart.analysis.category}/><Stat label="Rice tiles" value={chart.analysis.tiles.join(" / ")||"—"}/><Stat label="Candidate sides" value={chart.analysis.candidate_sides.join(" / ")||"—"}/><Stat label="OD source" value={chart.analysis.od_source}/></div><p className="muted foot">Chart difficulty only, not player credit. Native MSD is displayed above. {chart.analysis.tile_reason&&"Tile evidence unavailable: "+chart.analysis.tile_reason}</p></>}<h3>Chart skillsets · {chart?.msd_engine==="native527"&&!play?"MinaCalc 527 candidate MSD":"MSD"}</h3>{!play&&chart?.msd_engine==="native527"&&<p className="muted foot">Experimental · {chart.msd_timing??"no current result"} · {chart.msd_comparison?.replaceAll("_"," ")}. {chart.msd_max_abs_error!=null?"Maximum grid difference vs stored cache: "+chart.msd_max_abs_error.toFixed(6)+".":""} {chart.msd_reason&&" Last failed attempt: "+chart.msd_reason+"."} No production rating change.</p>}<Bars values={source.msds}/></>}
+   {tab==="map"&&<><div className="detail-bottom"><Stat label="Pack" value={source.pack??"—"}/><Stat label="Difficulty" value={source.difficulty??"—"}/><Stat label={play?"MSD at played rate":"MSD at "+(chart?.analysis_rate??1).toFixed(2)+"x"} value={fmt(source.msd)}/><Stat label="Notes" value={count(play?.note_count)}/><Stat label="Holds" value={count(play?.holds)}/><Stat label={play?"OD (simulation)":"Reference OD"} value={fmt(play?.od??chart?.analysis?.od)}/><Stat label="Played duration" value={play?.played_seconds==null?"—":fmt(play.played_seconds,1)+" s"}/><Stat label="Chart Dan (Regular)" value={fmt(mixedEvidence(play)?chartDifficulty?.rc?.raw_dan:play?.dan_detail?.rc?.raw??chart?.analysis?.rice?.raw_dan)}/><Stat label="Chart Dan (LN)" value={fmt(mixedEvidence(play)?chartDifficulty?.ln?.raw_dan:play?.dan_detail?.ln?.raw??chart?.analysis?.ln?.raw_dan)}/></div>{play&&mixedEvidence(play)&&<><button type="button" disabled={difficultyLoading||!play.variant_key} onClick={()=>void analyzeChart()}>{difficultyLoading?"Calculating…":"Calculate chart difficulty"}</button><p className="muted foot">{chartDifficulty?.reason??"Chart difficulty is independent of score credit."}</p></>}{!play&&chart?.analysis&&<><div className="detail-bottom"><Stat label="Category" value={chart.analysis.category}/><Stat label="Rice tiles" value={chart.analysis.tiles.join(" / ")||"—"}/><Stat label="Candidate sides" value={chart.analysis.candidate_sides.join(" / ")||"—"}/><Stat label="OD source" value={chart.analysis.od_source}/></div><p className="muted foot">Chart difficulty only, not player credit. Native MSD is displayed above. {chart.analysis.tile_reason&&"Tile evidence unavailable: "+chart.analysis.tile_reason}</p></>}<h3>Chart skillsets · {chart?.msd_engine==="native527"&&!play?"MinaCalc 527 candidate MSD":"MSD"}</h3>{!play&&chart?.msd_engine==="native527"&&<p className="muted foot">Experimental · {chart.msd_timing??"no current result"} · {chart.msd_comparison?.replaceAll("_"," ")}. {chart.msd_max_abs_error!=null?"Maximum grid difference vs stored cache: "+chart.msd_max_abs_error.toFixed(6)+".":""} {chart.msd_reason&&" Last failed attempt: "+chart.msd_reason+"."} No production rating change.</p>}<Bars values={source.msds}/></>}
    {debug&&<details className="developer-details" open><summary>Developer information</summary><div>ChartKey: {source.chart_key}</div>{play&&<><div>ScoreKey: {play.score_key}</div><div>VariantKey: {play.variant_key??"—"}</div><div>LibraryID: {play.library_id??"—"}</div><div>Status: {play.status}</div><div>Reason: {play.reason??"—"}</div><div>Selected sides: {play.selected_sides.join(", ")||"—"}</div><div>Raw Dan: {fmt(play.raw_dan)}</div><details><summary>Dan audit</summary><pre>{JSON.stringify(play.dan_audit,null,2)}</pre></details></>}{chart&&<div>LibraryID: {chart.chart_id}</div>}</details>}
    {tab==="scores"&&<History key={id??"unknown"} id={id} onSelect={onSelect}/>}
   </div>

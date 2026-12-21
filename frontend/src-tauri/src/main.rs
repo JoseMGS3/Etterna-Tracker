@@ -133,14 +133,14 @@ impl Worker {
 
 impl Backend {
     fn query(&mut self, command: String, args: Value, runtime: bool) -> Result<Value, String> {
-        let timeout=if matches!(command.as_str(),"dan_judgments"|"library_preview"|"library_charts"){Duration::from_secs(75)}
+        let timeout=if matches!(command.as_str(),"dan_judgments"|"score_chart_difficulty"|"library_preview"|"library_charts"){Duration::from_secs(75)}
             else if command=="artwork"||command=="judgments"||command=="save"{Duration::from_secs(30)}
             else{Duration::from_secs(15)};
         self.query_with_timeout(command,args,runtime,timeout)
     }
 
     fn query_with_timeout(&mut self, command: String, args: Value, runtime: bool,timeout:Duration) -> Result<Value, String> {
-        let allowed=if runtime { matches!(command.as_str(), "status" | "settings" | "discover" | "save" | "update" | "library_status" | "library_start" | "library_resume" | "library_pause" | "library_cancel") } else { matches!(command.as_str(), "profile" | "plays" | "score" | "judgments" | "dan_judgments" | "charts" | "history" | "artwork" | "progression" | "clears" | "contributions" | "regular_rating" | "health" | "export_health" | "library_preview" | "library_charts") };
+        let allowed=if runtime { matches!(command.as_str(), "status" | "settings" | "discover" | "save" | "update" | "library_status" | "library_start" | "library_resume" | "library_pause" | "library_cancel") } else { matches!(command.as_str(), "profile" | "plays" | "score" | "score_chart_difficulty" | "judgments" | "dan_judgments" | "charts" | "history" | "artwork" | "progression" | "clears" | "contributions" | "regular_rating" | "health" | "export_health" | "library_preview" | "library_charts") };
         let experimental = cfg!(debug_assertions) && env::var("ETTERNA_TRACKER_EXPERIMENTAL").ok().as_deref() == Some("1") && env::var_os("ETTERNA_TRACKER_BUNDLE").is_none();
         let allowed = allowed || (experimental && if runtime {
             matches!(command.as_str(), "native_mina_status" | "native_mina_probe" | "native_mina_clear" | "native_rating_shadow" | "native_rating_verified" | "r33_session")

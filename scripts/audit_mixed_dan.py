@@ -4,6 +4,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import sqlite3
+from tracker.desktop_presentation import mixed_rejection
 
 
 def audit(db_path, limit=10):
@@ -16,7 +17,7 @@ def audit(db_path, limit=10):
             data = json.loads(payload)
             rejected = (data.get("dan_audit") or {}).get("rejections") or {}
             known = data.get("category") == "hybrid"
-            identifiable = any("hybrid" in str(v).lower() for v in rejected.values())
+            identifiable = data.get("mixed_evidence") is True or mixed_rejection(rejected)
             if not known and not identifiable:
                 continue
             totals["mixed_scores"] += 1
@@ -29,7 +30,7 @@ def audit(db_path, limit=10):
             for side, reason in rejected.items():
                 reasons[f"{side}: {reason}"] += 1
             if outcome != "both" and len(examples) < limit:
-                examples.append({k: data.get(k) for k in ("title","rate","category","rc","ln","status","dan_sides","selected_sides")} | {"rejections": rejected})
+                examples.append({k: data.get(k) for k in ("title","rate","category","rc","ln","od","variant_key","status","dan_sides","selected_sides")} | {"rejections": rejected})
     return {"counts": dict(totals), "by_rate":dict(rates),
             "rejections":dict(reasons.most_common()),"examples":examples,
             "note":"Existing publications may not identify every rejected Hybrid score. No ratings or files were modified."}

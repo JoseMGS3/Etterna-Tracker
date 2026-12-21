@@ -13,13 +13,12 @@ const names=["MAX","300","200","100","50","Miss"],colors=["#a3e0e9","#f3d064","#
 const f=(x:number|null|undefined,d=2)=>x==null?"—":x.toFixed(d);
 import {W,H,L,R,T,B,plotH,timeBounds,xAt,yAt,marker,timeAt,rasterMarker,hasSelection,finishSelection} from "./dan-plot-geometry";
 export function DanJudgmentPlot({play,initialSide}:{play:Play;initialSide:Side}){
- const debug=useDebugEnabled();
  const sides=(["rc","ln"] as const).filter(s=>play.side_judgments?.[s]?.length);
  const [side,setSide]=useState<Side>(sides.includes(initialSide)?initialSide:sides[0]??"rc");
  const [data,setData]=useState<DanJudgmentDetail|null>(null),[error,setError]=useState("");
  useEffect(()=>{const started=perfStart();let cancelFrame=()=>{};let active=true;setData(null);setError("");if(sides.includes(side))getDanJudgments(play.score_key,side).then(d=>{if(active){setData(d);cancelFrame=afterFrame("Dan judgments ready",started,{side,events:d.events?.length??0})}},e=>{if(active)setError(String(e))});return()=>{active=false;cancelFrame()}},[play.score_key,side]);
  return <section className="judgment-plot"><div className="judgment-plot-head"><h3>Dan simulation · {side==="rc"?"ScoreV1":"ScoreV2"}</h3>{sides.length>1&&<select aria-label="Dan side" value={side} onChange={e=>setSide(e.target.value as Side)}>{sides.map(s=><option key={s} value={s}>{s==="rc"?"Regular":"LN"}</option>)}</select>}</div>
- {!sides.length?<p className="muted">No published Dan simulation.</p>:error?<p className="error">{error}</p>:!data?<p className="muted">Reconstructing published judgments…</p>:!data.complete?<p className="muted">{debug?data.reason:"Dan judgments unavailable."}</p>:<Trace key={side} data={data}/>}</section>
+ {!sides.length?<div className="muted"><p>No published Dan simulation for this score.</p>{(play.unrated_reasons?.length?play.unrated_reasons:[play.reason??play.status]).map((reason,i)=><p key={i} className="foot">{reason}</p>)}<p className="foot">A saved Etterna score or native timing plot does not by itself validate a Dan simulation.</p></div>:error?<p className="error">{error}</p>:!data?<p className="muted">Reconstructing published judgments…</p>:!data.complete?<p className="muted">{"Dan plot could not be reconstructed: "+(data.reason??"Unknown reason")}</p>:<Trace key={side} data={data}/>}</section>
 }
 function Trace({data}:{data:DanJudgmentDetail}){
  const debug=useDebugEnabled();
