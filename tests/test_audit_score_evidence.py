@@ -36,3 +36,10 @@ class EvidenceTests(TestCase):
         self.assertFalse(result[0]["v2_head_missed"])
         self.assertEqual(result[0]["input_head_miss_count"],0)
         self.assertEqual(marker.row,15272)
+
+    def test_presentation_keeps_independent_input_order_failure(self):
+        from tracker.desktop_presentation import rejection_details
+        reasons=rejection_details({"status":"pending","reason":"hold drop marker ownership unresolved",
+                                   "input_order_recovery_failure":"same-lane input timestamps go backwards"},{})
+        self.assertIn("hold drop marker ownership unresolved",reasons)
+        self.assertIn("same-lane input timestamps go backwards",reasons)

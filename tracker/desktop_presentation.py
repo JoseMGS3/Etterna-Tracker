@@ -94,7 +94,8 @@ def rejection_details(r,audit):
         if r.get("diagnostic_source_recovery"):add("Diagnostic source recovery; not eligible for credit")
         if r.get("native_validity_policy")!="explicit_false":add("Diagnostic simulation only; full rating not validated")
     for k in ("reason","input_sequence_status","chart_status","partial_simulation_unavailable",
-              "source_candidate_failure","diagnostic_source_failure","variant_trial_failure"):
+              "source_candidate_failure","diagnostic_source_failure","variant_trial_failure",
+              "input_order_recovery_failure","input_edge_recovery_failure"):
         add(r.get(k))
     mods=r.get("invalid_modifiers")
     if mods:add("Incompatible modifiers: "+", ".join(map(str,mods)) if isinstance(mods,list) else "Incompatible modifiers: "+str(mods))

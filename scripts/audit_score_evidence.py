@@ -17,7 +17,7 @@ def audit(db, key, limit=12):
     if not isinstance(score,dict):raise ValueError("ScoreKey absent from published backend report")
     fields=("song","chart_key","rate","status","reason","date_time","chart_category","od",
             "variant_key","note_count","source_holds","source_rolls",
-            "early_hold_miss_failure","native_row_offset_failure","input_edge_recovery_failure",
+            "early_hold_miss_failure","native_row_offset_failure","input_order_recovery_failure","input_edge_recovery_failure",
             "input_sequence_diagnostic_unavailable","recorded_v2_failure","recorded_v2_tap_estimate_unavailable")
     out={k:score.get(k) for k in fields if k in score}
     out["score_key"]=key
@@ -67,7 +67,7 @@ def hold_context(db, evidence, limit=6):
     from tracker.__main__ import replay_paths
     from tracker.charts import build_index,normalize
     from tracker.chart_variant import variant_key
-    from tracker.replay_events import load_input_timeline,inspect_timeline
+    from tracker.replay_events import load_input_timeline,inspect_timeline,inspect_same_lane_order
     from tracker.replay_historical_timing import read_score_v2,verify_v2_inventory
     from tracker.replay_inventory import audit_inventory
     from tracker.replay_geometry import full_geometry
@@ -94,7 +94,7 @@ def hold_context(db, evidence, limit=6):
     markers=[m for m in timeline.markers if m.kind=="hold_drop" and (m.column,m.row,m.note_subtype) in wanted]
     if not markers:raise ValueError("Reported hold marker no longer matches InputData")
     out={"note":"Current local chart candidates, not proof of historical source; no hold ownership inferred.",
-         "input_sequence":inspect_timeline(timeline,4),"v2":v2_info,"marker_count":len(markers),"sources":[]}
+         "input_sequence":inspect_timeline(timeline,4),"same_lane_order":inspect_same_lane_order(timeline,max_examples=6),"v2":v2_info,"marker_count":len(markers),"sources":[]}
     entries=build_index(root).get(evidence["chart_key"],[])
     seen=set()
     for entry in entries:
