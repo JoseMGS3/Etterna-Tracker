@@ -2,7 +2,7 @@
 
 Etterna-Tracker is a Windows app for tracking your 4K scores in Etterna. You can compare plays across rates, review replay timing, and follow your skill ratings and Dan ranks over time.
 
-[Quick start](#getting-started) · [How it works](#how-it-works) · [Dan ratings](#how-dan-works) · [Build from source](#building-from-source)
+[Quick start](#getting-started) · [How it works](#how-it-works) · [Replays](#how-replays-work) · [Dan ratings](#how-dan-works) · [Build from source](#building-from-source)
 
 ## Getting started
 
@@ -39,6 +39,35 @@ flowchart LR
 ```
 
 Once Etterna saves your scores, click **Reload** or turn on **Automatic updates**. Tracker reuses previous results when it can. If an update fails, you can still browse your last successful import.
+
+## How replays work
+
+Open a score to inspect your timing. Tracker uses the score's `ScoreKey` to find the replay files in Etterna's `Save` folder. The two views use different parts of the recording.
+
+```mermaid
+flowchart LR
+    subgraph files["Etterna replay files"]
+        offsets["ReplaysV2<br/>Recorded offsets"]
+        inputs["InputData<br/>Key presses and releases"]
+    end
+    offsets --> native["Etterna Native<br/>J4 timing plot"]
+    inputs --> match["Check chart and timing"]
+    chart["Chart + rate"] --> match
+    match --> dan["Dan Simulation<br/>Rejudged notes"]
+```
+
+**Etterna Native** plots each hit against the chart's beats. The vertical distance from zero shows how early or late you hit the note, in milliseconds. Misses and dropped holds appear at the bottom of the plot.
+
+**Dan Simulation** matches your key presses and releases to the chart at the rate you played. Tracker checks that the timing lines up and that the simulated judgments match the totals from the import before displaying the plot.
+
+Drag across either plot to isolate a section, then filter by hand or lane. For example, if you lost accuracy during a stream, compare the left and right hands over the same few beats.
+
+<details>
+<summary>Why can I see a score but only one replay view?</summary>
+
+Etterna stores the score in your profile separately from the replay files. You can still see the native timing plot if `ReplaysV2` is available but the input recording is missing. The Dan plot also needs the matching chart version and a supported set of modifiers. Tracker reads both compressed and uncompressed input recordings.
+
+</details>
 
 ## How Dan works
 
