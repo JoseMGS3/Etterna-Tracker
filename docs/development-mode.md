@@ -29,3 +29,15 @@ The command searches the configured manifest, nearby reference files and reposit
 The read-only audit separates missing published simulations from simulated scores that did not earn any Dan credit. A plot can also fail to reconstruct an existing published simulation; the score detail displays that error separately.
 
 Mixed score details calculate both chart difficulties on demand from the exact source variant at the played rate, independently of the published player credit. Where no simulation OD was published, the normal chart reference OD is used and identified as such. No score or rating is modified.
+
+## Debug mode and individual score evidence
+
+With the experimental launcher, open **Settings → Developer tools → Debug mode**. Score details reveal selectable/copyable identifiers. If the Windows console cannot open, the in-app developer details remain available.
+
+To inspect the saved backend evidence for one pending score:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.audit_score_evidence --db "path/to/desktop-ui.db" --score-key "S..."
+```
+
+The diagnostic checks the last report against the published snapshot and returns existing evidence only, including unresolved hold-marker candidates if recorded. It does not rerun simulation or grant credit.

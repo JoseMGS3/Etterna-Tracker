@@ -269,6 +269,9 @@ fn start_debug_console() -> Result<DebugWorker, String> {
 
 #[tauri::command]
 async fn desktop_debug(state: State<'_, NativeDebugState>, enabled: bool, entries: Vec<String>) -> Result<(), String> {
+    if enabled && !(cfg!(debug_assertions) && env::var("ETTERNA_TRACKER_EXPERIMENTAL").ok().as_deref()==Some("1") && env::var_os("ETTERNA_TRACKER_BUNDLE").is_none()) {
+        return Err("Debug console is available only in experimental development mode".into());
+    }
     if entries.len() > 200 || entries.iter().any(|x| x.len() > 49152) {
         return Err("Diagnostic batch too large".into());
     }
@@ -341,7 +344,7 @@ fn main() {
         .manage(DesktopState(Arc::new(Mutex::new(Backend::from_env()))))
         .manage(RuntimeState(Arc::new(Mutex::new(Backend::from_env()))))
         .manage(NativeDebugState::default())
-        .invoke_handler(tauri::generate_handler![desktop_query,desktop_runtime])
+        .invoke_handler(tauri::generate_handler![desktop_query,desktop_runtime,desktop_debug])
         .setup(|app|{
             use tauri::menu::{Menu,MenuItem};
             use tauri::tray::{TrayIconBuilder,TrayIconEvent,MouseButton,MouseButtonState};
