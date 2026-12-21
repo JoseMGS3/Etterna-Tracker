@@ -66,7 +66,7 @@ export function FirstRun({status,error,refresh,settings}:Props){
       </div>
       {!result&&!message&&<p role="status">{t("Searching…","Buscando…")}</p>}
       {result&&!result.root&&<p>{result.roots.length?t("Select an installation.","Selecciona una instalación."):t("Look for the folder containing Songs and Save/LocalProfiles.","Busca la carpeta que contiene Songs y Save/LocalProfiles.")}</p>}
-      {result?.root&&!result.cache&&<p role="alert">{t("Open Etterna, let it load your songs and close it to create Cache/cache.db. Then scan again.","Abre Etterna, espera a que cargue los mapas y ciérralo para crear Cache/cache.db. Después vuelve a buscar.")}</p>}
+      {result?.root&&!result.cache&&<p role="alert">{t("Open Etterna, let it load your songs and close it to create Cache/cache.db. Then scan again.","Abre Etterna, espera a que cargue los charts y ciérralo para crear Cache/cache.db. Después vuelve a buscar.")}</p>}
     </fieldset>
     {result?.root&&<fieldset disabled={busy}>
       <legend>{t("2 · Select your profile","2 · Elige tu perfil")}</legend>

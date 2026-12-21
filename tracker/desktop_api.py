@@ -152,9 +152,10 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
         p=score.to_dict();key=p["score_key"];r=report["scores"][key]
         if p["chart_key"]!=r.get("chart_key") or p["rate"]!=r.get("rate"):raise ValueError("Profile/report identity differs")
         if r["status"]=="ignored_non_4k":continue
-        trial=r;sides=set();dan_tiles=[];side_labels={};primary_counts=None;side_details={};side_counts={}
+        trial=r;sides=set();dan_tiles=[];side_labels={};primary_counts=None;side_details={};side_counts={};verified_category=None
         try:
             t=select_trial(r);validate_trial(t)
+            verified_category=t.get("chart_category")
             targets,_=side_targets(t);trial=t
             for side,item in targets:
                 try:
@@ -223,7 +224,7 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
                     max_combo=p.get("max_combo"),played_seconds=p.get("played_seconds"),
                     judgments=primary_counts,side_judgments=side_counts,dan_detail=side_details,
                     native_judgments=native_judgment_summary(score),
-                    category=trial.get("chart_category") if sides else None,
+                    category=verified_category,
                     note_count=trial.get("note_count") if sides else None,holds=trial.get("source_holds") if sides else None)
         search=" ".join(x for x in (title,artist,charter) if x).casefold()
         row=(key,p["chart_key"],title,artist,charter,difficulty,p["pack"],p["date_time"],

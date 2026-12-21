@@ -6,7 +6,7 @@ const names:Record<string,[string,string]>={
  sqlite_integrity:["SQLite integrity","Integridad de SQLite"],foreign_keys:["Record references","Referencias entre registros"],
  required_metadata:["Published metadata","Metadatos publicados"],clears_shape:["Clears structure","Estructura de clears"],
  contribution_inputs_shape:["Contribution data","Datos de contribuciones"],play_count:["Score count","Cantidad de scores"],
- library_count:["Chart count","Cantidad de mapas"],msd_coverage:["MSD coverage","Cobertura MSD"],
+ library_count:["Chart count","Cantidad de charts"],msd_coverage:["MSD coverage","Cobertura MSD"],
  native_rating_shape:["Native rating structure","Estructura del rating nativo"],calculated_ratings_shape:["Calculated Dan","Dan calculado"],
  final_ratings_shape:["Final Dan","Dan final"],dan_floor:["Dan and credential consistency","Consistencia de Dan y credenciales"],
  score_metric_consistency:["Score metrics","Métricas de scores"],skill_references:["Skillset scores","Scores por skillset"],
