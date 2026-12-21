@@ -41,3 +41,5 @@ To inspect the saved backend evidence for one pending score:
 ```
 
 The diagnostic checks the last report against the published snapshot and returns existing evidence only, including unresolved hold-marker candidates if recorded. It does not rerun simulation or grant credit.
+
+For an unresolved hold-drop marker, add `--hold-context` to the score evidence command. The audit reads that score's local InputData and ReplaysV2 and compares the marker against nearby hold spans from each current cached chart candidate. It reports signed time gaps, recorded head hits/misses, and whether the complete V2 inventory matches. The output is diagnostic; a nearby hold is not assumed to own the marker.

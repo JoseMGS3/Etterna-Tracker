@@ -18,3 +18,21 @@ class EvidenceTests(TestCase):
             self.assertEqual(result["hold_marker_examples"][0]["row"],2)
             with patch("scripts.audit_score_evidence.published",return_value={"profile_sha256":"other"}):
                 with self.assertRaisesRegex(ValueError,"does not match"):audit(db,"S")
+
+    def test_nearby_hold_report_preserves_unassigned_marker(self):
+        from types import SimpleNamespace
+        from scripts.audit_score_evidence import nearby_holds
+        from tracker.replay_events import InputHeader,InputTimeline,InputEvent,InputMarker
+        marker=InputMarker("hold_drop",15272,0,note_subtype=0)
+        clock=SimpleNamespace(seconds=lambda beat:beat*.5)
+        geometry=SimpleNamespace(holds={(0,15200):15270,(0,15300):15330,(1,15260):15272},rolls={},row_clock=clock)
+        timeline=InputTimeline(InputHeader("X","S",1.,0.,0.,"",0,3),
+                               (InputEvent(0,True,0.,15200,-.01,2,0),),(marker,))
+        result=nearby_holds(geometry,timeline,marker,{(0,15200):(-.01,2)})
+        self.assertEqual(len(result),2)
+        self.assertEqual(result[0]["marker_minus_tail_rows"],2)
+        self.assertAlmostEqual(result[0]["marker_minus_tail_real_ms"],20.833333,places=5)
+        self.assertFalse(result[0]["marker_inside_span"])
+        self.assertFalse(result[0]["v2_head_missed"])
+        self.assertEqual(result[0]["input_head_miss_count"],0)
+        self.assertEqual(marker.row,15272)
