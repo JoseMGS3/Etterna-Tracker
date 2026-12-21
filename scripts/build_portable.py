@@ -113,6 +113,7 @@ def build(args):
             raise ValueError("Theoretical engine provenance differs")
     notices=runtime/"notices";notices.mkdir()
     shutil.copy2(REPO/"LICENSE",notices/"Tracker-LICENSE")
+    shutil.copy2(REPO/"frontend/THIRD_PARTY_NOTICES.md",notices/"frontend-THIRD_PARTY_NOTICES.md")
     if args.mina527:
         # Caller supplies reviewed dependency license and notice files; no
         # distribution enablement until provenance and portable smoke pass.

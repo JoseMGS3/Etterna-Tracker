@@ -11,7 +11,7 @@ def run(cmd,env,cwd,data=None):
                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180,check=True).stdout
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("portable",type=Path);p.add_argument("--require-native527",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("portable",type=Path);p.add_argument("--require-native527",action="store_true");p.add_argument("--public",action="store_true");a=p.parse_args()
     root=(a.portable/"runtime").resolve(strict=True);app=root/"app";ref=root/"reference-mania-hub"
     python=root/"python/python.exe";node=root/"node/node.exe"
     env=dict(os.environ,ETTERNA_TRACKER_BUNDLE=str(root))
@@ -31,6 +31,7 @@ def main():
     if dan.get("error") or dan.get("upstream_revision")!="ed96e5341fa5d73d13dbccbb2556c1aedee14a68":raise ValueError("Bundled Dan engine failed")
     manifest=json.loads((root/"bundle-manifest.json").read_text(encoding="utf-8"))
     staged=manifest.get("native527_staging")
+    if a.public and (staged is not None or (root/"engines/etterna-native-engine.exe").exists()):raise ValueError("Experimental engine in public build")
     if a.require_native527 and staged is None:raise ValueError("Native 527 staging required; ordinary portable smoke is not enough")
     if staged is not None:
         if staged.get("runtime_enabled") is not False:raise ValueError("Unexpected native runtime staging policy")
@@ -53,6 +54,14 @@ def main():
         settings=json.loads(response.splitlines()[0])
         if not settings.get("ok") or Path(settings["data"]["engine"])!=root/"engines/etterna-dan-engine.exe":
             raise ValueError("Production bootstrap failed")
+        if a.public:
+            commands=[{"command":"health","args":{}},{"command":"recommended","args":{}},{"command":"personal_model","args":{}}]
+            raw=run([python,"-B","-u","-m","tracker.desktop_api","serve","--db",db],env,app,
+                    "".join(json.dumps(c)+"\n" for c in commands))
+            replies=[json.loads(line) for line in raw.splitlines()]
+            if len(replies)!=3 or not replies[0].get("ok") or replies[0]["data"].get("ok") or any(x.get("ok") for x in replies[1:]):
+                raise ValueError("Public health/experimental boundary check failed")
+            if db.exists():raise ValueError("Read-only API created a database before first import")
         spawn=Path(temp)/"spawn_test.py"
         spawn.write_text("import multiprocessing as m\nfrom tracker.bundled_runtime import node_binary\nif __name__=='__main__':\n with m.get_context('spawn').Pool(1) as pool:\n  assert pool.apply(node_binary).endswith('node.exe')\n",encoding="utf-8")
         run([python,"-B",spawn],env,app)

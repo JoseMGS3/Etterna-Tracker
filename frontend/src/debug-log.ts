@@ -4,7 +4,7 @@ export type DebugState={enabled:boolean;entries:DebugEntry[]};
 const KEY="etterna-tracker.debug-mode.v1";
 export const MAX_DEBUG_ENTRIES=200;
 function initial(){try{return globalThis.localStorage.getItem(KEY)==="true"}catch{return false}}
-let state:DebugState={enabled:initial(),entries:[]},seq=0,epoch=0,statusSignature="";
+let state:DebugState={enabled:false,entries:[]},seq=0,epoch=0,statusSignature="";
 const listeners=new Set<()=>void>();
 export function subscribeDebug(fn:()=>void){listeners.add(fn);return()=>{listeners.delete(fn)}}
 export function debugSnapshot(){return state}

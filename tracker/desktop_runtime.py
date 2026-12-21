@@ -89,26 +89,7 @@ def published(db):
     except (OSError,ValueError,sqlite3.Error):pass
     return None
 
-def detect_roots(extra=""):
-    home=Path.home()
-    roots=[extra,os.environ.get("ETTERNA_ROOT",""),str(home/"Desktop/a/Etterna"),
-           str(home/"Desktop/Etterna"),str(home/"Games/Etterna"),str(home/"Etterna")]
-    for key in ("ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA"):
-        if os.environ.get(key):roots.append(str(Path(os.environ[key])/"Etterna"))
-    found=[]
-    for raw in roots:
-        if not raw:continue
-        p=Path(raw).expanduser().resolve()
-        if (p/"Songs").is_dir() and (p/"Save/LocalProfiles").is_dir() and str(p) not in found:found.append(str(p))
-    return found
-
-def profiles(root):
-    if not root:return []
-    p=Path(root).expanduser().resolve()
-    base=p/"Save/LocalProfiles"
-    if not base.is_dir():return []
-    from .profile import discover_profiles
-    return [str(x.resolve()) for x in discover_profiles(p) if x.resolve().is_relative_to(base.resolve())]
+from .desktop_setup import roots as detect_roots, profiles, discover, prepare_storage
 
 def baseline(report):
     if not report:return {}
@@ -159,7 +140,7 @@ def bootstrap(db,seed,report_path=None):
         c["verified_practice"]=b.get("verified_practice",False)
         # Search only the known validation and repository reference folders.
         folders=[Path(c["index"]).parent,Path(c["index"]).parent.parent,
-                 REPO,REPO/"pruebasgpt",REPO/"pruebasgpt/referencias",Path.home()/"Desktop"]
+                 REPO]
         candidates=[]
         for d in folders:
             if d.is_dir():
@@ -186,7 +167,7 @@ def bootstrap(db,seed,report_path=None):
 def settings(db):
     c=read_json(config_path(db))
     if not isinstance(c,dict) or c.get("schema")!=1:raise ValueError("Desktop settings not initialized")
-    return fixed_settings(dict(DEFAULTS,**c),db)
+    return fixed_settings({**DEFAULTS, **c, "mina_engine":"legacy"},db)
 
 def normalize_changes(old,args):
     if not isinstance(args,dict):raise ValueError("Settings must be an object")
@@ -354,6 +335,9 @@ def perform(db,trigger,*,resource_control=False):
             for lock in sorted({str(Path(c[k]).resolve())+".desktop.lock" for k in ("index","state")}):
                 try:locks.enter_context(exclusive(lock))
                 except BaseException:locks.close();raise
+            if not db.exists() or any(not Path(c[k]).is_file() for k in ("index","state")):
+                emit(stage="Preparing local databases")
+                prepare_storage(c,db)
             reports=db.parent/"updates";reports.mkdir(parents=True,exist_ok=True)
             ident=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:8]
             output=reports/(ident+".json");log=reports/(ident+".log")
@@ -411,16 +395,6 @@ def perform(db,trigger,*,resource_control=False):
                 if resources.warning:warning="; ".join(x for x in (warning,resources.warning) if x)
             timings.update(backend_seconds=backend_seconds,report_load_seconds=report_load_seconds)
             shadow=None
-            if c.get("mina_engine")=="native527" and not bundle_root():
-                shadow_started=time.perf_counter()
-                # Already published, already holding the update lock. Failure
-                # here is diagnostic only, never a failed production Reload.
-                try:
-                    from scripts.native_mina_rating_shadow import safe_audit_locked
-                    shadow=safe_audit_locked(db)
-                except Exception as exc:
-                    shadow={"passed":False,"reason":str(exc)[:1000],"production_rating_changed":False,"live_pb_identity_proven":False}
-                timings["rating_shadow_seconds"]=round(time.perf_counter()-shadow_started,3)
             timings.update(snapshot_seconds=snapshot_seconds,desktop_seconds=result["seconds"],total_seconds=round(time.perf_counter()-started,3))
             emit(state="success",rating_shadow=shadow,stage="Updated",finished=now(),delta=report.get("incremental",{}).get("delta"),plays=result["plays"],publication=result["profile_sha256"],warning=warning,timings=timings)
         except Exception as e:
@@ -434,7 +408,8 @@ def perform(db,trigger,*,resource_control=False):
     return 0
 
 class Controller:
-    def __init__(self,db,*,start_thread=True):
+    def __init__(self,db,*,start_thread=True,first_run=False):
+        self.first_run=first_run
         self.db=Path(db);self.stop=threading.Event();self.guard=threading.RLock()
         self.child=None;self.library_child=None;self.last_token=None;self.stable=0;self.attempted=None;self.initial=True
         self.retry_at=0.;self.monitor={"state":"starting","detail":"Waiting for stable profile"}
@@ -505,6 +480,11 @@ class Controller:
                 captured=s.get("snapshot_token")
                 queued=bool(captured and tuple(captured)!=token)
                 self.note("updating","Update in progress; newer profile queued" if queued else "Update in progress",queued=queued);return
+            if self.first_run:
+                if not published(self.db):
+                    self.note("setup","Confirm a profile to start the first import")
+                    return
+                self.first_run=False
             if self.stable<2:
                 self.note("settling","Waiting for profile file to stabilize");return
             if self.attempted==token:return
@@ -547,6 +527,8 @@ class Controller:
                     self.note("check_error",str(e)[:1000])
             self.stop.wait(5)
     def dispatch(self,action,args):
+        if not isinstance(action,str) or action=="r33_session" or action.startswith(("native_mina_","native_rating_")):
+            raise ValueError("Unavailable in the public edition")
         with self.guard:
             if action=="status":
                 from .desktop_library_analysis import status as library_status,RUNNING
@@ -563,37 +545,13 @@ class Controller:
                 theory=root/"engines/etterna-dan-theoretical.exe" if root else None
                 return dict({k:v for k,v in settings(self.db).items() if k!="baseline"},bundled=root is not None,
                             bundled_theory=str(theory) if theory and theory.is_file() else "")
-            if action=="native_rating_verified":
-                if args:raise ValueError("Verified rating does not accept arbitrary inputs")
-                if bundle_root():raise ValueError("MinaCalc 527 packaging pending")
-                if self.busy():raise ValueError("Verified rating unavailable during another operation")
-                from scripts.native_mina_rating_admission import safe_verified_locked
-                with exclusive(update_lock(self.db)):
-                    return safe_verified_locked(self.db)
-            if action=="native_rating_shadow":
-                if args:raise ValueError("Shadow diagnostics do not accept arbitrary inputs")
-                if bundle_root():raise ValueError("MinaCalc 527 packaging pending")
-                if self.busy():raise ValueError("Shadow diagnostics cannot run during another Tracker operation")
-                from scripts.native_mina_rating_shadow import safe_audit_locked
-                with exclusive(update_lock(self.db)):
-                    return safe_audit_locked(self.db)
-            if action in ("native_mina_status","native_mina_probe","native_mina_clear"):
-                if args:raise ValueError("Native diagnostics do not accept arbitrary inputs")
-                c=settings(self.db)
-                if bundle_root():
-                    if action!="native_mina_status":raise ValueError("MinaCalc 527 is not included in this packaged runtime yet")
-                    return {"selected":c["mina_engine"],"effective_production_engine":"legacy","experimental":True,"production_enabled":False,
-                            "available":False,"trusted":False,"engine_error":"Native packaging pending (6O.8.7)","cache_enabled":c["mina527_cache"],"cache_file_bytes":0}
-                from scripts.native_mina_service import status as native_status,probe,clear_cache
-                if action=="native_mina_status":return native_status(self.db,c)
-                if self.busy():raise ValueError("Native diagnostics cannot run during another Tracker operation")
-                with exclusive(update_lock(self.db)):
-                    return clear_cache(self.db,c) if action=="native_mina_clear" else probe(self.db,c)
             if action=="discover":
                 root=args.get("root","")
                 if not isinstance(root,str) or len(root)>4096:raise ValueError("Invalid root")
-                return {"roots":detect_roots(root),"profiles":profiles(root)}
+                return discover(root)
             if action=="save":
+                if args.get("mina_engine","legacy")!="legacy":
+                    raise ValueError("Unavailable in the public edition")
                 if self.busy():raise ValueError("Settings cannot change during an update")
                 with exclusive(update_lock(self.db)):
                     previous=settings(self.db);c=fixed_settings(normalize_changes(previous,args),self.db)
@@ -629,9 +587,7 @@ class Controller:
                 requested=current.get("options") if action=="library_resume" else args
                 module="tracker.desktop_library_analysis"
                 if isinstance(requested,dict) and requested.get("engine")=="native527":
-                    if bundle_root():raise ValueError("Native library analysis is not packaged yet")
-                    from scripts import native_mina_library as native_la
-                    c=native_la.options(requested);native_la.config_root(self.db);module="scripts.native_mina_library"
+                    raise ValueError("Unavailable in the public edition")
                 else:
                     c=la.options(requested);la.config_root(self.db)
                 atomic_json(la.control_path(self.db),{})
@@ -648,7 +604,7 @@ def serve(db):
     db=Path(db)
     with exclusive(db.parent/"desktop-controller.lock"):
         if bundle_root():bootstrap(db,{})
-        controller=Controller(db)
+        controller=Controller(db,first_run=not published(db))
         try:
             for line in sys.stdin:
                 try:

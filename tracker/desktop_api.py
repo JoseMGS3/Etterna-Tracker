@@ -410,15 +410,16 @@ def regular_rating_details(db,args):
 
 
 def dispatch(path,command,args):
+    if command in ("recommended","personal_model","library_parity"):
+        raise ValueError("Unavailable in the public edition")
     if not isinstance(args,dict):raise ValueError("Arguments must be an object")
+    if command in ("health","export_health"):
+        from .desktop_health import check,export
+        return check(path) if command=="health" else export(path)
     if command in ("library_preview","library_charts"):
-        native=(args.get("engine")=="native527" if command=="library_preview" else args.get("msd_engine")=="native527")
-        if native:
-            from .bundled_runtime import bundle_root
-            if bundle_root():raise ValueError("Native library analysis is not packaged yet")
-            from scripts.native_mina_library import preview,chart_page
-        else:
-            from .desktop_library_analysis import preview,chart_page
+        if "native527" in (args.get("engine"),args.get("msd_engine")):
+            raise ValueError("Unavailable in the public edition")
+        from .desktop_library_analysis import preview,chart_page
         return preview(path,args) if command=="library_preview" else chart_page(path,args)
     with readonly(path,check=True) as db:
         db.execute("BEGIN")
@@ -444,39 +445,6 @@ def dispatch(path,command,args):
                 score=db.execute("SELECT payload FROM plays WHERE score_key=?",(item["score_key"],)).fetchone()
                 item["play"]=json.loads(score[0]) if score else None
             return result
-        if command=="recommended":
-            from .desktop_charts import recommend
-            experimental={"expected_accuracy","expected_playability","expected_max_msd","expected_max_jack"}
-            if not experimental.intersection(args):return recommend(path,db,args)
-            from .desktop_charts import recommend_options
-            from .desktop_library_analysis import config_root
-            from .bundled_runtime import bundle_root
-            accuracy=args.get("expected_accuracy","v3")
-            policy=args.get("expected_playability","unrestricted")
-            a=recommend_options({k:v for k,v in args.items() if k not in experimental})
-            if (accuracy not in ("v3","continuous") or policy not in ("unrestricted","comfort","balanced","challenge")
-                or a["tab"]!="ssr_gain" or a.get("gain_model")!="expected"
-                or (accuracy=="continuous" or policy!="unrestricted") and a.get("expected_distribution","logit")!="logit"):
-                raise ValueError("Invalid Expected Gain accuracy or playability policy (experimental modes require Logit)")
-            limits={}
-            for k in ("expected_max_msd","expected_max_jack"):
-                if k not in args:continue
-                v=args[k]
-                if type(v) not in (int,float) or not 1<=v<=100:
-                    raise ValueError("Invalid Expected Gain MSD limit")
-                limits[k]=v
-            if accuracy=="v3" and policy=="unrestricted" and not limits:
-                return recommend(path,db,{k:v for k,v in args.items() if k not in experimental})
-            config,_=config_root(path)
-            if config.get("mina_engine")!="native527" or bundle_root():raise ValueError("Experimental Expected Gain requires development MinaCalc 527")
-            from scripts.native_mina_expected_adaptive import recommend_expected
-            return recommend_expected(path,db,dict(a,expected_accuracy=accuracy,expected_playability=policy,**limits))
-        if command=="personal_model":
-            from .desktop_insights import personal_model_query
-            return personal_model_query(db,args)
-        if command=="library_parity":
-            from .desktop_charts import library_parity
-            return library_parity(path,db,args)
         if command=="regular_rating":return regular_rating_details(db,args)
         if command=="plays":return query_plays(db,args)
         if command=="charts":return library_query(db,args)

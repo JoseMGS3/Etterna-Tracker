@@ -1,16 +1,17 @@
+import {LocaleProvider,LanguagePicker,useLocale} from "./locale";
 import React, {useEffect,useState} from "react";
 import {createRoot} from "react-dom/client";
-import {getProfile,getPlays,getScore,skills,runtimeStatus,updateProfile,setQueryPublication,invalidateQueries,nativeRatingShadow,nativeRatingVerified} from "./api";
-import type {RuntimeStatus,NativeRatingShadow} from "./api";
+import {getProfile,getPlays,getScore,skills,runtimeStatus,updateProfile,setQueryPublication,invalidateQueries} from "./api";
+import type {RuntimeStatus} from "./api";
+import {FirstRun} from "./first-run";
 import {SettingsPage,UpdateStrip} from "./settings";
 import type {Profile,Play,Page,Tab,Sort,Skill,Side,Chart} from "./api";
 import {ChartArt,ArtPreferences} from "./chart-art";
 import {ChartDetail} from "./chart-detail";
 import type {DetailContext,DetailTab} from "./chart-detail";
 import {ChartLibrary} from "./chart-library";
-import {RecommendedPage} from "./recommended";
 import {RegularRating} from "./regular-rating";
-import {DebugBridge,useDebugEnabled} from "./debug-console";
+import {useDebugEnabled} from "./debug-console";
 import {debugLog,scoreDebug,playerUnratedReason} from "./debug-log";
 import {perfStart,afterFrame} from "./ui-perf";
 import {ProgressionPage} from "./progression";
@@ -30,20 +31,15 @@ const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 const count=(n:number)=>n.toLocaleString("en-US");
 
 function RatingPanel({profile,selectSkill,selectSide}:{profile:Profile;selectSkill:(s:Skill)=>void;selectSide:(s:Side)=>void}) {
-  const [mode,setMode]=useState<"saved"|"native"|"verified">("saved"),[shadow,setShadow]=useState<NativeRatingShadow|null>(null),[checking,setChecking]=useState(false),[shadowError,setShadowError]=useState("");
-  const identity=profile.profile_sha256;
-  useEffect(()=>{setShadow(null);setShadowError("");setMode("saved")},[identity,profile.published_at]);
-  async function checkNative(next:"native"|"verified"){setChecking(true);setShadow(null);setShadowError("");try{setShadow(await (next==="verified"?nativeRatingVerified():nativeRatingShadow()))}catch(e){setShadowError(String(e))}finally{setChecking(false)}}
-  const trusted=mode!=="saved"&&Boolean(identity&&shadow?.passed&&shadow.baseline?.profile_sha256===identity&&(mode!=="verified"||shadow.verified_display&&shadow.live_pb_identity_proven));
-  const shown=trusted&&shadow?.baseline?shadow.baseline.reconstructed:profile.ratings;
+  const shown=profile.ratings;
   const axes=skills.slice(1).map((s,i)=>({s,color:colors[i],value:shown[s]})).sort((a,b)=>(b.value??-1)-(a.value??-1));
   const best=axes[0]?.value!=null?axes[0].s:null;
   const max=Math.max(1,...axes.map(x=>x.value??0));
-  return <section className="panel insights"><h2><i/>Skill rating</h2><label>Rating source <select aria-label="Rating source" value={mode} onChange={e=>{const next=e.target.value as "saved"|"native"|"verified";setMode(next);setShadow(null);if(next!=="saved")void checkNative(next)}}><option value="saved">Saved Etterna (default)</option><option value="native">Native 527 reconstruction (preview)</option><option value="verified">Native 527 · live-verified publication</option></select></label>{mode!=="saved"&&<><button type="button" disabled={checking} onClick={()=>void checkNative(mode)}>{checking?"Validating…":"Revalidate native rating"}</button><p className="muted foot">{trusted?(mode==="verified"?"Live-verified reconstructed rating for this publication.":"Validated reconstructed rating for this publication."):"Showing saved rating until native reconstruction passes."} {shadowError||shadow?.reason||""}</p></>}
+  return <section className="panel insights"><h2><i/>Skill rating</h2>
     <div className="rating-head"><div><small>Overall rating</small><strong>{fmt(shown.Overall)}</strong></div><div><small>Best skillset</small><strong className="best">{best??"—"}</strong></div></div>
     <div className="dan-grid">{(["rc","ln"] as Side[]).map(side=>{const d=profile.final_ratings[side==="rc"?"rice":"ln"];return <button key={side} className="dan-card" onClick={()=>selectSide(side)} title={side==="rc"?"Open Regular Dan rating details":"Open LN Dan plays"}><small>{side==="rc"?"Regular Dan":"LN Dan"}</small><DanBadge label={d?.final_label} side={side}/><span>{fmt(d?.final_raw)}</span></button>})}</div>
     <div className="skill-bars">{axes.map(({s,color,value})=><button className="skill-bar-row" key={s} onClick={()=>selectSkill(s)} title={s+" — "+fmt(value)}><span>{s}</span><span className="skill-track"><span style={{width:(value==null?0:Math.max(0,Math.min(100,value/max*100)))+"%",background:color}}/></span><b>{fmt(value)}</b></button>)}</div>
-    <p className="muted foot">{trusted?"Native 527 reconstructed rating preview; published rating unchanged.":"Saved Etterna player ratings."} Dan values from the last validated publication.</p>
+    <p className="muted foot">Saved Etterna player ratings. Dan values from the last validated publication.</p>
   </section>
 }
 
@@ -71,6 +67,8 @@ function ScoreRow({play,tab,skill,side,sort,onOpen}:{play:Play;tab:Tab;skill:Ski
 }
 
 function App(){
+  const {t}=useLocale();
+  const pollingBusy=React.useRef(true);
   const [profile,setProfile]=useState<Profile|null>(null),[profileError,setProfileError]=useState("");
   const [revision,setRevision]=useState(0);
   const [runtime,setRuntime]=useState<RuntimeStatus|null>(null),[runtimeError,setRuntimeError]=useState("");
@@ -79,6 +77,7 @@ function App(){
     const sequence=++pollSequence.current;
     try{
       const x=await runtimeStatus();if(sequence!==pollSequence.current)return;
+      pollingBusy.current=x.busy;
       const stamp=x.published?JSON.stringify([x.published.published_at,x.published.profile_sha256,x.published.native_profile]):null;
       setQueryPublication(x.busy?null:stamp);
       if(publication.current!==stamp){publication.current=stamp;setRevision(n=>n+1)}
@@ -86,9 +85,12 @@ function App(){
         const comparable=(v:RuntimeStatus|null)=>v?JSON.stringify({...v,monitor:v.monitor?{...v.monitor,checked_at:undefined}:undefined}):"";
         return comparable(old)===comparable(x)?old:x
       });setRuntimeError("")
-    }catch(e){if(sequence===pollSequence.current){invalidateQueries();setRuntimeError(errorText(e))}}
+    }catch(e){if(sequence===pollSequence.current){pollingBusy.current=true;invalidateQueries();setRuntimeError(errorText(e))}}
   }
-  useEffect(()=>{let active=true,busy=false;async function poll(){if(!active||busy)return;busy=true;try{await pollRuntime()}finally{busy=false}}void poll();const t=window.setInterval(()=>void poll(),2000);return()=>{active=false;window.clearInterval(t)}},[]);
+  useEffect(()=>{let active=true;let timer:number|undefined;
+    async function poll(){if(!active)return;await pollRuntime();if(active)timer=window.setTimeout(()=>void poll(),pollingBusy.current?2000:5000)}
+    void poll();return()=>{active=false;window.clearTimeout(timer);pollSequence.current++}
+  },[]);
   async function reload(){try{const result=await updateProfile();await pollRuntime();if(!result.accepted)setRuntimeError(result.reason??"Update unavailable")}catch(e){setRuntimeError(errorText(e))}}
   const [tab,setTab]=useState<Tab>("tracked"),[filters,setFilters]=useState(()=>playFilters(readFilters(PLAY_KEY)));
   const {sort,direction,skill,side,query}=filters[tab];
@@ -102,9 +104,9 @@ function App(){
   const [detailTab,setDetailTab]=useState<DetailTab|undefined>(undefined);
   const [detailHistory,setDetailHistory]=useState<{play:Play|null;chart:Chart|null}[]>([]);
   const detailRequest=React.useRef(0);
-  const [screen,setScreen]=useState<"stats"|"charts"|"recommended"|"progression"|"clears"|"settings">("stats"),[chart,setChart]=useState<Chart|null>(null),[detailContext,setDetailContext]=useState<DetailContext>({tab:"tracked",skill:"Overall",side:"rc"});
-  useEffect(()=>{let active=true;setProfileError("");getProfile().then(x=>{if(active){if(x.ui_revision!==7){setProfileError("Desktop data needs preparation. Use Settings and Reload.");setProfile(null)}else setProfile(x)}},e=>{if(active)setProfileError(errorText(e))});return()=>{active=false}},[revision]);
-  useEffect(()=>{if(screen!=="stats")return;const started=perfStart();let cancelFrame=()=>{};let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,limit:30,offset}).then(x=>{if(active){setPage(x);cancelFrame=afterFrame("Score list ready",started,{tab,items:x.items.length,offset})}},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id);cancelFrame()}},[screen,tab,sort,direction,skill,side,query,offset,revision]);
+  const [screen,setScreen]=useState<"stats"|"charts"|"progression"|"clears"|"settings">("stats"),[chart,setChart]=useState<Chart|null>(null),[detailContext,setDetailContext]=useState<DetailContext>({tab:"tracked",skill:"Overall",side:"rc"});
+  useEffect(()=>{if(!publication.current)return;let active=true;setProfileError("");getProfile().then(x=>{if(active){if(x.ui_revision!==7){setProfileError("Desktop data needs preparation. Use Settings and Reload.");setProfile(null)}else setProfile(x)}},e=>{if(active)setProfileError(errorText(e))});return()=>{active=false}},[revision]);
+  useEffect(()=>{if(screen!=="stats"||!publication.current)return;const started=perfStart();let cancelFrame=()=>{};let active=true;setLoading(true);setError("");setPage(null);const id=window.setTimeout(()=>{getPlays({tab,sort,direction,skill,side,query,limit:30,offset}).then(x=>{if(active){setPage(x);cancelFrame=afterFrame("Score list ready",started,{tab,items:x.items.length,offset})}},e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)})},query?180:0);return()=>{active=false;clearTimeout(id);cancelFrame()}},[screen,tab,sort,direction,skill,side,query,offset,revision]);
   function changeTab(next:Tab){setTab(next);setOffset(0)}
   function selectSkill(s:Skill){changeTab("rated");updateFilter({skill:s,sort:"ssr"},"rated")}
   function browseSide(s:Side){changeTab("dan");updateFilter({side:s,sort:"dan"},"dan")}
@@ -132,8 +134,11 @@ function App(){
   }
   useEffect(()=>{debugLog("Navigation",{screen,tab,sort,direction,skill,side})},[screen,tab,sort,direction,skill,side]);
   const artPrefs=React.useMemo(()=>({small:runtime?.preferences.thumbnails??true,large:runtime?.preferences.backgrounds??true,revision}),[runtime?.preferences.thumbnails,runtime?.preferences.backgrounds,revision]);
-  return <><header className="nav"><div className="brand"><span className="logo">▥</span>Etterna-Tracker</div><button className={screen==="stats"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("stats")}>my stats</button><button className={screen==="charts"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("charts")}>charts</button><button className={screen==="recommended"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("recommended")}>recommended</button><button className={screen==="progression"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("progression")}>progression</button><button className={screen==="clears"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("clears")}>clears</button><button className={screen==="settings"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("settings")} aria-label="Settings">⚙</button><button disabled={runtime?.busy} onClick={()=>void reload()} title="Check and update local profile">{runtime?.busy?"Updating…":"↻ Reload"}</button></header><UpdateStrip status={runtime} error={runtimeError}/>
-    <ArtPreferences.Provider value={artPrefs}><main>{screen==="settings"?<SettingsPage status={runtime} onSaved={()=>void pollRuntime()}/>:screen==="clears"?<ClearsPage revision={revision} onOpen={p=>void openScore(p,{tab:"tracked",skill:"Overall",side:"rc"})}/>:screen==="progression"?<ProgressionPage revision={revision} onOpen={p=>void openScore(p,{tab:"tracked",skill:"Overall",side:"rc"})}/>:screen==="charts"?<ChartLibrary onOpen={openChart} revision={revision}/>:screen==="recommended"?<RecommendedPage onOpen={openChart} revision={revision}/>:<><h1>my stats</h1>
+  if(runtime&&!runtime.published&&screen!=="settings"){
+    return <FirstRun status={runtime} error={runtimeError} refresh={pollRuntime} settings={()=>setScreen("settings")}/>;
+  }
+  return <><header className="nav"><div className="brand"><span className="logo">▥</span>Etterna-Tracker</div><button className={screen==="stats"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("stats")}>{t("My stats","Mis estadísticas")}</button><button className={screen==="charts"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("charts")}>{t("Charts","Mapas")}</button><button className={screen==="progression"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("progression")}>{t("Progression","Progresión")}</button><button className={screen==="clears"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("clears")}>{t("Clears","Clears")}</button><button className={screen==="settings"?"nav-active nav-link":"nav-link"} onClick={()=>setScreen("settings")} aria-label={t("Settings","Configuración")}>⚙</button><button disabled={runtime?.busy} onClick={()=>void reload()} title={t("Check and update local profile","Comprobar y actualizar el perfil local")}>{runtime?.busy?t("Updating…","Actualizando…"):t("↻ Reload","↻ Actualizar")}</button><LanguagePicker/></header>{runtime&&!runtime.published&&<button onClick={()=>setScreen("stats")}>{t("Back to setup","Volver a la configuración")}</button>}<UpdateStrip status={runtime} error={runtimeError}/>
+    <ArtPreferences.Provider value={artPrefs}><main>{screen==="settings"?<SettingsPage status={runtime} onSaved={()=>void pollRuntime()}/>:screen==="clears"?<ClearsPage revision={revision} onOpen={p=>void openScore(p,{tab:"tracked",skill:"Overall",side:"rc"})}/>:screen==="progression"?<ProgressionPage revision={revision} onOpen={p=>void openScore(p,{tab:"tracked",skill:"Overall",side:"rc"})}/>:screen==="charts"?<ChartLibrary onOpen={openChart} revision={revision}/>:<><h1>{t("My stats","Mis estadísticas")}</h1>
     {profileError?<section className="panel error">{profileError}<p>Configure your installation in Settings, then Reload.</p></section>:!profile?<section className="panel">Loading local profile…</section>:<section className="profile"><div className="avatar">{profile.avatar?<img src={profile.avatar} alt="Etterna profile avatar"/>:"▥"}</div><div className="profile-name"><h2>{profile.name}</h2><small>Etterna · 4K · local profile</small></div><div className="header-stat"><b>{count(profile.plays)}</b><small>plays</small></div><div className="header-stat"><b>{count(profile.active_days)}</b><small>active days</small></div><div className="header-stat"><b>{count(profile.selected_scores)}</b><small>Dan clears</small></div><div className="profile-footer"><div className="header-stat" title={profile.best_day??"No dated plays"}><b>{count(profile.best_day_plays??0)}</b><small>Best day · {profile.best_day??"—"}</small></div><div className="header-stat" title={[profile.streak_start,profile.streak_end].filter(Boolean).join(" – ")}><b>{count(profile.longest_streak??0)}d</b><small>Longest streak</small></div></div></section>}
     <div className="layout"><section className="feed"><div className="tabs" role="tablist" aria-label="Plays">{tabs.map(([id,label])=><button key={id} role="tab" aria-selected={tab===id} className={tab===id?"active":""} onClick={()=>changeTab(id)}>{label}</button>)}</div>
     <div className="controls">
@@ -152,7 +157,6 @@ function App(){
     <footer>{profile&&<span title={`Last published local snapshot. ${count(profile.metadata_coverage)} of ${count(profile.plays)} plays have native MSD metadata.`}>Last updated {new Date(profile.published_at).toLocaleString()} · Local snapshot</span>}</footer></>}</main>
     {regularOpen&&<RegularRating active={!detail&&!chart} revision={revision} onClose={()=>setRegularOpen(false)} onBrowse={()=>{setRegularOpen(false);browseSide("rc")}} onOpen={p=>void openScore(p,{tab:"dan",skill:"Overall",side:"rc"})}/>}
     {(detail||chart)&&<ChartDetail key={detailContext.tab+":"+(detail?.score_key??chart?.chart_id)+":"+detailHistory.length} initialTab={detailTab} play={detail} chart={chart} context={detailContext} player={profile?.name} error={detailError} onClose={closeDetails} onBack={backDetails} onSelect={selectHistoryScore}/> }</ArtPreferences.Provider>
-    <DebugBridge/>
   </>
 }
-createRoot(document.getElementById("root")!).render(<App/>);
+createRoot(document.getElementById("root")!).render(<LocaleProvider><App/></LocaleProvider>);
