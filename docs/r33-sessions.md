@@ -1,6 +1,6 @@
 # R33A y R33B · Sesiones experimentales
 
-En la rama de desarrollo con MinaCalc 527 ya configurado, ejecuta `python scripts/desktop_dev.py` y abre **sessions**. La interfaz usa el perfil de Settings y la base de datos del lanzador. El modo empaquetado todavía no incluye los motores experimentales. No se modifica la clasificación predeterminada.
+En la rama de desarrollo con MinaCalc 527 ya configurado, ejecuta `python scripts/desktop_dev.py --experimental` y abre **sessions**. La interfaz usa el perfil de Settings y la base de datos del lanzador. El lanzador usa una BD separada por defecto; para reutilizar una existente especifica --db con su ruta absoluta. El modo empaquetado todavía no incluye los motores experimentales. No se modifica la clasificación predeterminada.
 
 ## Lista rápida para practicar
 

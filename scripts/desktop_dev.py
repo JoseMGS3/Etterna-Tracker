@@ -19,8 +19,12 @@ def main():
     p.add_argument("--prepare-only",action="store_true")
     p.add_argument("--refresh",action="store_true",help="Run an incremental update using saved settings")
     p.add_argument("--install",action="store_true",help="Install/update frontend development dependencies")
+    p.add_argument("--experimental",action="store_true",help="Enable development-only recommendations, models and sessions")
     a=p.parse_args()
+    os.environ["ETTERNA_TRACKER_EXPERIMENTAL"]="1" if a.experimental else "0"
     db=a.db.resolve()
+    if a.experimental and db== (data/"desktop-ui.db").resolve():
+        db=(data.parent/"dev-experimental"/"desktop-ui.db").resolve()
     db.parent.mkdir(parents=True,exist_ok=True)
     env=dict(os.environ,PYTHONIOENCODING="utf-8")
     env.pop("ETTERNA_TRACKER_BUNDLE",None)

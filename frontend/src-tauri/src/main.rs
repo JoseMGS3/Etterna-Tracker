@@ -141,6 +141,12 @@ impl Backend {
 
     fn query_with_timeout(&mut self, command: String, args: Value, runtime: bool,timeout:Duration) -> Result<Value, String> {
         let allowed=if runtime { matches!(command.as_str(), "status" | "settings" | "discover" | "save" | "update" | "library_status" | "library_start" | "library_resume" | "library_pause" | "library_cancel") } else { matches!(command.as_str(), "profile" | "plays" | "score" | "judgments" | "dan_judgments" | "charts" | "history" | "artwork" | "progression" | "clears" | "contributions" | "regular_rating" | "health" | "export_health" | "library_preview" | "library_charts") };
+        let experimental = cfg!(debug_assertions) && env::var("ETTERNA_TRACKER_EXPERIMENTAL").ok().as_deref() == Some("1") && env::var_os("ETTERNA_TRACKER_BUNDLE").is_none();
+        let allowed = allowed || (experimental && if runtime {
+            matches!(command.as_str(), "native_mina_status" | "native_mina_probe" | "native_mina_clear" | "native_rating_shadow" | "native_rating_verified" | "r33_session")
+        } else {
+            matches!(command.as_str(), "recommended" | "personal_model" | "library_parity")
+        });
         if !allowed || !args.is_object() {
             return Err("Unsupported desktop query".into());
         }

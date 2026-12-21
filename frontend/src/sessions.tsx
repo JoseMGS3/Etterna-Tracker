@@ -16,12 +16,12 @@ type Session = Partial<Filters> & {
 const steps = ["Calentar","Capturar","Jugar","Auditar"];
 const step:Record<Phase,number> = {quick:2,idle:0,warmup:0,capture:1,preview:1,active:2,closed:3,post:3,done:4};
 const guidance:Record<Phase,[string,string]> = {
-  quick:["Lista rápida","Práctica libre con la última búsqueda guardada. Se excluyen los mapas de esa sesión y sus familias. Las estimaciones pueden haber cambiado. No se inicia una auditoría."],
+  quick:["Lista rápida","Práctica libre con la última búsqueda guardada. Se excluyen los charts de esa sesión y sus familias. Las estimaciones pueden haber cambiado. No se inicia una auditoría."],
   idle:["Sesión experimental","Calienta antes de medir tu rating. La selección se calculará con tus últimas partidas guardadas."],
   warmup:["Calentamiento libre","Juega lo que quieras. Cuando termines, cierra Etterna para guardar el perfil. La captura instala un exportador temporal en Rebirth."],
   capture:["Captura inicial","Abre Etterna y espera en selección de música sin jugar. Al continuar se restaurará Rebirth, se verificará la geometría y se calcularán los candidatos."],
   preview:["Revisa tu selección","Mantén Etterna en selección sin jugar. La duración ya incluye el rate. El tramo continuo mide el tiempo sin pausas mayores a 0,25 s. No hay límites de duración predeterminados."],
-  active:["Sesión en curso","Un intento por mapa al rate indicado. Marca Jugado si Etterna guardará el score, incluso si fallaste. Usa Fallo sin score solo si no se guardó."],
+  active:["Sesión en curso","Un intento por chart al rate indicado. Marca Jugado si Etterna guardará el score, incluso si fallaste. Usa Fallo sin score solo si no se guardó."],
   closed:["Sesión cerrada","Mantén Etterna cerrado. Prepara la captura final de Rebirth antes de jugar otras canciones."],
   post:["Captura final","Abre Etterna y espera en selección de música sin jugar. Al auditar se restaura Rebirth y se comprueban los replays."],
   done:["Auditoría completada","El informe y los registros de esta sesión se conservan al comenzar la siguiente."],
@@ -50,7 +50,7 @@ function forecast(msd?:number|null, point?:number|null){
     typeof n==="number"&&Number.isFinite(n)?(percent?(100*n).toFixed(2)+"%":n.toFixed(2)):"—";
   return <small className="r33-forecast">
     <span>MSD <b>{value(msd)}</b></span>
-    <span title="Precisión normalizada estimada para este rate si completas el mapa">ACC predicha <b>{value(point,true)}</b></span>
+    <span title="Precisión normalizada estimada para este rate si completas el chart">ACC predicha <b>{value(point,true)}</b></span>
   </small>;
 }
 function duration(seconds:number){
@@ -85,7 +85,7 @@ function Preview({data,busy,send,quick=false}:{quick?:boolean;data:Filters;busy:
       </fieldset>
     </form></details>
     <div className="r33-numbers" aria-live="polite">
-      <b>{picks.length} mapas · {duration(picks.reduce((sum,p)=>sum+p.values.duration,0))}</b>
+      <b>{picks.length} charts · {duration(picks.reduce((sum,p)=>sum+p.values.duration,0))}</b>
       <span>{available} familias disponibles</span><span>{excluded.length} retiradas</span>
     </div>
     {dirty&&<p role="status">Aplica los cambios para actualizar la lista antes de iniciar.</p>}

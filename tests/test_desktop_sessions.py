@@ -15,6 +15,9 @@ from tracker.incremental_store import file_hash
 
 class SessionTests(unittest.TestCase):
     def setUp(self):
+        env = patch.dict("os.environ", {"ETTERNA_TRACKER_EXPERIMENTAL": "1"})
+        env.start()
+        self.addCleanup(env.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()

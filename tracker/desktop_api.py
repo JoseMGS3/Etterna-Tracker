@@ -152,9 +152,10 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
         p=score.to_dict();key=p["score_key"];r=report["scores"][key]
         if p["chart_key"]!=r.get("chart_key") or p["rate"]!=r.get("rate"):raise ValueError("Profile/report identity differs")
         if r["status"]=="ignored_non_4k":continue
-        trial=r;sides=set();dan_tiles=[];side_labels={};primary_counts=None;side_details={};side_counts={}
+        trial=r;sides=set();dan_tiles=[];side_labels={};primary_counts=None;side_details={};side_counts={};verified_category=None
         try:
             t=select_trial(r);validate_trial(t)
+            verified_category=t.get("chart_category")
             targets,_=side_targets(t);trial=t
             for side,item in targets:
                 try:
@@ -223,7 +224,7 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
                     max_combo=p.get("max_combo"),played_seconds=p.get("played_seconds"),
                     judgments=primary_counts,side_judgments=side_counts,dan_detail=side_details,
                     native_judgments=native_judgment_summary(score),
-                    category=trial.get("chart_category") if sides else None,
+                    category=verified_category,
                     note_count=trial.get("note_count") if sides else None,holds=trial.get("source_holds") if sides else None)
         search=" ".join(x for x in (title,artist,charter) if x).casefold()
         row=(key,p["chart_key"],title,artist,charter,difficulty,p["pack"],p["date_time"],
@@ -411,15 +412,23 @@ def regular_rating_details(db,args):
 
 def dispatch(path,command,args):
     if command in ("recommended","personal_model","library_parity"):
-        raise ValueError("Unavailable in the public edition")
+        from .desktop_runtime import experimental_enabled
+        if not experimental_enabled():raise ValueError("Unavailable in the public edition")
     if not isinstance(args,dict):raise ValueError("Arguments must be an object")
     if command in ("health","export_health"):
         from .desktop_health import check,export
         return check(path) if command=="health" else export(path)
     if command in ("library_preview","library_charts"):
         if "native527" in (args.get("engine"),args.get("msd_engine")):
-            raise ValueError("Unavailable in the public edition")
-        from .desktop_library_analysis import preview,chart_page
+            from .desktop_runtime import experimental_enabled
+            if not experimental_enabled():raise ValueError("Unavailable in the public edition")
+        native=(args.get("engine")=="native527" if command=="library_preview" else args.get("msd_engine")=="native527")
+        if native:
+            from .desktop_runtime import experimental_enabled
+            if not experimental_enabled():raise ValueError("Unavailable in the public edition")
+            from scripts.native_mina_library import preview,chart_page
+        else:
+            from .desktop_library_analysis import preview,chart_page
         return preview(path,args) if command=="library_preview" else chart_page(path,args)
     with readonly(path,check=True) as db:
         db.execute("BEGIN")
@@ -445,6 +454,39 @@ def dispatch(path,command,args):
                 score=db.execute("SELECT payload FROM plays WHERE score_key=?",(item["score_key"],)).fetchone()
                 item["play"]=json.loads(score[0]) if score else None
             return result
+        if command=="recommended":
+            from .desktop_charts import recommend
+            experimental={"expected_accuracy","expected_playability","expected_max_msd","expected_max_jack"}
+            if not experimental.intersection(args):return recommend(path,db,args)
+            from .desktop_charts import recommend_options
+            from .desktop_library_analysis import config_root
+            from .bundled_runtime import bundle_root
+            accuracy=args.get("expected_accuracy","v3")
+            policy=args.get("expected_playability","unrestricted")
+            a=recommend_options({k:v for k,v in args.items() if k not in experimental})
+            if (accuracy not in ("v3","continuous") or policy not in ("unrestricted","comfort","balanced","challenge")
+                or a["tab"]!="ssr_gain" or a.get("gain_model")!="expected"
+                or (accuracy=="continuous" or policy!="unrestricted") and a.get("expected_distribution","logit")!="logit"):
+                raise ValueError("Invalid Expected Gain accuracy or playability policy (experimental modes require Logit)")
+            limits={}
+            for k in ("expected_max_msd","expected_max_jack"):
+                if k not in args:continue
+                v=args[k]
+                if type(v) not in (int,float) or not 1<=v<=100:
+                    raise ValueError("Invalid Expected Gain MSD limit")
+                limits[k]=v
+            if accuracy=="v3" and policy=="unrestricted" and not limits:
+                return recommend(path,db,{k:v for k,v in args.items() if k not in experimental})
+            config,_=config_root(path)
+            if config.get("mina_engine")!="native527" or bundle_root():raise ValueError("Experimental Expected Gain requires development MinaCalc 527")
+            from scripts.native_mina_expected_adaptive import recommend_expected
+            return recommend_expected(path,db,dict(a,expected_accuracy=accuracy,expected_playability=policy,**limits))
+        if command=="personal_model":
+            from .desktop_insights import personal_model_query
+            return personal_model_query(db,args)
+        if command=="library_parity":
+            from .desktop_charts import library_parity
+            return library_parity(path,db,args)
         if command=="regular_rating":return regular_rating_details(db,args)
         if command=="plays":return query_plays(db,args)
         if command=="charts":return library_query(db,args)

@@ -65,9 +65,26 @@ class PublicDesktop(unittest.TestCase):
             for token in ("Desktop/a/Etterna","00000002","pruebasgpt","mh-audit-"):
                 self.assertNotIn(token,source)
         main=(root/"frontend/src/main.tsx").read_text(encoding="utf-8")
-        for token in ("RecommendedPage","Sessions","nativeRatingVerified","nativeRatingShadow"):
-            self.assertNotIn(token,main)
+        self.assertIn("experimental&&mode!==",main)
+        self.assertIn("{experimental&&<><label>Rating source",main)
+        self.assertIn('runtime?.experimental&&screen==="recommended"',main)
+        self.assertIn('runtime?.experimental&&screen==="sessions"',main)
+        self.assertIn('runtime?.experimental&&<><button',main)
         rust=(root/"frontend/src-tauri/src/main.rs").read_text(encoding="utf-8")
         allowed=next(x for x in rust.splitlines() if "let allowed=if runtime" in x)
         for token in ("recommended","personal_model","r33_session","native_mina","native_rating","library_parity"):
             self.assertNotIn(token,allowed)
+
+    def test_opt_in_denied_for_packaged_runtime(self):
+        with patch.dict(os.environ,{"ETTERNA_TRACKER_EXPERIMENTAL":"1"}):
+            self.assertTrue(rt.experimental_enabled())
+            with patch.object(rt,"bundle_root",return_value=self.base):
+                self.assertFalse(rt.experimental_enabled())
+                with self.assertRaisesRegex(ValueError,"public edition"):
+                    rt.Controller(self.db,start_thread=False).dispatch("r33_session",{})
+
+    def test_session_opt_in_dispatch(self):
+        controller=rt.Controller(self.db,start_thread=False)
+        with patch.dict(os.environ,{"ETTERNA_TRACKER_EXPERIMENTAL":"1"}), patch("tracker.desktop_sessions.dispatch",return_value={"phase":"idle"}) as dispatch:
+            self.assertEqual(controller.dispatch("r33_session",{}),{"phase":"idle"})
+            dispatch.assert_called_once_with(controller,{})

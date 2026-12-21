@@ -47,7 +47,7 @@ export function DanCreditRail({play,side}:{play:Play;side:Side}){
  return <div className="dan-rail">
   <div className="dan-rail-title"><span>DAN CREDIT</span>{hover!=null&&<small>{hoverLabel(hover,side)} · {fmt(hover)}</small>}</div>
   <div className="dan-rail-comparison">
-   <div><small><i className="rail-map-key"/>Map</small><strong>{fmt(chart)}</strong><span>{d?.raw_label??"—"}</span></div>
+   <div><small><i className="rail-map-key"/>Chart</small><strong>{fmt(chart)}</strong><span>{d?.raw_label??"—"}</span></div>
    <span className="rail-arrow" aria-hidden="true">→</span>
    <div><small><i className="rail-play-key" style={{background:credit!=null?accent:"currentColor"}}/>Your play</small><strong style={{color:credit!=null?accent:undefined}}>{fmt(credit)}</strong><span>{d?.credit_label??"No dan credit"}</span></div>
    {shift!==0&&<small className="rail-shift">{shift>0?"+":"−"}{(Math.abs(shift)/100).toFixed(2)} for accuracy</small>}
@@ -64,7 +64,7 @@ export function DanCreditRail({play,side}:{play:Play;side:Side}){
       <i className="rail-arm play" style={{bottom:at(credit)+"%",background:accent}}/>
      </>}
      {hover!=null&&<i className="rail-hover" style={{bottom:at(hover)+"%"}}/>}
-     {chart!=null&&<i className="rail-map-marker" title={"Map: "+fmt(chart)} style={{bottom:at(chart)+"%"}}/>}
+     {chart!=null&&<i className="rail-map-marker" title={"Chart: "+fmt(chart)} style={{bottom:at(chart)+"%"}}/>}
      {credit!=null&&<i className="rail-play-marker" title={"Your play: "+fmt(credit)} style={{bottom:at(credit)+"%",background:accent}}/>}
     </div>
    </div>

@@ -23,6 +23,11 @@ import uuid
 from .bundled_runtime import bundle_root,fixed_settings,node_binary,reference_manifest
 
 REPO=Path(__file__).resolve().parents[1]
+
+def experimental_enabled():
+    """The public runtime remains closed even if an inherited env var is set."""
+    return not bundle_root() and os.environ.get("ETTERNA_TRACKER_EXPERIMENTAL")=="1"
+
 PATH_FIELDS=("root","profile","index","state","engine","upstream","manifest","reform_catalog","verified_references","theory","seed_report")
 BOOL_FIELDS=("auto_update","update_on_startup","thumbnails","backgrounds","minimize_to_tray","verified_practice","fast_metadata","mina527_cache")
 DEFAULTS={"auto_update":True,"update_on_startup":True,"thumbnails":True,"backgrounds":True,
@@ -167,7 +172,7 @@ def bootstrap(db,seed,report_path=None):
 def settings(db):
     c=read_json(config_path(db))
     if not isinstance(c,dict) or c.get("schema")!=1:raise ValueError("Desktop settings not initialized")
-    return fixed_settings({**DEFAULTS, **c, "mina_engine":"legacy"},db)
+    return fixed_settings(dict(DEFAULTS,**c) if experimental_enabled() else {**DEFAULTS, **c, "mina_engine":"legacy"},db)
 
 def normalize_changes(old,args):
     if not isinstance(args,dict):raise ValueError("Settings must be an object")
@@ -418,7 +423,7 @@ class Controller:
     def note(self,state,detail,**extra):
         self.monitor={"state":state,"detail":detail,"checked_at":now(),**extra}
     def session_busy(self):
-        if bundle_root():return False
+        if not experimental_enabled():return False
         from .desktop_sessions import running
         return bool(self.session_child and self.session_child.poll() is None) or running(self.db)
 
@@ -535,7 +540,7 @@ class Controller:
                     self.note("check_error",str(e)[:1000])
             self.stop.wait(5)
     def dispatch(self,action,args):
-        if not isinstance(action,str) or action=="r33_session" or action.startswith(("native_mina_","native_rating_")):
+        if not isinstance(action,str) or ((action=="r33_session" or action.startswith(("native_mina_","native_rating_"))) and not experimental_enabled()):
             raise ValueError("Unavailable in the public edition")
         with self.guard:
             if action=="r33_session":
@@ -549,19 +554,45 @@ class Controller:
                 elif busy:s=dict(s,state="running",stage=s.get("stage") if s.get("state")=="running" else "Starting update")
                 elif s.get("state")=="running":s=dict(s,state="error",stage="Interrupted update; retry",error="Previous update did not finish")
                 elif s.get("state")=="pending":s=dict(s,stage="Profile changed; automatic retry pending" if c["auto_update"] else "Profile changed; Reload to retry")
-                return {"update":s,"published":published(self.db),"busy":busy,"blockers":blockers(c,self.db),"monitor":self.monitor,
+                return {"experimental":experimental_enabled(),"update":s,"published":published(self.db),"busy":busy,"blockers":blockers(c,self.db),"monitor":self.monitor,
                         "preferences":{k:c[k] for k in BOOL_FIELDS+("cache_mib",)}}
             if action=="settings":
                 root=bundle_root()
                 theory=root/"engines/etterna-dan-theoretical.exe" if root else None
                 return dict({k:v for k,v in settings(self.db).items() if k!="baseline"},bundled=root is not None,
                             bundled_theory=str(theory) if theory and theory.is_file() else "")
+            if action=="native_rating_verified":
+                if args:raise ValueError("Verified rating does not accept arbitrary inputs")
+                if bundle_root():raise ValueError("MinaCalc 527 packaging pending")
+                if self.busy():raise ValueError("Verified rating unavailable during another operation")
+                from scripts.native_mina_rating_admission import safe_verified_locked
+                with exclusive(update_lock(self.db)):
+                    return safe_verified_locked(self.db)
+            if action=="native_rating_shadow":
+                if args:raise ValueError("Shadow diagnostics do not accept arbitrary inputs")
+                if bundle_root():raise ValueError("MinaCalc 527 packaging pending")
+                if self.busy():raise ValueError("Shadow diagnostics cannot run during another Tracker operation")
+                from scripts.native_mina_rating_shadow import safe_audit_locked
+                with exclusive(update_lock(self.db)):
+                    return safe_audit_locked(self.db)
+            if action in ("native_mina_status","native_mina_probe","native_mina_clear"):
+                if args:raise ValueError("Native diagnostics do not accept arbitrary inputs")
+                c=settings(self.db)
+                if bundle_root():
+                    if action!="native_mina_status":raise ValueError("MinaCalc 527 is not included in this packaged runtime yet")
+                    return {"selected":c["mina_engine"],"effective_production_engine":"legacy","experimental":True,"production_enabled":False,
+                            "available":False,"trusted":False,"engine_error":"Native packaging pending (6O.8.7)","cache_enabled":c["mina527_cache"],"cache_file_bytes":0}
+                from scripts.native_mina_service import status as native_status,probe,clear_cache
+                if action=="native_mina_status":return native_status(self.db,c)
+                if self.busy():raise ValueError("Native diagnostics cannot run during another Tracker operation")
+                with exclusive(update_lock(self.db)):
+                    return clear_cache(self.db,c) if action=="native_mina_clear" else probe(self.db,c)
             if action=="discover":
                 root=args.get("root","")
                 if not isinstance(root,str) or len(root)>4096:raise ValueError("Invalid root")
                 return discover(root)
             if action=="save":
-                if args.get("mina_engine","legacy")!="legacy":
+                if args.get("mina_engine","legacy")!="legacy" and not experimental_enabled():
                     raise ValueError("Unavailable in the public edition")
                 if self.busy():raise ValueError("Settings cannot change during an update")
                 with exclusive(update_lock(self.db)):
@@ -598,7 +629,9 @@ class Controller:
                 requested=current.get("options") if action=="library_resume" else args
                 module="tracker.desktop_library_analysis"
                 if isinstance(requested,dict) and requested.get("engine")=="native527":
-                    raise ValueError("Unavailable in the public edition")
+                    if not experimental_enabled():raise ValueError("Unavailable in the public edition")
+                    from scripts import native_mina_library as native_la
+                    c=native_la.options(requested);native_la.config_root(self.db);module="scripts.native_mina_library"
                 else:
                     c=la.options(requested);la.config_root(self.db)
                 atomic_json(la.control_path(self.db),{})

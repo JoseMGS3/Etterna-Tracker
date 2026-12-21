@@ -8,12 +8,12 @@ Etterna-Tracker is a Windows app for tracking your 4K scores in Etterna. You can
 
 You'll need **Windows x64**, [WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/), and a local Etterna profile. The ZIP includes Python, Node.js, Pillow, and the scoring engines.
 
-1. Sign in to GitHub and find the latest successful **Public Windows x64 portable (R38)** run in [Actions](https://github.com/JoseMGS3/Etterna-Tracker/actions?query=branch%3Arelease%2Fpublic-r38).
-2. Under **Artifacts**, download `Etterna-Tracker-R38-windows-x64` and extract the whole ZIP.
+1. Check [Releases](https://github.com/JoseMGS3/Etterna-Tracker/releases) for a Windows portable download. If no release is available yet, sign in and download `Etterna-Tracker-R38-windows-x64` from the latest successful **Public Windows x64 portable (R38)** [main build](https://github.com/JoseMGS3/Etterna-Tracker/actions?query=branch%3Amain).
+2. Extract the whole ZIP; the executable needs its accompanying runtime folder.
 3. Open `Etterna-Tracker.exe`. Keep the `runtime` folder next to it.
 4. Pick your Etterna installation and profile, then click **Import scores**.
 
-This is an unsigned preview. Each build stays available for 14 days.
+This is an unsigned preview. Actions artifacts expire after 14 days; published release assets are separate.
 
 ## How it works
 
@@ -133,6 +133,8 @@ Open a new PowerShell window in the same folder to launch the development build.
 ```powershell
 .\.venv\Scripts\python.exe scripts\desktop_dev.py
 ```
+
+On the development branch, see [experimental development mode](docs/development-mode.md) to enable the research tools.
 
 <details>
 <summary>Build dependencies and project files</summary>

@@ -9,6 +9,27 @@ import {DanCreditRail} from "./dan-credit-rail";
 import {ChartArt} from "./chart-art";
 import {debugLog,playerUnratedReason} from "./debug-log";
 import {useDebugEnabled} from "./debug-console";
+function danCreditReason(reason:string|undefined){
+ if(!reason)return "No validated credit for this side";
+ if(reason==="below_bar")return "Below the minimum Dan credit accuracy";
+ if(reason==="low_od"||reason==="reference OD below side floor")return "OD below the eligible Dan range";
+ if(reason.includes("secondary")&&reason.includes("rate"))return "Secondary credit is not defined at this rate";
+ if(reason.includes("hold share"))return "Hold share below the secondary LN requirement";
+ if(reason.includes("note share"))return "LN section too small for secondary credit";
+ if(reason.includes("0.5 Dan"))return "LN section difficulty is less than 0.5 Dan above RC";
+ if(reason.includes("tile"))return "Validated RC skill classification unavailable";
+ if(reason.includes("Hybrid")||reason.includes("hybrid"))return "Required Mixed side evidence unavailable";
+ return "Replay or chart evidence does not qualify";
+}
+function MixedDanCredit({play}:{play:Play}){
+ const audit=play.dan_audit as {rejections?:Record<string,string>;candidate_sides?:Side[];kept_sides?:Side[]}|null;
+ const rejected=audit?.rejections??{};
+ if(play.category!=="hybrid"&&!Object.values(rejected).some(r=>typeof r==="string"&&/hybrid/i.test(r)))return null;
+ return <section className="panel"><h3>Mixed chart · Dan credit</h3>{(["rc","ln"] as const).map(side=>{
+ const credit=play[side],raw=play.dan_detail?.[side]?.raw;
+ return <div key={side}><b>{side==="rc"?"RC (Regular)":"LN"}</b> · Chart Dan {fmt(raw)} · Credit {fmt(credit)}<p className="muted foot">{credit!=null?(play.selected_sides.includes(side)?"Selected clear for this chart family":"Eligible clear; not the selected clear for this side"):danCreditReason(rejected[side]??rejected.score)}</p></div>;
+ })}</section>;
+}
 const fmt=(x:number|null|undefined,d=2)=>x==null?"—":x.toFixed(d);
 const acc=(x:number|null|undefined)=>x==null?"—":fmt(x*100)+"%";
 const count=(x:number|null|undefined)=>x==null?"—":x.toLocaleString("en-US");
@@ -47,7 +68,7 @@ export function ChartDetail({play,chart,context,player,onClose,onBack,onSelect,e
  const labels=["Marvelous","Perfect","Great","Good","Boo","Miss"],colors=["#a3e0e9","#f3d064","#9bdd67","#659ce3","#9ea5b0","#e65f76"];
  return <div className="modal-shade" onClick={onClose}><section className="score-detail" role="dialog" aria-modal="true" aria-label="Chart and score details" onClick={e=>e.stopPropagation()}>
   <div className="detail-hero"><ChartArt id={play?.art_id??id} size="large"/><div className="hero-shade"/><div className="detail-hero-content"><div className="detail-tags"><button type="button" className="detail-back" aria-label="Go back to previous menu" title="Back (Esc)" onClick={onBack}>← Back</button><span>4K</span>{(play?.category??chart?.analysis?.category)&&<span>{(play?.category??chart?.analysis?.category)?.toUpperCase()}</span>}<button aria-label="Close details" onClick={onClose}>×</button></div><div className="hero-title"><div><h2>{source.title}</h2><small>{source.artist??"Unknown artist"}{source.charter?" · mapped by "+source.charter:""}</small><div className="hero-meta"><span>MSD {fmt(source.msd)}</span><span>{source.dominant??"—"}</span>{(play||chart?.analysis_rate!=null)&&<RateBadge rate={play?.rate??chart?.analysis_rate??1}/>}</div></div><div className="hero-rating"><strong style={{color:msdColor(header)}}>{fmt(header)}</strong><small>{metric}</small></div></div></div></div>
-  <div className="detail-tabs" role="tablist">{(["score","map","scores"] as const).filter(t=>t!=="score"||play).map(t=><button role="tab" aria-selected={tab===t} className={tab===t?"active":""} key={t} onClick={()=>setTab(t)}>{t==="map"?"Map info":t}</button>)}</div>
+  <div className="detail-tabs" role="tablist">{(["score","map","scores"] as const).filter(t=>t!=="score"||play).map(t=><button role="tab" aria-selected={tab===t} className={tab===t?"active":""} key={t} onClick={()=>setTab(t)}>{t==="map"?"Chart info":t}</button>)}</div>
   <div className="detail-content">
    {error&&<p className="error">{error}</p>}
    {tab==="score"&&play&&<div className={"score-detail-grid "+((context.tab==="rated"||context.tab==="dan")?"has-side":"")}><div className="score-summary">
@@ -57,7 +78,7 @@ export function ChartDetail({play,chart,context,player,onClose,onBack,onSelect,e
     {simulated&&<details className="dan-judgment-details"><summary>Dan simulation judgments (not native)</summary><div className="detail-judgments">{["MAX","300","200","100","50","Miss"].map((l,i)=><div key={l}><strong style={{color:colors[i]}}>{count(simulated[i+1])}</strong><small>{l}</small></div>)}</div><small>These judgments use the Dan simulation rules and may differ from Etterna.</small></details>}
     {judgmentError&&<p className="error foot">{judgmentError}</p>}
     <div className="detail-bottom"><Stat label="Max combo" value={play.max_combo==null?"—":count(play.max_combo)+"x"}/><div className="detail-stat"><div><RateBadge rate={play.rate}/></div><small>Rate</small></div><Stat label="Dan accuracy V1" value={play.accuracy_v1==null?"—":fmt(play.accuracy_v1)+"%"}/><Stat label="Dan accuracy V2" value={play.accuracy_v2==null?"—":fmt(play.accuracy_v2)+"%"}/></div>
-    <p className="muted foot">{play.modifiers||"No recorded modifiers"}{debug&&<> · {play.status.replaceAll("_"," ")}</>}</p>{play.unrated_reasons?.length?<p className="muted foot">{debug?play.unrated_reasons.join(" · "):playerUnratedReason(play.unrated_reasons)}</p>:null}
+    <MixedDanCredit play={play}/><p className="muted foot">{play.modifiers||"No recorded modifiers"}{debug&&<> · {play.status.replaceAll("_"," ")}</>}</p>{play.unrated_reasons?.length?<p className="muted foot">{debug?play.unrated_reasons.join(" · "):playerUnratedReason(play.unrated_reasons)}</p>:null}
    </div>{context.tab==="rated"&&<div className="detail-side"><div className="skill-detail-head"><div><small>SKILL RATING</small><div>{context.skill}</div></div><strong style={{color:msdColor(ssr)}}>{fmt(ssr)}</strong></div><Bars values={play.ssrs} selected={context.skill}/></div>}{context.tab==="dan"&&<div className="detail-side"><DanCreditRail key={play.score_key+":"+context.side} play={play} side={context.side}/></div>}
    <div className="score-replay-panel">
     <div className="tabs judgment-mode"><button className={plotMode==="native"?"active":""} onClick={()=>setPlotMode("native")}>Etterna Native</button><button className={plotMode==="dan"?"active":""} onClick={()=>setPlotMode("dan")}>Dan Simulation</button></div>
