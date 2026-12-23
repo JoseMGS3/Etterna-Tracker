@@ -1,6 +1,6 @@
 """On-demand display-only reconstruction of the published Dan judgments.
 
-Strict ordinary source path only. Never infer note positions from aggregate
+Use ordinary geometry or independently verified cached OSU geometry. Never infer note positions from aggregate
 counts, never replace published ratings, and refuse unmatched reconstructions.
 """
 from bisect import bisect_left
@@ -84,6 +84,39 @@ def release_evidence(request,trace):
         out.append(dict(e,release_evidence=status,recorded_release_offset=offset))
     return out
 
+def plot_geometry(root,chart,timeline,play,*,mirror=False):
+    """Replay a verified cached OSU geometry path without guessing note types.
+
+    Older publications omit geometry_policy. Permit the exact cached
+    fallback only for the known ordinary parser rejection; all native
+    source, typed inventory and clock gates still apply.
+    """
+    from .replay_cached_timing import POLICY,prepare_cached_geometry,verify_cached_replay
+    policy=play.get("geometry_policy")
+    if mirror or policy!=POLICY:
+        try:
+            return full_geometry(chart)
+        except ValueError as exc:
+            if (mirror or policy is not None or chart.get("format")!="osu"
+                    or str(exc)!="unsupported osu object type"):
+                raise
+    if chart.get("format")!="osu":
+        raise ValueError("Cached OSU geometry requires an OSU source")
+    source_rows=play.get("cached_osu_source_rows")
+    candidate,proof=prepare_cached_geometry(root,chart,source_rows=source_rows is True)
+    try:
+        verify_cached_replay(timeline,candidate,proof)
+    except ValueError as exc:
+        if (source_rows is not None or proof.get("precision_recovery") or
+                not proof.get("source_playback_head_row_difference") or
+                str(exc) not in ("alternate osu press reference differs",
+                                 "alternate osu miss reference differs")):
+            raise
+        candidate,proof=prepare_cached_geometry(root,chart,source_rows=True)
+        verify_cached_replay(timeline,candidate,proof)
+    return candidate
+
+
 def detail(root,play,side,upstream):
     if side not in ("rc","ln"):raise ValueError("Invalid Dan side")
     display=(play.get("display_simulations") or {}).get(side)
@@ -109,7 +142,7 @@ def detail(root,play,side,upstream):
             if variant_key(chart["file_sha256"],chart["chart_index"])==play["variant_key"]:matches.append(chart)
         except (OSError,ValueError,KeyError,TypeError):continue
     if not matches:raise ValueError("Published source variant not found in native cache")
-    chart=matches[0];geometry=full_geometry(chart)
+    chart=matches[0]
     paths=replay_paths(root,play["score_key"])
     path=paths.get("InputDataCompressed") or paths.get("InputData")
     if not path:raise ValueError("Physical InputData unavailable")
@@ -120,6 +153,7 @@ def detail(root,play,side,upstream):
     timeline=load_input_timeline(path,score,compressed=bool(paths.get("InputDataCompressed")))
     timeline=canonicalize_cross_lane_order(timeline)
     mirror=mirror_enabled(play.get("modifiers"),timeline.header.modifiers)
+    geometry=plot_geometry(root,chart,timeline,play,mirror=mirror)
     if mirror:
         if play.get("geometry_transform")!="mirror_4k_v1":
             raise ValueError("Mirror simulation has no verified transform evidence")

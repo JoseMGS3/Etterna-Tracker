@@ -133,6 +133,17 @@ class CachedTimingTests(unittest.TestCase):
             self.assertEqual(omitted_proof["object_recovery"],"osu_type132_native_omission_v1")
             self.assertEqual(omitted_proof["omitted_type132_endpoints"],[[3,750,900]])
             self.assertEqual(omitted_proof["imported_source_heads"],4)
+            from tracker.desktop_dan_plot import plot_geometry
+            # Both an older desktop snapshot and a new policy-pinned one
+            # reconstruct precisely the same independently proven native notes.
+            for play in ({},{"geometry_policy":"osu_cached_timing_float32_v1",
+                              "cached_osu_source_rows":False}):
+                recovered=plot_geometry(root,chart,timeline,play)
+                self.assertEqual(recovered,omitted)
+                with self.assertRaises(ValueError):
+                    plot_geometry(root,chart,replace(timeline,markers=()),play)
+            with self.assertRaises(ValueError):
+                plot_geometry(root,chart,timeline,{},mirror=True)
             verify_cached_replay(timeline,omitted,omitted_proof)
             with self.assertRaises(ValueError):
                 verify_cached_replay(replace(timeline,markers=timeline.markers+(
