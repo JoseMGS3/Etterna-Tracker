@@ -346,6 +346,11 @@ fn main() {
         .manage(NativeDebugState::default())
         .invoke_handler(tauri::generate_handler![desktop_query,desktop_runtime,desktop_debug])
         .setup(|app|{
+            if cfg!(debug_assertions) && env::var_os("ETTERNA_TRACKER_BUNDLE").is_none() {
+                if let Some(window)=app.get_webview_window("main") {
+                    window.set_title("Etterna-Tracker Dev — My Stats")?;
+                }
+            }
             use tauri::menu::{Menu,MenuItem};
             use tauri::tray::{TrayIconBuilder,TrayIconEvent,MouseButton,MouseButtonState};
             let open=MenuItem::with_id(app,"open","Open Etterna-Tracker",true,None::<&str>)?;
