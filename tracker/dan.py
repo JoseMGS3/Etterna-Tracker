@@ -361,7 +361,12 @@ def classify_one(chart, rates, engine, *, theoretical_rates=False):
             errors[label] = str(exc)
     for result in verdicts.values():
         result["chart_dan_candidate_sides"] = chart_dan_candidates(result)
+    section_audit=None
+    if base.get("hybrid") is True:
+        from .hybrid_credit import ln_window_audit
+        section_audit=ln_window_audit(source[3])
     return {"status": "calculated", "transport": source[0],
+            **({"ln_window_audit":section_audit} if section_audit else {}),
             "original_od": chart["original_od"], "reference_od": od, "od_policy": OD_POLICY,
             "od_source": reason, "bootstrap_at_od9": initial,
             "bootstrap_final_category_changed": initial is not None and initial["category"] != base["category"],

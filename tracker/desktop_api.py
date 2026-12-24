@@ -277,6 +277,7 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
                     display_simulations=simulation_display,simulation_reasons=simulation_reasons,
                     geometry_transform=trial.get("geometry_transform"),
                     geometry_policy=trial.get("geometry_policy"),
+                    r41_diagnostic=trial.get("r41_diagnostic") if r["status"]=="diagnostic_simulated" else None,
                     cached_osu_source_rows=(bool((trial.get("cached_osu_timing") or {}).get("row_clock_recovery"))
                                             if trial.get("cached_osu_timing") else None),
                     native_judgments=native_judgment_summary(score),

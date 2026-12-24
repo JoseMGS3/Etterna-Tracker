@@ -63,6 +63,24 @@ class EarlyHoldMissTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"ChartKey"):
                 verify_early_hold_misses(replace(timeline,header=replace(header,chart_key="wrong")),geometry,chart,v2)
 
+            extra=text+"192,192,1500,1,0,0:0:0:0:\n"
+            path.write_text(extra,encoding="utf-8")
+            chart["file_sha256"]=hashlib.sha256(path.read_bytes()).hexdigest()
+            clocks=[]
+            anchors,holds,notes,_=osu_objects(extra,clock_out=clocks)
+            geo=replace(geometry,anchors=anchors,holds=holds,notes=notes,row_clock=clocks[0])
+            hdr=replace(header,chart_key=_chart_key(geo,{0:120}))
+            def mixed(offset):
+                taps=(InputEvent(1,True,1.5+offset,48,offset,1,3),
+                      InputEvent(1,False,1.8,48,.3,1,3))
+                raw=InputTimeline(hdr,events+taps,markers+(InputMarker("miss",48,1,1,3),))
+                return verify_early_hold_misses(raw,geo,chart,v2+"48 1 1\n")
+            _,diag,proof=mixed(.25)
+            self.assertEqual(diag["hold_marker_associations"][0]["head_row"],0)
+            self.assertFalse(proof["credit_eligible"])
+            with self.assertRaisesRegex(ValueError,"only corroborated"):
+                mixed(.181)
+
     def test_unhit_sm_mines_are_in_key_and_release_clock(self):
         from tracker.replay_geometry import simfile_objects
         from tracker.vendor.stepmania_timing import SSCWarpTiming

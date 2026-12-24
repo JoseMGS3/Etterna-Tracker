@@ -216,7 +216,10 @@ def verify_early_hold_misses(timeline, geometry, chart, v2_text):
                              allow_unhit_mines=allow_mines)
     heads = frozenset((p["column"],p["row"]) for p in v2["press_miss_overlap"]
                       if (p["column"],p["row"]) in geometry.holds)
-    if not heads or len(heads) != len(v2["press_miss_overlap"]):
+    # A separate tap miss cannot own an H. Keep it in the V2 inventory
+    # and require the same outside-window guard as the hold presses.
+    if not heads or any(not math.isfinite(o) or abs(o) <= .181
+                        for x in v2["press_miss_overlap"] for o in x["offsets"]):
         raise ValueError("early hold proof requires only corroborated hold overlaps")
     clock = clock_residuals(timeline,geometry.anchors,mine_rows=geometry.mines,
                             lift_rows=geometry.lifts)

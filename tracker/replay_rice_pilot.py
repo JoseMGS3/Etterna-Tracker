@@ -226,6 +226,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                   "pack": play.get("pack"), "status": "pending",
                   "player_dan_credit": None}
         results[sk] = result
+        raw_timeline = None
         try:
             from .replay_inventory import non_4k_scope
             try:
@@ -347,6 +348,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             if not path.is_relative_to(root / "Save"):
                 raise ValueError("input path outside Save")
             timeline = load_input_timeline(path, SimpleNamespace(**play), compressed=compressed)
+            raw_timeline = timeline
             if full:
                 from .replay_events import inspect_timeline, canonicalize_cross_lane_order
                 diag = inspect_timeline(timeline, 4)
@@ -1040,6 +1042,18 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 print(f"Replay pilot: {simulated} simulated", file=sys.stderr)
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError, EOFError, zlib.error) as exc:
             result["reason"] = str(exc)
+            if (full and not reference_only and raw_timeline is not None
+                    and result["status"] == "pending" and play.get("valid") is True
+                    and str(exc) in ("unsupported input sequence","hold drop marker ownership unresolved")
+                    and report["charts"].get(ck)):
+                from .replay_r41 import simulate
+                try:
+                    recovered = simulate(root,play,raw_timeline,report["charts"][ck],engine,judge)
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,EOFError,zlib.error) as failure:
+                    result["r41_failure"] = str(failure)
+                else:
+                    result["r41_original_reason"] = result.pop("reason")
+                    result.update(recovered)
     if full:
         # Resolve ties in a second pass so processing order cannot determine
         # whether independent source evidence is available.

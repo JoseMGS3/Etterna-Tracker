@@ -90,10 +90,13 @@ def rejection_details(r,audit):
         if isinstance(value,str) and value and value not in out:out.append(value[:500])
     if r.get("native_validity_policy")=="explicit_false":add("Etterna marked this score invalid")
     if r.get("status")=="diagnostic_simulated":
+        proof=r.get("r41_diagnostic") or {}
+        if proof.get("input_order"):add("Inputs replayed in timestamp order. Original key order is uncertain.")
+        if proof.get("detached_marker"):add("Hold drop confirmed in V2. Its owner is uncertain.")
         if r.get("diagnostic_dan1_floor"):add("Diagnostic Dan 1 floor; not eligible for credit")
         if r.get("diagnostic_source_recovery"):add("Diagnostic source recovery; not eligible for credit")
         if r.get("native_validity_policy")!="explicit_false":add("Diagnostic simulation only; full rating not validated")
-    for k in ("reason","input_sequence_status","chart_status","partial_simulation_unavailable",
+    for k in ("reason","r41_failure","input_sequence_status","chart_status","partial_simulation_unavailable",
               "source_candidate_failure","diagnostic_source_failure","variant_trial_failure",
               "input_order_recovery_failure","input_edge_recovery_failure"):
         add(r.get(k))
@@ -117,7 +120,7 @@ def mixed_rejection(rejections):
             "hold share below 35 percent","verified LN section analysis unavailable",
             "LN section note share below 30 percent","LN sections less than 0.5 Dan above Rice",
             "secondary LN credit requires 1.0x","LN section or Rice difficulty unavailable",
-        ) or reason.startswith("LN section analysis failed:")):return True
+        ) or reason.startswith("LN section analysis")):return True
         if side=="rc" and reason in ("secondary Rice credit not defined at this rate",
                                         "secondary Rice half unresolved"):return True
     return False

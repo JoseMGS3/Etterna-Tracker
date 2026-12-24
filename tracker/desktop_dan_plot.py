@@ -151,17 +151,25 @@ def detail(root,play,side,upstream):
     sha=file_hash(path)
     score=SimpleNamespace(score_key=play["score_key"],chart_key=play["chart_key"],rate=play["rate"])
     timeline=load_input_timeline(path,score,compressed=bool(paths.get("InputDataCompressed")))
-    timeline=canonicalize_cross_lane_order(timeline)
-    mirror=mirror_enabled(play.get("modifiers"),timeline.header.modifiers)
-    geometry=plot_geometry(root,chart,timeline,play,mirror=mirror)
-    if mirror:
-        if play.get("geometry_transform")!="mirror_4k_v1":
-            raise ValueError("Mirror simulation has no verified transform evidence")
-        geometry=mirrored_geometry(geometry)
-    elif play.get("geometry_transform"):
-        raise ValueError("Published geometry transform differs")
-    validate_full_markers(timeline,geometry)
-    clock=clock_residuals(timeline,geometry.anchors,mine_rows=geometry.mines,lift_rows=geometry.lifts)
+    if play.get("r41_diagnostic"):
+        if scope!="diagnostic" or play["status"]!="diagnostic_simulated" or play.get("geometry_transform"):
+            raise ValueError("Unexpected diagnostic replay scope")
+        from .replay_r41 import reconstruct
+        timeline,geometry,clock,proof=reconstruct(root,timeline,chart,play.get("modifiers"))
+        if proof!=play["r41_diagnostic"]:
+            raise ValueError("Diagnostic replay evidence changed")
+    else:
+        timeline=canonicalize_cross_lane_order(timeline)
+        mirror=mirror_enabled(play.get("modifiers"),timeline.header.modifiers)
+        geometry=plot_geometry(root,chart,timeline,play,mirror=mirror)
+        if mirror:
+            if play.get("geometry_transform")!="mirror_4k_v1":
+                raise ValueError("Mirror simulation has no verified transform evidence")
+            geometry=mirrored_geometry(geometry)
+        elif play.get("geometry_transform"):
+            raise ValueError("Published geometry transform differs")
+        validate_full_markers(timeline,geometry)
+        clock=clock_residuals(timeline,geometry.anchors,mine_rows=geometry.mines,lift_rows=geometry.lifts)
     request=prepare_request(timeline,geometry.notes,od,clock,chart_category="rice" if side=="rc" else "ln",profile_modifiers=play.get("modifiers"))
     # Use a distinct trace worker; the normal scoring worker and its caches
     # are not modified. Comparison is against the currently published side.
