@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 from tracker import desktop_unchanged as q
@@ -128,7 +129,7 @@ class NativeScopeTests(unittest.TestCase):
         (root/"Songs").mkdir()
         (root/"Cache").mkdir()
         db=root/"Cache/cache.db"
-        with sqlite3.connect(db) as con:
+        with closing(sqlite3.connect(db)) as con, con:
             con.executescript("""
               CREATE TABLE songs(ID INTEGER PRIMARY KEY,TITLE TEXT,ARTIST TEXT,CREDIT TEXT);
               CREATE TABLE steps(CHARTKEY TEXT,STEPFILENAME TEXT,CHARTNAME TEXT,DESCRIPTION TEXT,
@@ -140,7 +141,7 @@ class NativeScopeTests(unittest.TestCase):
     @staticmethod
     def insert(db,key,path,name="chart"):
         import sqlite3
-        with sqlite3.connect(db) as con:
+        with closing(sqlite3.connect(db)) as con, con:
             if isinstance(name,bytes):
                 con.execute("""INSERT INTO steps VALUES(?,?,CAST(? AS TEXT),'',1,1,'dance-single','','',1)""",
                             (key,path,name))
@@ -159,7 +160,7 @@ class NativeScopeTests(unittest.TestCase):
             # Damaged chart key is discarded by build_index but still
             # represented by the desktop library reader.
             import sqlite3
-            with sqlite3.connect(db) as con:
+            with closing(sqlite3.connect(db)) as con, con:
                 con.execute("""INSERT INTO steps VALUES(CAST(? AS TEXT),?,'','',1,1,'dance-single','','',1)""",
                             (b"X\xff","Songs/ui-only.sm"))
             index=build_index(root)
