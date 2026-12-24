@@ -19,7 +19,7 @@ class Replay41(unittest.TestCase):
     def setUp(self):
         temp=TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        path=Path(temp.name)/"fixture.sm"
+        path=Path(temp.name).resolve()/"fixture.sm"
         path.write_bytes(b"synthetic")
         self.chart={"path":str(path),"format":"sm","chart_index":0,
                     "file_sha256":hashlib.sha256(path.read_bytes()).hexdigest()}

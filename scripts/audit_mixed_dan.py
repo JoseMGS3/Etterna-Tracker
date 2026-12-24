@@ -4,6 +4,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 from tracker.desktop_presentation import mixed_rejection
 
 
@@ -11,7 +12,7 @@ def audit(db_path, limit=10):
     path = Path(db_path).resolve(strict=True)
     totals, reasons, rates = Counter(), Counter(), Counter()
     examples = []
-    with sqlite3.connect(path.as_uri()+"?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)) as db:
         db.execute("PRAGMA query_only=ON")
         for (payload,) in db.execute("SELECT payload FROM plays"):
             data = json.loads(payload)
