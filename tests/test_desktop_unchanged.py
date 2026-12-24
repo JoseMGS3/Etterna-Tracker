@@ -101,3 +101,122 @@ class DeferredTests(unittest.TestCase):
             self.assertEqual(db.read_bytes(),b"desktop")
             self.assertEqual(report.read_bytes(),b"report")
             self.assertEqual(r.read_json(q.seal_path(db)),seal)
+
+
+class NativeScopeTests(unittest.TestCase):
+    @staticmethod
+    def setup_cache(root):
+        import sqlite3
+        (root/"Songs").mkdir()
+        (root/"Cache").mkdir()
+        db=root/"Cache/cache.db"
+        with sqlite3.connect(db) as con:
+            con.executescript("""
+              CREATE TABLE songs(ID INTEGER PRIMARY KEY,TITLE TEXT,ARTIST TEXT,CREDIT TEXT);
+              CREATE TABLE steps(CHARTKEY TEXT,STEPFILENAME TEXT,CHARTNAME TEXT,DESCRIPTION TEXT,
+                  DIFFICULTY INTEGER,METER INTEGER,STEPSTYPE TEXT,CREDIT TEXT,MSD TEXT,SONGID INTEGER);
+              INSERT INTO songs VALUES(1,'Chart','Artist','Charter');
+            """)
+        return db
+
+    @staticmethod
+    def insert(db,key,path,name="chart"):
+        import sqlite3
+        with sqlite3.connect(db) as con:
+            if isinstance(name,bytes):
+                con.execute("""INSERT INTO steps VALUES(?,?,CAST(? AS TEXT),'',1,1,'dance-single','','',1)""",
+                            (key,path,name))
+            else:
+                con.execute("""INSERT INTO steps VALUES(?,?,?,'',1,1,'dance-single','','',1)""",
+                            (key,path,name))
+
+    def test_index_errors_and_extra_extensions_covered_without_repair(self):
+        from tracker.charts import build_index,resolve_chart
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve()
+            db=self.setup_cache(root)
+            self.insert(db,"X1","Songs/extra.dwi",b"\xff")
+            self.insert(db,"X2","Songs/other.unknown")
+            self.insert(db,"X3","")
+            # Damaged chart key is discarded by build_index but still
+            # represented by the desktop library reader.
+            import sqlite3
+            with sqlite3.connect(db) as con:
+                con.execute("""INSERT INTO steps VALUES(CAST(? AS TEXT),?,'','',1,1,'dance-single','','',1)""",
+                            (b"X\xff","Songs/ui-only.sm"))
+            index=build_index(root)
+            self.assertEqual(resolve_chart(index,"X1")[0],"unresolved")
+            self.assertEqual(resolve_chart(index,"X3")[0],"unresolved")
+            result=q.native_scope_audit({"root":str(root)})
+            self.assertTrue(result["complete"],result)
+            self.assertEqual(result["counts"]["index_rows"],3)
+            self.assertEqual(result["counts"]["library_rows"],4)
+            self.assertEqual(result["counts"]["unresolved_index_rows"],2)
+            self.assertEqual(result["counts"]["songs_paths"],3)
+            before=q.tree(root/"Songs")
+            (root/"Songs"/"extra.dwi").write_text("new")
+            self.assertNotEqual(before,q.tree(root/"Songs"))
+
+    def test_external_named_file_and_absent_ancestor_are_bound(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve()
+            db=self.setup_cache(root)
+            path=root/"older"/"folder"/"chart.sm"
+            self.insert(db,"X",str(path))
+            first=q.native_scope_audit({"root":str(root)})
+            self.assertTrue(first["complete"],first)
+            self.assertEqual(first["counts"]["explicit_local_absent"],1)
+            path.parent.mkdir(parents=True);path.write_text("first")
+            second=q.native_scope_audit({"root":str(root)})
+            self.assertTrue(second["complete"],second)
+            self.assertEqual(second["counts"]["explicit_local_present"],1)
+            self.assertNotEqual(first["fingerprint"],second["fingerprint"])
+            path.write_text("second changed")
+            third=q.native_scope_audit({"root":str(root)})
+            self.assertNotEqual(second["fingerprint"],third["fingerprint"])
+            path.unlink()
+            fourth=q.native_scope_audit({"root":str(root)})
+            self.assertEqual(fourth["counts"]["explicit_local_absent"],1)
+            self.assertNotEqual(third["fingerprint"],fourth["fingerprint"])
+
+    def test_linked_external_ancestor_and_traversal_block(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve()
+            db=self.setup_cache(root)
+            (root/"other").mkdir();(root/"other"/"a.sm").write_text("chart")
+            try:(root/"linked").symlink_to(root/"other",target_is_directory=True)
+            except OSError:self.skipTest("Symlinks unavailable")
+            self.insert(db,"X",str(root/"linked"/"a.sm"))
+            result=q.native_scope_audit({"root":str(root)})
+            self.assertFalse(result["complete"])
+            self.assertIn("unverified_external_reference",result["blockers"])
+            self.insert(db,"Y","Songs/../other/a.sm")
+            result=q.native_scope_audit({"root":str(root)})
+            self.assertIn("ambiguous_path",result["blockers"])
+
+    def test_fingerprint_covers_unusual_extension_and_extra_paths(self):
+        from tracker.incremental_store import file_hash
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve()
+            db=self.setup_cache(root)
+            profile=root/"profile.xml";profile.write_text("profile")
+            inside=root/"Songs"/"source.dwi";inside.write_text("a")
+            outside=root/"older.ssc";outside.write_text("b")
+            self.insert(db,"X1",str(inside))
+            self.insert(db,"X2",str(outside))
+            c={"root":str(root),"profile":str(profile),"engine":"unused","upstream":"unused"}
+            sha=file_hash(profile)
+            deps={"cache":file_hash(db),"cache_wal":None}
+            with patch("tracker.incremental.dependencies",return_value=deps), \
+                 patch("tracker.incremental_index.namespace",return_value="ns"):
+                first=q.input_fingerprint(c,sha)
+                self.assertEqual(first,q.input_fingerprint(c,sha))
+                inside.write_text("changed")
+                second=q.input_fingerprint(c,sha)
+                self.assertNotEqual(first,second)
+                outside.write_text("changed again")
+                third=q.input_fingerprint(c,sha)
+                self.assertNotEqual(second,third)
+                with patch("tracker.incremental.dependencies",return_value={"cache":"stale","cache_wal":None}):
+                    with self.assertRaisesRegex(ValueError,"Native cache changed"):
+                        q.input_fingerprint(c,sha)

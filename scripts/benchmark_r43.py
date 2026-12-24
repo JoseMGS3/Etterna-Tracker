@@ -148,6 +148,7 @@ def run_update(db, *, full=False, no_unchanged=False):
                           "fast_path":status.get("fast_path","full"),
                           "quick_reason":status.get("quick_reason"),
                           "unchanged_seal_reason":(status.get("timings") or {}).get("unchanged_seal_reason"),
+                          "unchanged_scope":status.get("unchanged_scope"),
                           "policy": {k: v for k,v in inc.items() if k.endswith("_enabled")},
                           "snapshot_matches_live": live_matches,
                           "warning_present": bool(status.get("warning"))}

@@ -38,3 +38,34 @@ A fallback in T09 is not a successful unchanged-input optimization.
 The runtime's `--full` flag bypasses R44A/B but retains ordinary validated
 checkpoints. It is not a forced cold-cache replay audit.
 `--no-unchanged` bypasses only R44A.
+
+## R44A.1 targeted validation
+
+The native scope proof now covers all regular file metadata in Songs, including
+unusual cached extensions, as well as exact cache-referenced local paths on the
+installation volume. The latter are checked component by component, without
+following links or scanning their siblings. Missing references are explicitly
+bound to their absent state, so they invalidate the seal if recovered. Invalid
+cache identification fields remain unresolved in scoring; their display paths
+are covered for the library proof. Remote, ambiguous, linked and unverifiable
+references still prevent the shortcut. The native cache/WAL is rechecked
+after enumeration. The proof does not hash chart or audio file contents;
+it remains the existing opt-in bounded metadata policy.
+
+Close Tracker (including the tray), save the Etterna profile, and do not play
+or change files during validation. From the dev repository run:
+
+```powershell
+& "C:\Python315\python.exe" -m scripts.validate_r44a
+```
+
+The script first diagnoses the scope without modifying game files. It stops
+without updating if the proof is unavailable. Otherwise, it creates a new
+seal with a regular update and attempts one unchanged update, comparing
+published scores and ratings. The first update after changing the code may
+invalidate old calculation checkpoints. A passing report requires the second
+update to actually use the unchanged path with no backend or desktop rebuild.
+The report is saved as `r44a1-validation-<timestamp>.json` inside
+`%LOCALAPPDATA%\Etterna-Tracker\dev-r40-recovered`.
+
+Use `--scope-only` to run the read-only preflight without any updates.

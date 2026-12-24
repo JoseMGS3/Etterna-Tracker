@@ -4,9 +4,12 @@ The opt-in metadata policy detects normal file changes, not hostile writes
 that preserve metadata. Unsupported source scopes always run the full update.
 A new seal is created only around a successful normal update.
 """
+from collections import Counter
+from contextlib import closing
 import os
 from pathlib import Path
 import stat
+import sqlite3
 from types import SimpleNamespace
 import time
 
@@ -107,7 +110,12 @@ def input_fingerprint(c, profile_sha):
         "verified_references","verified_practice")}
     if (root/"Assets").resolve()!=root/"Assets":
         raise ValueError("Linked assets")
-    scopes={ "songs":tree(songs,CHART_EXTENSIONS),
+    # All regular files in Songs are covered, including native cache paths
+    # with unusual extensions. Only metadata is read; no audio is opened.
+    scope=native_scope_audit(c)
+    if not scope["complete"]:raise ScopeUnavailable(scope)
+    scopes={ "songs":tree(songs),
+        "native_references":scope["fingerprint"],
         "replays":{n:tree(save/n) for n in ("Replays","ReplaysV2","InputData")},
         "avatars":tree(root/"Assets/Avatars") }
     configs=[]
@@ -118,24 +126,140 @@ def input_fingerprint(c, profile_sha):
         configs.append((str(q),file_token(q)))
     if file_hash(Path(c["profile"]))!=profile_sha:
         raise ValueError("Live profile differs from captured snapshot")
-    return digest(["r44-local-inputs-v1",config,deps,namespace(),profile_sha,
+    # A cache replacement during the scope enumeration cannot certify the
+    # set of native references. Recheck the exact cache/WAL bytes.
+    from .incremental import optional_hash
+    if (file_hash(cache)!=deps["cache"] or
+            optional_hash(Path(str(cache)+"-wal"))!=deps["cache_wal"] or
+            Path(str(cache)+"-journal").exists()):
+        raise ValueError("Native cache changed during scope proof")
+    return digest(["r44-local-inputs-v2",config,deps,namespace(),profile_sha,
                    scopes,configs])
 
 
-def native_scope_complete(c):
-    """All native indexed chart paths must be covered by the Songs scan."""
-    from .charts import build_index
+class ScopeUnavailable(ValueError):
+    def __init__(self, audit):
+        super().__init__("Native source scope could not be proved")
+        self.audit={k:v for k,v in audit.items() if k!="fingerprint"}
+
+
+def native_path_issue(path,root):
+    """Reject ambiguous paths before inspecting any referenced file."""
+    if not path.is_absolute() or ".." in path.parts or "\0" in str(path):
+        return "ambiguous_path"
+    # Never contact remote shares or device paths. Only the configured
+    # installation volume is eligible for precise extra-reference proofs.
+    if os.name=="nt":
+        if len(path.drive)!=2 or path.drive[1]!=":" or path.drive.casefold()!=root.drive.casefold():
+            return "outside_local_volume"
+        reserved=getattr(os.path,"isreserved",None)
+        if any((reserved(part) if reserved else
+                (":" in part or part.endswith((" ",".")))) for part in path.parts[1:]):
+            return "ambiguous_windows_path"
+    return None
+
+
+def exact_reference(path, memo):
+    """Prove one explicitly named local path or its absent ancestor.
+
+    Walk without following any reparse point. Shared parent stamps are read
+    once per audit. No sibling enumeration or external file content reads.
+    """
+    stamps=[]
+    for part in reversed((path,*path.parents)):
+        key=str(part)
+        if key not in memo:
+            try:
+                st=io_path(part).lstat()
+            except FileNotFoundError:
+                memo[key]=None
+            else:
+                memo[key]=(token(st),stat.S_ISDIR(st.st_mode),stat.S_ISREG(st.st_mode))
+        row=memo[key]
+        stamps.append((key,row))
+        if row is None:return ("absent",stamps)
+        if part!=path and not row[1]:raise ValueError("Non-directory ancestor")
+        if part==path and not row[2]:raise ValueError("Non-regular referenced chart")
+    return ("present",stamps)
+
+
+def native_scope_audit(c):
+    """Cover both native replay-index and desktop library filename readers.
+
+    Cache-invalid rows remain unresolved. They do not invalidate the whole
+    proof when their display filename can itself be tracked (or is empty).
+    Paths under Songs are covered by the complete metadata tree; exact named
+    references outside Songs are included separately on the local volume.
+    """
+    from .charts import build_index,resolve_path
     root=Path(c["root"]).resolve(strict=True)
     songs=root/"Songs"
+    counts=Counter();blockers=Counter();examples={};references={}
+
+    def block(reason,raw):
+        blockers[reason]+=1
+        # Do not store private absolute paths in shareable diagnostics.
+        if len(examples.get(reason,[]))<4:
+            examples.setdefault(reason,[]).append({"filename":Path(str(raw or "")).name[:160]})
+
+    def add_path(raw,*,invalid=False,already_resolved=False):
+        if raw is None or raw=="":
+            if invalid:
+                counts["empty_unresolvable_rows"]+=1
+            else:block("empty_native_path",raw)
+            return
+        try:
+            path=Path(raw) if already_resolved else resolve_path(root,raw)
+        except (OSError,ValueError,TypeError):
+            block("invalid_path",raw);return
+        issue=native_path_issue(path,root)
+        if issue:
+            block(issue,raw);return
+        # Deduplicate repeated chart difficulties and the second reader.
+        references.setdefault(str(path),path)
+
     for entries in build_index(root,root/"Cache/cache.db").values():
-        for e in entries:
-            if e.index_error:
-                return False
-            p=Path(e.path)
-            if (not p.is_absolute() or not p.is_relative_to(songs)
-                    or ".." in p.parts or p.suffix.casefold() not in CHART_EXTENSIONS):
-                return False
-    return True
+        for entry in entries:
+            counts["index_rows"]+=1
+            if entry.index_error:
+                counts["unresolved_index_rows"]+=1
+                # build_index deliberately keeps a display version of the raw
+                # path on invalid rows; use the same path resolver as the UI.
+                add_path(entry.path,invalid=True)
+            else:
+                add_path(entry.path,already_resolved=True)
+    # Match desktop_api.cache_metadata's join, mode filter and replacement
+    # decoding. Read only its filename column; avoid importing the desktop
+    # presentation module into the calculation namespace.
+    cache=(root/"Cache/cache.db").resolve(strict=True)
+    with closing(sqlite3.connect(cache.as_uri()+"?mode=ro",uri=True)) as db:
+        db.text_factory=lambda raw:raw.decode("utf-8",errors="replace")
+        for (filename,) in db.execute("""SELECT st.STEPFILENAME FROM steps st
+            JOIN songs s ON s.ID=st.SONGID WHERE st.STEPSTYPE='dance-single'"""):
+            counts["library_rows"]+=1
+            # A blank filename is deterministically rejected by resolve_path.
+            add_path(filename,invalid=True)
+
+    precise=[];memo={}
+    for key,path in sorted(references.items()):
+        # Path equality case-folds on Windows, including directories that
+        # may individually opt into case sensitivity. Exact prefix matching
+        # prevents a different case-sensitive sibling from escaping the tree.
+        if len(path.parts)>len(songs.parts) and path.parts[:len(songs.parts)]==songs.parts:
+            counts["songs_paths"]+=1
+            continue
+        try:
+            state,stamps=exact_reference(path,memo)
+        except (OSError,ValueError,RuntimeError):
+            block("unverified_external_reference",path);continue
+        counts["explicit_local_"+state]+=1
+        precise.append((str(path),state,stamps))
+    return {"complete":not blockers,"counts":dict(counts),"blockers":dict(blockers),
+            "examples":examples,"fingerprint":digest(precise)}
+
+
+def native_scope_complete(c):
+    return native_scope_audit(c)["complete"]
 
 
 def artifact_fingerprint(db, report_path):

@@ -360,7 +360,7 @@ def perform(db,trigger,*,resource_control=False,full=False,no_unchanged=False):
             capturing=False;snapshot_seconds=round(time.perf_counter()-t0,3)
             emit(stage="Checking unchanged inputs",snapshot_sha256=initial_sha,snapshot_token=source_token,snapshot_seconds=snapshot_seconds)
             proof_start=time.perf_counter()
-            before_inputs=None;quick_reason="disabled"
+            before_inputs=None;quick_reason="disabled";scope_diagnostic=None
             from . import desktop_unchanged as quick
             if experimental_enabled() and quick.supported(c):
                 try:
@@ -382,13 +382,16 @@ def perform(db,trigger,*,resource_control=False,full=False,no_unchanged=False):
                              plays=pub["plays"],publication=initial_sha,warning=None,timings=timings)
                         return 0
                     quick_reason="forced" if full or no_unchanged else "no_matching_seal"
+                except quick.ScopeUnavailable as exc:
+                    before_inputs=None;quick_reason="unsupported_native_scope";scope_diagnostic=exc.audit
                 except (OSError,ValueError,TypeError,KeyError,RuntimeError,subprocess.SubprocessError,sqlite3.Error):
                     before_inputs=None;quick_reason="proof_unavailable"
             if experimental_enabled():
                 # Failed/interrupted full updates cannot leave an old seal active.
                 quick.seal_path(db).unlink(missing_ok=True)
             proof_seconds=round(time.perf_counter()-proof_start,3)
-            emit(stage="Importing and validating scores",fast_path="full",quick_reason=quick_reason)
+            emit(stage="Importing and validating scores",fast_path="full",quick_reason=quick_reason,
+                 unchanged_scope=scope_diagnostic)
             tail=[];backend_start=time.perf_counter()
             with log.open("w",encoding="utf-8") as stream:
                 with subprocess.Popen(command_for(c,output,snapshot,full=full),cwd=REPO,env=env,stdout=subprocess.PIPE,
@@ -442,6 +445,9 @@ def perform(db,trigger,*,resource_control=False,full=False,no_unchanged=False):
                             atomic_json(quick.seal_path(db),seal)
                             timings["unchanged_seal_written"]=True
                         else:timings["unchanged_seal_reason"]="unsupported_native_scope"
+                except quick.ScopeUnavailable as exc:
+                    timings["unchanged_seal_reason"]="unsupported_native_scope"
+                    emit(unchanged_scope=exc.audit)
                 except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError,sqlite3.Error):
                     timings["unchanged_seal_reason"]="proof_unavailable"
                 timings["unchanged_seal_seconds"]=round(time.perf_counter()-seal_start,3)
