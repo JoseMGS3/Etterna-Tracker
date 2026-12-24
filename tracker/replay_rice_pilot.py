@@ -30,20 +30,17 @@ from .vendor import chart_loader as loader
 from .vendor.stepmania_timing import note_row
 from .vibro import interpret_vibro
 
+from .replay_transform import BLOCKED_TRANSFORMS, blocked_transforms, mirror_enabled, mirrored_geometry
+
 SCHEMA = "replay-rice-pilot-v3"
 REFERENCE_ODS = (8, 8.5, 9)
-# These are pending geometry transformations, not additional user-approved
-# invalid-score modifiers. Do not pretend unknown transforms are verified.
-TRANSFORMS = set("mirror shuffle supershuffle softshuffle backwards leftright "
-                 "rightleft little wide big quick bmrize skippy echo stomp "
-                 "planted floored twister nohands noquads nojumps nostretch "
-                 "norolls noholds mines holdrolls invert".split())
-
+# Legacy source recovery callers still reject all transformed coordinates;
+# only the explicitly verified full simulation/plot paths admit Mirror.
+TRANSFORMS = BLOCKED_TRANSFORMS | {"mirror"}
 
 def geometry_modifiers(*strings):
-    tokens = {t.strip().casefold() for s in strings if isinstance(s, str)
-              for t in s.split(",")}
-    return sorted(tokens & TRANSFORMS)
+    from .replay_transform import tokens
+    return sorted(set().union(*(tokens(v) for v in strings)) & TRANSFORMS)
 
 
 def compare_heads(notes, anchors):
@@ -229,6 +226,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                   "pack": play.get("pack"), "status": "pending",
                   "player_dan_credit": None}
         results[sk] = result
+        raw_timeline = None
         try:
             from .replay_inventory import non_4k_scope
             try:
@@ -257,6 +255,11 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                                 attach_inventory(root,play,result)
                             except (OSError,ValueError,TypeError,KeyError,ArithmeticError,EOFError,zlib.error) as audit_exc:
                                 result["recorded_inventory_failure"]=str(audit_exc)
+                continue
+            transforms = blocked_transforms(play.get("modifiers"))
+            if transforms:
+                result.update(status="invalid", invalid_modifiers=transforms, credit_eligible=False,
+                              reason="Incompatible chart transformation")
                 continue
             if full and str(play.get("grade") or "").strip().casefold() in ("failed","grade_failed"):
                 result.update(status="failed", reason="native grade Failed",
@@ -345,6 +348,7 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             if not path.is_relative_to(root / "Save"):
                 raise ValueError("input path outside Save")
             timeline = load_input_timeline(path, SimpleNamespace(**play), compressed=compressed)
+            raw_timeline = timeline
             if full:
                 from .replay_events import inspect_timeline, canonicalize_cross_lane_order
                 diag = inspect_timeline(timeline, 4)
@@ -362,8 +366,14 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
             if blocked:
                 result.update(status="invalid", invalid_modifiers=blocked, credit_eligible=False)
                 continue
-            if geometry_modifiers(*mods):
-                raise ValueError("geometry-changing modifier pending validation")
+            transforms = blocked_transforms(*mods)
+            if transforms:
+                result.update(status="invalid", invalid_modifiers=transforms, credit_eligible=False,
+                              reason="Incompatible chart transformation")
+                continue
+            mirror = mirror_enabled(*mods)
+            if mirror and not full:
+                raise ValueError("Mirror requires full geometry validation")
             chart = report["charts"].get(ck)
             chosen_geometry = None
             geometry_key = ck
@@ -376,6 +386,8 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                         p for c in candidates for p in c.get("stale_cache_alias_paths",[])})
                 else:
                     candidates=None
+            if mirror and (not chart or chart.get("source_ambiguous") or chart.get("od_ambiguous")):
+                raise ValueError("Mirror requires an unambiguous current chart source")
             if full and candidates and (not chart or chart.get("source_ambiguous") or chart.get("od_ambiguous")):
                 from .replay_recovery import prepare_candidates, resolve_candidates
                 if ck not in candidate_cache:
@@ -482,6 +494,28 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     geometries[geometry_key] = (exc.with_traceback(None) if full and
                                      isinstance(exc, GeometryMismatch) else str(exc))
             geometry = geometries[geometry_key]
+            if mirror:
+                if isinstance(geometry, (str, GeometryMismatch)):
+                    raise ValueError(str(geometry))
+                geometry = mirrored_geometry(geometry)
+                # Never recover ambiguous historical geometry or alter physical
+                # events in order to make a Mirror score eligible.
+                from .replay_origin import clock_passes
+                from .replay_events import inspect_timeline
+                mirror_clock = clock_residuals(timeline, geometry.anchors,
+                                               mine_rows=geometry.mines, lift_rows=geometry.lifts)
+                result["clock"] = mirror_clock
+                diagnostics = {}
+                try:
+                    validate_full_markers(timeline, geometry, diagnostics=diagnostics)
+                finally:
+                    result.update(diagnostics)
+                if not clock_passes(mirror_clock):
+                    raise ValueError("Mirror clock diagnostic not passed")
+                if any(v for k,v in inspect_timeline(timeline,4).items() if k!="event_count"):
+                    raise ValueError("unsupported input sequence")
+                chosen_geometry = geometry
+                result["geometry_transform"] = "mirror_4k_v1"
             # Preserve all v7 successes (including historical diagnostic-only
             # recovery). Attempt a deterministic alternate only on failure.
             historical_clock = None
@@ -1008,6 +1042,23 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                 print(f"Replay pilot: {simulated} simulated", file=sys.stderr)
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError, EOFError, zlib.error) as exc:
             result["reason"] = str(exc)
+            if (full and not reference_only and raw_timeline is not None
+                    and result["status"] == "pending" and play.get("valid") is True
+                    and str(exc) in ("unsupported input sequence","hold drop marker ownership unresolved")
+                    and report["charts"].get(ck)):
+                from .replay_r41 import simulate, recorded_diagnostic
+                try:
+                    recovered = simulate(root,play,raw_timeline,report["charts"][ck],engine,judge)
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,EOFError,zlib.error) as failure:
+                    result["r41_failure"] = str(failure)
+                    try:
+                        result["recorded_diagnostic"] = recorded_diagnostic(
+                            root,play,raw_timeline,report["charts"][ck],engine)
+                    except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,EOFError,zlib.error) as error:
+                        result["recorded_diagnostic_unavailable"] = str(error)
+                else:
+                    result["r41_original_reason"] = result.pop("reason")
+                    result.update(recovered)
     if full:
         # Resolve ties in a second pass so processing order cannot determine
         # whether independent source evidence is available.

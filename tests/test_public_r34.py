@@ -71,3 +71,17 @@ class PublicDesktop(unittest.TestCase):
         allowed=next(x for x in rust.splitlines() if "let allowed=if runtime" in x)
         for token in ("recommended","personal_model","r33_session","native_mina","native_rating","library_parity"):
             self.assertNotIn(token,allowed)
+
+
+    def test_experimental_environment_cannot_enable_public_actions(self):
+        with patch.dict(os.environ,{"ETTERNA_TRACKER_EXPERIMENTAL":"1"}):
+            self.test_read_commands_rejected_before_opening_db()
+            self.test_runtime_boundaries()
+
+    def test_public_dan_and_status_controls(self):
+        root=Path(__file__).resolve().parents[1]
+        ui=(root/"frontend/src/main.tsx").read_text(encoding="utf-8")
+        rust=(root/"frontend/src-tauri/src/main.rs").read_text(encoding="utf-8")
+        self.assertIn('aria-label="Simulation status"',ui)
+        self.assertIn('score_chart_difficulty',rust)
+        self.assertNotIn('desktop_debug])',rust)

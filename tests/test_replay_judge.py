@@ -36,12 +36,11 @@ class ReplayJudgeAdapterTests(unittest.TestCase):
                 prepare_request(decode_input_timeline(header+EVENTS, SCORE),
                                 [(0, 1000, None)], 5, CLOCK, chart_category="ln", profile_modifiers=mods)
 
-    def test_nomines_allowed_from_both_sources(self):
+    def test_nomines_is_now_blocked_geometry(self):
         t = decode_input_timeline(HEADER.replace("nomods", "NoMines")+EVENTS, SCORE)
-        r = prepare_request(t, [(0, 1000, None)], 5, CLOCK,
+        with self.assertRaisesRegex(ValueError,"invalid score modifier"):
+            prepare_request(t, [(0, 1000, None)], 5, CLOCK,
                             chart_category="rice", profile_modifiers="NoMines")
-        self.assertEqual(r["header_modifiers"], "NoMines")
-        self.assertEqual(r["profile_modifiers"], "NoMines")
 
     def test_unverified_clock_and_missing_release_rejected(self):
         t = decode_input_timeline(HEADER+EVENTS, SCORE)
@@ -74,8 +73,8 @@ class ReplayJudgeAdapterTests(unittest.TestCase):
             self.assertEqual(hybrid["counts"], a["counts"])
             with self.assertRaisesRegex(ValueError, "invalid score modifier"):
                 worker.judge(dict(r, header_modifiers="Left"))
-            self.assertEqual(worker.judge(dict(r, header_modifiers="NoMines",
-                                              profile_modifiers="NoMines")), a)
+            with self.assertRaisesRegex(ValueError,"invalid score modifier"):
+                worker.judge(dict(r, header_modifiers="NoMines",profile_modifiers="NoMines"))
             self.assertEqual(worker.judge(r), a)
 
 

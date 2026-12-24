@@ -65,13 +65,13 @@ Drag across either plot to isolate a section, then filter by hand or lane. For e
 <details>
 <summary>Why can I see a score but only one replay view?</summary>
 
-Etterna stores the score in your profile separately from the replay files. You can still see the native timing plot if `ReplaysV2` is available but the input recording is missing. The Dan plot also needs the matching chart version and a supported set of modifiers. Tracker reads both compressed and uncompressed input recordings.
+Etterna stores the score in your profile separately from the replay files. You can still see the native timing plot if `ReplaysV2` is available but the input recording is missing. The Dan plot also needs the matching chart version and a supported set of modifiers. Tracker reads both compressed and uncompressed input recordings. Mirror is supported when the replay and chart geometry can be verified. Other geometry-changing modifiers are excluded from Dan credit.
 
 </details>
 
 ## How Dan works
 
-Dan credit depends on chart difficulty at the rate played and accuracy in the replay simulation. The simulation uses different judgment rules, so its accuracy can differ from your Wife score in Etterna.
+Dan credit depends on chart difficulty at the rate played and accuracy in the replay simulation. The Mixed chart panel separates chart difficulty, simulation results and credited Dan. My stats includes a simulation status filter for Tracked and Unrated plays. The simulation uses different judgment rules, so its accuracy can differ from your Wife score in Etterna. Diagnostic results and recorded tap estimates are labelled separately and do not contribute to Dan.
 
 ```mermaid
 flowchart TD

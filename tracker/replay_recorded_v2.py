@@ -14,7 +14,7 @@ from .replay_quick_recovery import _check_source
 from .replay_osu_clock import f32
 
 
-def audit_recorded_v2(timeline, geometry, chart, v2_text):
+def audit_recorded_v2(timeline, geometry, chart, v2_text, *, diagnostic_marker=False):
     """Require full source identity and independent V2 hit/miss evidence.
 
     For a partial attempt, require a complete row-prefix, strictly future
@@ -35,7 +35,17 @@ def audit_recorded_v2(timeline, geometry, chart, v2_text):
         raise ValueError("recorded V2 typed references differ")
     clock_proof=_all_event_clock(timeline,geometry)
     diag={}
-    validate_full_markers(timeline,geometry,diagnostics=diag)
+    try:
+        validate_full_markers(timeline,geometry,diagnostics=diag)
+    except ValueError as exc:
+        if not diagnostic_marker or str(exc)!="hold drop marker ownership unresolved":
+            raise
+        # The diagnostic caller independently checks the single H record.
+        # All other markers were validated before H association. The original
+        # H must still match V2 exactly and never becomes a judgment.
+    else:
+        if diagnostic_marker:
+            raise ValueError("expected unresolved hold marker")
     source={k:2 if k in geometry.holds else 1 for k in geometry.anchors}
     if not source:
         raise ValueError("recorded V2 empty source")
@@ -121,9 +131,9 @@ def audit_recorded_v2(timeline, geometry, chart, v2_text):
                 raise ValueError("recorded V2 open key is not a tap")
         mode="recorded_partial_prefix_v1"
     else:
-        if state["backwards_events"]!=1 or state["held_at_end"]:
+        if (state["backwards_events"]!=1 and not diagnostic_marker) or state["held_at_end"]:
             raise ValueError("recorded V2 unsupported full input anomaly")
-        mode="recorded_full_judgment_inventory_v1"
+        mode="detached_marker_inventory_v1" if diagnostic_marker else "recorded_full_judgment_inventory_v1"
     tap_offsets=[]
     tap_misses=0
     for k,o in v2.items():

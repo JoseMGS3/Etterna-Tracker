@@ -107,3 +107,29 @@ class HybridCreditTests(unittest.TestCase):
         r["tile_base"]=None
         with self.assertRaises(ValueError):
             hybrid_targets(v,r)
+
+
+class HybridSectionAuditTests(unittest.TestCase):
+    def test_missing_sections_are_not_rated_from_whole_chart(self):
+        v,r=fixture()
+        v["ln_window_audit"]={"kept_notes":99}
+        self.assertIn("upstream primary",sides(v,r)[2]["ln"])
+        r["primary"]=r["rice"]
+        self.assertIn("100 required",sides(v,r)[2]["ln"])
+        v["ln_window_audit"]["kept_notes"]=100
+        self.assertIn("no upstream LN table rating",sides(v,r)[2]["ln"])
+        self.assertNotIn("ln",sides(v,r)[1])
+        self.assertIn("rc",sides(v,r)[1])
+
+    def test_invalid_section_proof_never_credits(self):
+        for fields in ({"version":True},{"noteShare":1.01},{"noteShare":float("nan")},{"label":" "}):
+            section={"version":1,"noteShare":.5,"rawDan":9.,"label":"9"}
+            section.update(fields)
+            self.assertNotIn("ln",sides(*fixture(sections=section))[1])
+
+    def test_insufficient_section_share_explained_even_without_rating(self):
+        v,r=fixture()
+        r["primary"]=r["rice"]
+        v["ln_window_audit"]={"kept_notes":154,"total_notes":719,"note_share":.2142}
+        self.assertEqual(sides(v,r)[2]["ln"],"LN section note share below 30 percent")
+        self.assertNotIn("ln",sides(v,r)[1])

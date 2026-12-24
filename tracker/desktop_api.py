@@ -15,7 +15,7 @@ from .profile import read_profile, _load_xml, number
 from .player_dan import aggregate, select_trial, validate_trial, side_targets, accuracy_for, tiles_for, label
 from .profile_view import read_view, compose
 from .ssr import SKILLSETS
-from .desktop_presentation import activity, avatar_data, grade_for, j4_accuracy, rejection_details
+from .desktop_presentation import activity, avatar_data, grade_for, j4_accuracy, rejection_details, mixed_rejection
 from .desktop_insights import insights, judgment_counts
 from .desktop_progression import dan_history, native_history
 from .desktop_clears import clears_view
@@ -142,6 +142,48 @@ def native_summary(profile):
     if overall is not None:ratings["Overall"]=overall
     return {"name":general.findtext("DisplayName") or general.findtext("LastUsedHighScoreName") or "Local player","ratings":ratings}
 
+def display_simulations(trial, side_counts, *, verified, diagnostics=None):
+    """Presentation-only full simulations; never feed these into Dan credit,
+    side eligibility, insights, or ranking queries."""
+    out={}
+    def note(reason):
+        if diagnostics is not None and reason not in diagnostics:diagnostics.append(reason)
+    status=trial.get("status")
+    if verified and status=="simulated":
+        for side,counts in side_counts.items():
+            out[side]={"counts":counts,"od":trial["od"],"scope":"verified"}
+    if status not in ("simulated","diagnostic_simulated"):
+        return out
+    if not verified and status!="diagnostic_simulated" and trial.get("credit_eligible") is not False:
+        note("Full replay failed publication validation")
+        return out
+    sim=trial.get("simulation")
+    cat=trial.get("chart_category")
+    side="rc" if cat=="rice" else "ln" if cat in ("ln","hybrid") else None
+    if not side:
+        note("Base simulation category unavailable")
+        return out
+    if side in out:return out
+    try:
+        od=finite(trial.get("od"))
+        if od is None or not 0<=od<=10:
+            note("Base simulation OD unavailable or invalid")
+            return out
+        accuracy_for(sim,trial,side)
+        counts=judgment_counts(sim)
+        if counts is None:
+            note("Base simulation judgments do not match the reported accuracies")
+            return out
+    except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
+        note("Base simulation display: "+str(exc))
+        return out
+    # Hybrid's base ScoreV2 simulation is not evidence of secondary LN
+    # eligibility. Its display slot describes the judgment mode only.
+    out[side]={"counts":counts,"od":od,
+               "scope":"simulation_only" if verified else "diagnostic"}
+    return out
+
+
 def make_rows(scores,report,aggregation,root,native,*,resolver=None):
     resolver=resolver if resolver is not None else LibraryResolver(root)
     candidates=defaultdict(dict)
@@ -152,11 +194,12 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
         p=score.to_dict();key=p["score_key"];r=report["scores"][key]
         if p["chart_key"]!=r.get("chart_key") or p["rate"]!=r.get("rate"):raise ValueError("Profile/report identity differs")
         if r["status"]=="ignored_non_4k":continue
-        trial=r;sides=set();dan_tiles=[];side_labels={};primary_counts=None;side_details={};side_counts={};verified_category=None
+        trial=r;verified=False;display_diagnostics=[];sides=set();dan_tiles=[];side_labels={};primary_counts=None;side_details={};side_counts={};verified_category=None
         try:
             t=select_trial(r);validate_trial(t)
             verified_category=t.get("chart_category")
-            targets,_=side_targets(t);trial=t
+            trial=t;verified=True
+            targets,_=side_targets(t)
             for side,item in targets:
                 try:
                     if not item.get("unavailable"):
@@ -172,7 +215,8 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
                             try:dan_tiles=tiles_for(item.get('rice_tile_evidence'),t)
                             except (ValueError,TypeError,KeyError):pass
                 except (ValueError,TypeError,KeyError,ArithmeticError):pass
-        except (ValueError,TypeError,KeyError,ArithmeticError):pass
+        except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
+            if r["status"]=="simulated":display_diagnostics.append("Publication validation: "+str(exc))
         credits=candidates[key];sides.update(credits)
         if 'rc' in credits:dan_tiles=credits['rc'].get('tiles',[])
         for side,c in credits.items():
@@ -181,6 +225,13 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
         normalized=j4_accuracy(p)
         audit=aggregation['score_audit'][key]
         reasons=rejection_details(r,audit) if not sides else []
+        simulation_display=display_simulations(trial,side_counts,verified=verified,diagnostics=display_diagnostics) if r["status"]!="simulated_ambiguous_variant" else {}
+        simulation_reasons=(rejection_details(r,audit)
+                            if not credits or not simulation_display or audit.get("rejections")
+                            or any(x["scope"]!="verified" for x in simulation_display.values())
+                            else [])
+        if not simulation_display:
+            simulation_reasons=list(dict.fromkeys(simulation_reasons+display_diagnostics))
         # All fields used by metadata_for, including source identity, are
         # in this key. Do not share a result across distinct variants.
         mk=tuple(trial.get(k) for k in ("chart_key","file_sha256","chart_name","description"))
@@ -211,7 +262,7 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
               "dan_sides":sorted(sides),"dan_tiles":dan_tiles,"dan_labels":side_labels,"selected_sides":sorted(s for s in credits if (key,s) in selected),
               "raw_dan":trial.get("raw_dan") if sides else None,"od":trial.get("od") if sides else None,
               "variant_key":trial.get("variant_key"),"status":r["status"],"reason":r.get("reason"),
-              "dan_audit":audit,"unrated_reasons":reasons,"grade":p["grade"],"modifiers":p["modifiers"],
+              "dan_audit":audit,"mixed_evidence":verified_category=="hybrid" or mixed_rejection(audit.get("rejections")),"unrated_reasons":reasons,"grade":p["grade"],"modifiers":p["modifiers"],
               "accuracy_v1":sim.get("accuracy_v1_percent"),"accuracy_v2":sim.get("accuracy_v2_percent")}
         ck=p["chart_key"]
         if ck not in art_ids:
@@ -223,6 +274,12 @@ def make_rows(scores,report,aggregation,root,native,*,resolver=None):
         data.update(library_id=library_id,art_id=library_id or art_ids[ck],
                     max_combo=p.get("max_combo"),played_seconds=p.get("played_seconds"),
                     judgments=primary_counts,side_judgments=side_counts,dan_detail=side_details,
+                    display_simulations=simulation_display,simulation_reasons=simulation_reasons,
+                    geometry_transform=trial.get("geometry_transform"),
+                    geometry_policy=trial.get("geometry_policy"),
+                    r41_diagnostic=trial.get("r41_diagnostic") if r["status"]=="diagnostic_simulated" else None,
+                    cached_osu_source_rows=(bool((trial.get("cached_osu_timing") or {}).get("row_clock_recovery"))
+                                            if trial.get("cached_osu_timing") else None),
                     native_judgments=native_judgment_summary(score),
                     category=verified_category,
                     note_count=trial.get("note_count") if sides else None,holds=trial.get("source_holds") if sides else None)
@@ -345,6 +402,13 @@ def query_plays(db,args):
         if sort=="dan":column=side
     if tab=="top":where.append("p."+column+" IS NOT NULL")
     if tab=="unrated":where.append("p.unrated=1")
+    status=args.get("status","all")
+    if not isinstance(status,str) or status not in ("all","simulated","diagnostic_simulated",
+            "pending","diagnostic_pending","invalid","failed","unavailable_chart","simulated_ambiguous_variant"):
+        raise ValueError("Invalid simulation status")
+    if status!="all":
+        if tab not in ("tracked","unrated"):raise ValueError("Simulation status filter requires Tracked or Unrated")
+        where.append("p.status=?");values.append(status)
     for token in search.casefold().split():where.append("instr(p.search,?)>0");values.append(token)
     col=column if "." in column else "p."+column
     base=" FROM plays p"+join+(" WHERE "+" AND ".join(where) if where else "")
@@ -461,12 +525,21 @@ def dispatch(path,command,args):
             size=args.get("size")
             if size=="small" and not prefs.get("thumbnails",True) or size=="large" and not prefs.get("backgrounds",True):return None
             return artwork(root or os.environ.get("ETTERNA_TRACKER_NATIVE_ROOT"),Path(path).resolve().parent/"chart-art-v1",row[0],size,cache_limit=prefs.get("cache_mib",250)*1024*1024) if row else None
-        if command in ("score","judgments","dan_judgments"):
+        if command in ("score","judgments","dan_judgments","score_chart_difficulty"):
             key=args.get("score_key")
             if not isinstance(key,str) or len(key)>200:raise ValueError("Invalid ScoreKey")
             row=db.execute("SELECT payload FROM plays WHERE score_key=?",(key,)).fetchone()
             if row is None:raise ValueError("Unknown score")
             play=json.loads(row[0])
+            if command=="score_chart_difficulty":
+                from .desktop_runtime import settings
+                from .desktop_presentation import score_chart_difficulty
+                import subprocess
+                meta=db.execute("SELECT value FROM meta WHERE key='profile'").fetchone()
+                profile=json.loads(meta[0]) if meta else {}
+                try:return score_chart_difficulty(profile.get("native_root"),play,settings(path))
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,subprocess.SubprocessError) as e:
+                    return {"complete":False,"reason":str(e)[:500],"production_rating_changed":False}
             if command=="dan_judgments":
                 from .desktop_runtime import settings
                 from .desktop_dan_plot import detail

@@ -28,6 +28,23 @@ def target(half,side,role):
             "difficulty_source":"chart_half"}
 
 
+def ln_window_audit(notes):
+    """Reproduce the pinned 4K section cut for explanation, never rate a cut."""
+    from collections import defaultdict
+    if not notes or any(not finite(h) or (t is not None and
+            (not finite(t) or t<=h)) for _,h,t in notes):
+        return None
+    first=min(h for _,h,_ in notes)
+    windows=defaultdict(lambda:[0,0])
+    for _,head,tail in notes:
+        counts=windows[math.floor((head-first)/10000)]
+        counts[0]+=1
+        counts[1]+=tail is not None
+    kept=sum(n for n,holds in windows.values() if n>=8 and holds/n>=.45)
+    return {"total_notes":len(notes),"kept_notes":kept,
+            "note_share":math.floor(kept/len(notes)*10000+.5)/10000}
+
+
 def hybrid_targets(verdict,row):
     base=verdict["rate_verdicts"]["1"]
     info=base.get("tile_base") or {}
@@ -85,12 +102,26 @@ def hybrid_targets(verdict,row):
             rejected["ln"]="hold share below 35 percent"
         elif info.get("ln_sections_error"):
             rejected["ln"]="LN section analysis failed: "+str(info["ln_sections_error"])
-        elif not isinstance(section,dict) or section.get("version")!=1:
-            rejected["ln"]="verified LN section analysis unavailable"
-        elif not finite(section.get("noteShare")) or section["noteShare"]<.30:
+        elif section is None:
+            cut=verdict.get("ln_window_audit")
+            if (base.get("primary") or {}).get("family")!="rice":
+                rejected["ln"]="LN section analysis skipped: upstream primary is not Rice"
+            elif cut and cut["kept_notes"]<100:
+                rejected["ln"]=f"LN section analysis: {cut['kept_notes']} notes retained, 100 required"
+            elif cut and finite(cut.get("note_share")) and cut["note_share"]<.30:
+                rejected["ln"]="LN section note share below 30 percent"
+            elif cut:
+                rejected["ln"]="LN section analysis: no upstream LN table rating"
+            else:
+                rejected["ln"]="verified LN section analysis unavailable"
+        elif (not isinstance(section,dict) or not finite(section.get("version"))
+                or section["version"]!=1 or not finite(section.get("noteShare"))
+                or not 0<=section["noteShare"]<=1):
+            rejected["ln"]="LN section analysis: invalid section evidence"
+        elif section["noteShare"]<.30:
             rejected["ln"]="LN section note share below 30 percent"
         elif (not finite(section.get("rawDan")) or not isinstance(section.get("label"),str)
-                or not section["label"] or not source or not finite(source.get("raw_dan"))):
+                or not section["label"].strip() or not source or not finite(source.get("raw_dan"))):
             rejected["ln"]="LN section or Rice difficulty unavailable"
         elif section["rawDan"]-source["raw_dan"]<.5:
             rejected["ln"]="LN sections less than 0.5 Dan above Rice"
@@ -121,6 +152,8 @@ def evaluate_hybrid_sides(verdict,row,request,simulation,judge,*,exclusion_reaso
          "rate":row["rate"],"reference_od":verdict["reference_od"],
          "od_policy":"frozen_etterna_reference_od_without_ranked_exemption",
          "sides":{},"unavailable_sides":rejected,"credit_eligible":False,"player_dan_credit":None}
+    if verdict.get("ln_window_audit"):
+        out["ln_window_audit"]=verdict["ln_window_audit"]
     for t in targets:
         side=t["side"]
         item=dict(t,credit_eligible=False,player_dan_credit=None)

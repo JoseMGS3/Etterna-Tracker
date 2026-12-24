@@ -37,6 +37,22 @@ class DesktopReadModelTests(unittest.TestCase):
             self.assertEqual(dispatch(path,"score",{"score_key":"a"})["title"],"Song A")
             self.assertEqual(dispatch(path,"profile",{}),{})
 
+    def test_simulation_status_filter_preserves_pagination_and_ranked_queries(self):
+        from tracker.desktop_api import query_plays
+        with sqlite3.connect(":memory:") as db:
+            db.executescript(SCHEMA)
+            for key,status,unrated in [("a","diagnostic_simulated",1),("b","diagnostic_simulated",1),
+                                       ("c","pending",1),("d","simulated",0)]:
+                row=(key,"chart","Song",None,None,None,None,"2026-01-01",1,.95,25,20,"Stream",None,None,None,0,0,status,unrated,"song",json.dumps({"score_key":key}))
+                db.execute("INSERT INTO plays VALUES("+",".join("?" for _ in row)+")",row)
+            page=query_plays(db,{"tab":"tracked","status":"diagnostic_simulated","limit":1,"offset":1})
+            self.assertEqual(page["total"],2)
+            self.assertEqual(page["items"],[{"score_key":"b"}])
+            self.assertEqual(query_plays(db,{"tab":"unrated","status":"pending"})["total"],1)
+            self.assertEqual(query_plays(db,{"tab":"tracked"})["total"],4)
+            with self.assertRaises(ValueError):query_plays(db,{"status":"x' OR 1=1"})
+            with self.assertRaises(ValueError):query_plays(db,{"tab":"top","sort":"ssr","status":"pending"})
+
     def test_top_ssr_one_best_per_chart_and_rate(self):
         from tracker.desktop_api import query_plays
         with sqlite3.connect(":memory:") as db:

@@ -90,11 +90,24 @@ def rejection_details(r,audit):
         if isinstance(value,str) and value and value not in out:out.append(value[:500])
     if r.get("native_validity_policy")=="explicit_false":add("Etterna marked this score invalid")
     if r.get("status")=="diagnostic_simulated":
+        proof=r.get("r41_diagnostic") or {}
+        if proof.get("input_order"):add("Inputs replayed in timestamp order. Original key order is uncertain.")
+        if proof.get("detached_marker"):add("Hold drop confirmed in V2. Its owner is uncertain.")
         if r.get("diagnostic_dan1_floor"):add("Diagnostic Dan 1 floor; not eligible for credit")
         if r.get("diagnostic_source_recovery"):add("Diagnostic source recovery; not eligible for credit")
         if r.get("native_validity_policy")!="explicit_false":add("Diagnostic simulation only; full rating not validated")
-    for k in ("reason","input_sequence_status","chart_status","partial_simulation_unavailable",
-              "source_candidate_failure","diagnostic_source_failure","variant_trial_failure"):
+    recorded=r.get("recorded_diagnostic") or {}
+    if (r.get("status")=="pending" and recorded.get("policy")=="recorded_inventory_only"
+            and recorded.get("credit_eligible") is False):
+        add(f"Verified V2 inventory: {recorded['recorded_heads']} / {recorded['source_heads']} chart heads.")
+        if recorded.get("detached_marker"):
+            add("Recorded hold drop confirmed; its owner is unresolved.")
+        taps=recorded.get("fixed_taps")
+        if taps:
+            add(f"Fixed recorded tap estimate: {taps['accuracy_v1_percent']:.2f}% at OD {taps['od']:.2f} ({taps['tap_judgments']} taps). Excludes holds and unrecorded notes; no Dan credit.")
+    for k in ("reason","r41_failure","input_sequence_status","chart_status","partial_simulation_unavailable",
+              "source_candidate_failure","diagnostic_source_failure","variant_trial_failure",
+              "input_order_recovery_failure","input_edge_recovery_failure"):
         add(r.get(k))
     mods=r.get("invalid_modifiers")
     if mods:add("Incompatible modifiers: "+", ".join(map(str,mods)) if isinstance(mods,list) else "Incompatible modifiers: "+str(mods))
@@ -105,3 +118,67 @@ def rejection_details(r,audit):
         else:add(v)
     if not out:add(str(r.get("status") or "Unknown reason"))
     return out[:12]
+
+def mixed_rejection(rejections):
+    """Recognize explicit secondary Hybrid policy evidence in older publications."""
+    if not isinstance(rejections,dict):return False
+    for side,reason in rejections.items():
+        if not isinstance(reason,str):continue
+        if "hybrid" in reason.casefold():return True
+        if side=="ln" and (reason in (
+            "hold share below 35 percent","verified LN section analysis unavailable",
+            "LN section note share below 30 percent","LN sections less than 0.5 Dan above Rice",
+            "secondary LN credit requires 1.0x","LN section or Rice difficulty unavailable",
+        ) or reason.startswith("LN section analysis")):return True
+        if side=="rc" and reason in ("secondary Rice credit not defined at this rate",
+                                        "secondary Rice half unresolved"):return True
+    return False
+
+def score_chart_difficulty(root, play, config):
+    """Display-only fresh chart difficulty, independent of replay credit.
+
+    Never guess a chart from title. Require the exact published source variant.
+    If no simulation OD was published, use the ordinary chart OD assignment,
+    explicitly distinguished from the historical score simulation.
+    """
+    import math
+    from .charts import build_index,normalize
+    from .chart_variant import variant_key
+    from .dan import DanEngine,chart_source,classify_one
+    from .incremental_store import file_hash
+    if not root or Path(root).resolve()!=Path(config.get("root") or ".").resolve():
+        raise ValueError("Published Etterna installation differs from the selected installation")
+    pin=play.get("variant_key")
+    if not pin:raise ValueError("Exact published chart variant unavailable")
+    engine=Path(config["engine"]).resolve(strict=True)
+    expected=(config.get("baseline") or {}).get("engine_sha256")
+    if expected and file_hash(engine)!=expected:raise ValueError("Dan engine differs from validated publication")
+    rate=play.get("rate")
+    if type(rate) not in (float,int) or not math.isfinite(rate) or rate<=0:raise ValueError("Invalid chart rate")
+    chart=None
+    for entry in build_index(root).get(play["chart_key"],[]):
+        try:
+            candidate=normalize(entry)
+            if variant_key(candidate["file_sha256"],candidate["chart_index"])==pin:
+                chart=candidate;break
+        except (OSError,ValueError,KeyError,TypeError,ArithmeticError):continue
+    if chart is None:raise ValueError("Exact published chart variant is no longer available")
+    od=play.get("od")
+    with DanEngine(engine) as worker:
+        if type(od) in (int,float) and math.isfinite(od) and 0<=od<=10:
+            row=worker.estimate(chart_source(chart),od,rate)
+            source="published_simulation_od"
+        else:
+            result=classify_one(chart,[rate],worker)
+            od=result["reference_od"]
+            row=result["rate_verdicts"].get(format(rate,".15g"))
+            source="current_chart_reference_od"
+    if not row:raise ValueError("Chart difficulty unavailable at this rate")
+    def half(value,family):
+        if not isinstance(value,dict) or value.get("family")!=family:return None
+        raw=value.get("raw_dan")
+        if type(raw) not in (int,float) or not math.isfinite(raw):return None
+        return {k:value.get(k) for k in ("raw_dan","label","display_name","family")}
+    return {"complete":True,"category":row.get("category"),"rate":rate,"od":od,"od_source":source,
+            "rc":half(row.get("rice"),"rice"),"ln":half(row.get("ln"),"ln"),
+            "production_rating_changed":False}

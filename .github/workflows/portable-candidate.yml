@@ -35,6 +35,13 @@ jobs:
             python -B -m unittest discover -s tests -p $test -v
             if ($LASTEXITCODE -ne 0) { throw "Failed: $test" }
           }
+      - name: Validate replay and Dan regression policies
+        shell: pwsh
+        run: |
+          foreach ($test in @("test_r40_simulation.py", "test_mixed_display_diagnostics.py", "test_r41.py", "test_validate_r42.py", "test_hybrid_credit.py", "test_replay_early_hold_miss.py")) {
+            python -B -m unittest discover -s tests -p $test -v
+            if ($LASTEXITCODE -ne 0) { throw "Failed: $test" }
+          }
       - run: cargo test --release --manifest-path dan-engine/Cargo.toml
       - run: cargo build --release --locked --manifest-path dan-engine/Cargo.toml
       - run: cargo test --release --manifest-path engine/Cargo.toml
