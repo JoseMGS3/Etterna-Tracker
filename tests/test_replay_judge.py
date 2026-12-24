@@ -1,6 +1,7 @@
 import os
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock,patch
 
 from tracker.replay_events import decode_input_timeline
 from tracker.replay_judge import prepare_request, ReplayJudge, scoring_mode
@@ -13,6 +14,25 @@ CLOCK = {"anchors": 1, "unmatched_press_references": 0,
 
 
 class ReplayJudgeAdapterTests(unittest.TestCase):
+    def test_failed_worker_handshake_is_fatal(self):
+        process=Mock()
+        process.stdin.write.side_effect=OSError(22,"Invalid argument")
+        process.poll.return_value=1
+        with patch("tracker.replay_judge.subprocess.Popen",return_value=process):
+            with self.assertRaisesRegex(RuntimeError,"Replay judge transport failed"):
+                with ReplayJudge("."):
+                    self.fail("unhealthy worker must not be entered")
+        process.stdin.close.assert_called_once()
+        process.wait.assert_called_once()
+
+    def test_worker_eof_and_malformed_protocol_are_fatal(self):
+        worker=ReplayJudge(".")
+        worker.process=Mock()
+        for line in ("","not json","[]"):
+            worker.process.stdout.readline.return_value=line
+            with self.assertRaises(RuntimeError):
+                worker._request({"operation":"health"})
+
     def test_category_policy(self):
         self.assertEqual(scoring_mode("rice"), "stable")
         self.assertEqual(scoring_mode("ln"), "stable-scorev2")

@@ -81,12 +81,22 @@ class ReplayJudge:
             [self.node, str(SCRIPT), str(self.upstream)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             encoding="utf-8", errors="strict", bufsize=1, **child_flags())
+        # Do not turn a dead or uninitialized worker into thousands of
+        # per-score pending results. Check the pinned judge and tile module.
+        try:
+            ready = self._request({"operation":"health"})
+            if ready != {"version":VERSION,"upstream_revision":UPSTREAM_REV,"status":"ready"}:
+                raise RuntimeError("Replay judge startup failed: "+str(ready.get("error","unexpected health response")))
+        except BaseException:
+            self.__exit__(None,None,None)
+            raise
         return self
 
     def __exit__(self, *exc):
         if self.process is not None:
             try:
-                self.process.stdin.close()
+                try:self.process.stdin.close()
+                except OSError:pass  # A dead child already closed its pipe.
             finally:
                 try:
                     self.process.wait(timeout=10)
@@ -99,13 +109,22 @@ class ReplayJudge:
     def _request(self, request):
         if self.process is None:
             raise RuntimeError("open ReplayJudge as a context manager")
-        self.process.stdin.write(json.dumps(request, allow_nan=False,
-                                           separators=(",", ":")) + "\n")
-        self.process.stdin.flush()
-        line = self.process.stdout.readline()
+        try:
+            self.process.stdin.write(json.dumps(request, allow_nan=False,
+                                               separators=(",", ":")) + "\n")
+            self.process.stdin.flush()
+            line = self.process.stdout.readline()
+        except (OSError,UnicodeError) as exc:
+            raise RuntimeError(f"Replay judge transport failed (exit={self.process.poll()}): {exc}") from exc
         if not line:
-            raise ValueError(f"replay judge terminated (exit={self.process.poll()})")
-        return json.loads(line)
+            raise RuntimeError(f"Replay judge terminated (exit={self.process.poll()})")
+        try:
+            result=json.loads(line)
+        except ValueError as exc:
+            raise RuntimeError("Replay judge returned malformed protocol data") from exc
+        if not isinstance(result,dict):
+            raise RuntimeError("Replay judge returned malformed protocol data")
+        return result
 
     def judge(self, request):
         return validate_response(request, self._request(request))

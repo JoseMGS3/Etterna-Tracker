@@ -131,6 +131,10 @@ function judge(r) {
 
 let tileClassifier;
 async function dispatch(request) {
+  if (request.operation === "health") {
+    tileClassifier ??= await loadRiceTiles(root);
+    return {version:VERSION,upstream_revision:REV,status:"ready"};
+  }
   if (request.operation === "rice_tiles") {
     tileClassifier ??= await loadRiceTiles(root);
     return tileClassifier(request);

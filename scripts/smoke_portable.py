@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 
 def run(cmd,env,cwd,data=None):
@@ -20,6 +21,27 @@ def main():
         env.pop(key,None)
     run([python,"-B","-c","from tracker.bundled_runtime import verify_bundle; verify_bundle(); import PIL.Image,sqlite3,multiprocessing"],env,app)
     run([node,app/"scripts/replay-judge.mjs",ref,"--self-test"],env,app)
+    # Simulate a portable reference directory on the user's temp volume
+    # (typically C: on Windows when the Actions checkout is on D:).
+    # Keep the actual Node executable and cwd on the original bundle volume.
+    with tempfile.TemporaryDirectory(prefix="tracker-reference-") as temp:
+        alternate=Path(temp).resolve()/"runtime with spaces"
+        alternate.mkdir()
+        alternate_ref=alternate/"reference-mania-hub"
+        shutil.copytree(ref,alternate_ref)
+        alt_env=dict(env,ETTERNA_TRACKER_BUNDLE=str(alternate))
+        run([node,app/"scripts/replay-judge.mjs",alternate_ref,"--self-test"],alt_env,app)
+        request={"clock":"unshifted_song_ms","key_count":4,"chart_category":"rice",
+            "rate":1,"od":5,"global_offset":0,"header_modifiers":"nomods",
+            "notes":[[0,1000,None]],"events":[{"column":0,"is_press":True,"song_seconds":1},
+                {"column":0,"is_press":False,"song_seconds":1.01}]}
+        replies=run([node,app/"scripts/replay-judge.mjs",alternate_ref],alt_env,app,
+            json.dumps({"operation":"health"})+"\n"+json.dumps(request)+"\n").splitlines()
+        if len(replies)!=2 or json.loads(replies[0]).get("status")!="ready":
+            raise ValueError("Cross-volume replay judge handshake failed")
+        score=json.loads(replies[1])
+        if score.get("error") or score.get("accuracy_percent")!=100:
+            raise ValueError("Cross-volume replay simulation failed")
     run([node,app/"scripts/player-dan-reference.mjs",ref,"--self-test"],env,app)
     env["PYTHON"]=str(python)
     run([node,app/"scripts/verified-clears-reference.mjs",ref],env,app)
