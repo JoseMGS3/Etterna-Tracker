@@ -24,6 +24,8 @@ jobs:
         with:
           python-version: '3.13.13'
           architecture: x64
+      - name: Prepare and verify pinned Dan artwork
+        run: python frontend/tools/dan_assets.py --strict
       - uses: actions/setup-node@v4
         with:
           node-version: '22.22.2'
@@ -54,8 +56,6 @@ jobs:
       - run: cargo test --release --manifest-path engine/Cargo.toml
       - run: cargo build --release --locked --manifest-path engine/Cargo.toml
       - run: python scripts/build-theoretical-rate-engine.py --upstream reference-mania-hub --output "$env:RUNNER_TEMP/etterna-dan-theoretical.exe"
-      - name: Prepare and verify pinned Dan artwork
-        run: python frontend/tools/dan_assets.py --strict
       - run: python frontend/tools/icon.py
       - run: npm install --no-audit --no-fund
         working-directory: frontend

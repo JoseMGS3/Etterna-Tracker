@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import urllib.request
 
 def main():
@@ -13,7 +14,8 @@ def main():
     args=parser.parse_args()
     front=Path(__file__).resolve().parents[1]
     manifest=json.loads((front/"tools/dan-assets.json").read_text())
-    reference=front.parent/"reference-mania-hub/public/images/dans"
+    repo=front.parent/"reference-mania-hub"
+    reference=repo/"public/images/dans"
     dest=front/"public/images/dans"
     rev=manifest["revision"]
     def verified(raw,entry):
@@ -35,6 +37,16 @@ def main():
         if out.is_file() and verified(out.read_bytes(),entry):return False
         local=reference/name
         data=local.read_bytes() if local.is_file() else b""
+        if not verified(data,entry) and (repo/".git").exists():
+            # A Windows checkout may have CRLF or other working-tree filters.
+            # Read the exact pinned Git blob without checkout transformations.
+            try:
+                data=subprocess.check_output(
+                    ["git","-C",str(repo),"cat-file","blob",
+                     f"{rev}:public/images/dans/{name}"],
+                    stderr=subprocess.PIPE,timeout=15)
+            except (OSError,subprocess.SubprocessError):
+                pass
         if not verified(data,entry):
             if args.strict:raise ValueError("Missing or invalid pinned local artwork: "+name)
             url="https://raw.githubusercontent.com/aleju03/mania-hub/"+rev+"/public/images/dans/"+name
