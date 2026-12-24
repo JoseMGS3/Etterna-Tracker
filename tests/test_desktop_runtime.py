@@ -35,7 +35,7 @@ class RuntimeTests(unittest.TestCase):
             atomic_json(config_path(db),c)
             old=settings(db)
             self.assertEqual(old["cpu_limit"],0)
-            self.assertEqual(old["process_priority"],"below_normal")
+            self.assertEqual(old["process_priority"],"normal")
             new=normalize_changes(old,{"workers":1,"cpu_limit":15,"process_priority":"idle"})
             self.assertEqual(new["cpu_limit"],15)
             self.assertEqual(new["process_priority"],"idle")

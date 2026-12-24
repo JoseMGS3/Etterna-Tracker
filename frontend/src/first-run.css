@@ -13,3 +13,6 @@ main.first-run{max-width:760px;width:94%;margin:5vh auto;padding:24px;overflow-w
 .first-run small{display:block}
 .first-run .import-now{background:var(--accent-light);color:var(--accent-ink);font-weight:700}
 .first-run p[role=alert]{color:#ffb4b4}
+
+.first-run .setup-resources{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px;margin:14px 0}
+.first-run .setup-resources select{display:block;width:100%;box-sizing:border-box;margin-top:8px;padding:9px}

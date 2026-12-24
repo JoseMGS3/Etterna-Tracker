@@ -27,6 +27,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-No third-party Mania Hub fonts, logos, song backgrounds or Dan artwork are
-bundled in this initial UI. Native Etterna metadata semantics follow the pinned
+The pinned Dan badge assets listed in tools/dan-assets.json (RC/Reform and LN)
+are sourced from public/images/dans at the same Mania Hub revision. The build
+verifies the original Git blob hashes and preserves the upstream license in
+the portable notices directory. No Mania Hub fonts or song backgrounds are
+bundled. Native Etterna metadata semantics follow the pinned
 Etterna source (2d706147cc4bcf95a8ceb24dc4f4129be207f803).

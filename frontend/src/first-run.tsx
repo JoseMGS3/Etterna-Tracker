@@ -1,7 +1,7 @@
 import {LanguagePicker,useLocale} from "./locale";
 import {useEffect,useState} from "react";
-import {runtimeSettings,discoverEtterna,saveSettings,updateProfile} from "./api";
-import type {RuntimeStatus} from "./api";
+import {runtimeSettings,discoverEtterna,saveSettings,updateProfile,pickEtternaFolder} from "./api";
+import type {DesktopSettings,RuntimeStatus} from "./api";
 import {UpdateStrip} from "./settings";
 import "./first-run.css";
 
@@ -17,10 +17,14 @@ export function FirstRun({status,error,refresh,settings}:Props){
   const [attempt,rescan]=useState(0);
   const [ready,setReady]=useState(false);
   const [saving,save]=useState(false);
+  const [browsing,setBrowsing]=useState(false);
+  const [workers,setWorkers]=useState(2);
+  const [cpuLimit,setCpuLimit]=useState(0);
+  const [priority,setPriority]=useState<DesktopSettings["process_priority"]>("normal");
   useEffect(()=>{
     let current=true;
-    runtimeSettings().then(c=>{if(current){chooseRoot(c.root);chooseProfile(c.profile);setReady(true)}},
-      e=>{if(current){notify(String(e));setReady(true)}});
+    runtimeSettings().then(c=>{if(current){chooseRoot(c.root);chooseProfile(c.profile);setWorkers(c.workers);setCpuLimit(c.cpu_limit);setPriority(c.process_priority);setReady(true)}},
+      e=>{if(current)notify(String(e))});
     return ()=>{current=false};
   },[]);
   useEffect(()=>{
@@ -38,18 +42,24 @@ export function FirstRun({status,error,refresh,settings}:Props){
   function change(path:string){
     show(null);notify("");chooseRoot(path);chooseProfile("");rescan(x=>x+1);
   }
-  const busy=status.busy||saving;
-  const valid=!!result?.root&&result.cache&&result.profiles.includes(profile);
+  async function browse(){
+    setBrowsing(true);notify("");
+    try{const path=await pickEtternaFolder();if(path)change(path)}
+    catch(e){notify(String(e))}
+    finally{setBrowsing(false)}
+  }
+  const busy=status.busy||saving||browsing;
+  const valid=ready&&!!result?.root&&result.cache&&result.profiles.includes(profile);
   async function start(){
     if(!valid||!result||busy)return;
     save(true);notify("");
     try{
-      const saved=await saveSettings({root:result.root,profile});
+      const saved=await saveSettings({root:result.root,profile,workers,cpu_limit:cpuLimit,process_priority:priority});
       if(saved.blockers.length){notify(saved.blockers.join(" · "));return}
       const job=await updateProfile();
       if(!job.accepted)notify(job.reason||"Unable to start import");
     }catch(e){notify(String(e))}
-    finally{await refresh();save(false)}
+    finally{try{await refresh()}finally{save(false)}}
   }
   return <main className="first-run">
     <div className="welcome-brand">ETTERNA-TRACKER / 4K <LanguagePicker/></div>
@@ -61,6 +71,7 @@ export function FirstRun({status,error,refresh,settings}:Props){
         <input placeholder={t("Paste the path to your game","Pega la ruta del juego")} value={root} onChange={e=>change(e.target.value)}/>
       </label>
       <div className="installations">
+        <button type="button" onClick={()=>void browse()}>{t("Browse folders…","Elegir carpeta…")}</button>
         {result?.roots.map(path=><button key={path} aria-pressed={path===result.root} onClick={()=>change(path)}>{path}</button>)}
         <button onClick={()=>{notify("");show(null);rescan(x=>x+1)}}>{t("Scan again","Buscar de nuevo")}</button>
       </div>
@@ -76,6 +87,22 @@ export function FirstRun({status,error,refresh,settings}:Props){
         <span>{result.names[path]||"Local player"}<small>{path}</small></span>
       </label>)}
     </fieldset>}
+    <fieldset disabled={busy||!ready}>
+      <legend>{t("3 · Processing preferences","3 · Rendimiento")}</legend>
+      <p>{t("Choose how Tracker processes your scores. The CPU limit applies to Tracker's updater, not Etterna.","Configura cómo Tracker procesa tus scores. El límite de CPU se aplica al actualizador, no a Etterna.")}</p>
+      <div className="setup-resources">
+        <label>{t("Processing workers","Procesos de cálculo")}
+          <select value={workers} onChange={e=>setWorkers(Number(e.target.value))}>{[1,2,3,4].map(n=><option key={n} value={n}>{n}</option>)}</select>
+        </label>
+        <label>{t("CPU limit (Windows)","Límite de CPU (Windows)")}
+          <select value={cpuLimit} onChange={e=>setCpuLimit(Number(e.target.value))}><option value={0}>{t("Unlimited","Sin límite")}</option>{Array.from({length:96},(_,i)=>i+5).map(n=><option key={n} value={n}>{n}%</option>)}</select>
+        </label>
+        <label>{t("Process priority","Prioridad del proceso")}
+          <select value={priority} onChange={e=>setPriority(e.target.value as DesktopSettings["process_priority"])}><option value="idle">{t("Idle","Baja")}</option><option value="below_normal">{t("Below normal","Por debajo de normal")}</option><option value="normal">Normal</option></select>
+        </label>
+      </div>
+      <small>{t("Saved before the first import starts. You can change these later in Settings.","Se guarda antes del primer import. Puedes cambiar estos valores después en Configuración.")}</small>
+    </fieldset>
     <div className="installations">
       <button className="import-now" disabled={!valid||busy} onClick={()=>void start()}>{busy?t("Preparing your library…","Preparando biblioteca…"):t("Import scores","Importar scores")}</button>
       <button disabled={busy} onClick={settings}>{t("Advanced settings","Configuración avanzada")}</button>

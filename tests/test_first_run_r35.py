@@ -58,6 +58,23 @@ class FirstRun(unittest.TestCase):
             start.assert_not_called()
         self.assertEqual(ctrl.monitor["state"],"setup")
 
+    def test_default_and_confirmed_resources(self):
+        c=rt.bootstrap(self.db,{"root":str(self.root),"profile":str(self.xml)})
+        self.assertEqual((c["workers"],c["cpu_limit"],c["process_priority"]),(2,0,"normal"))
+        ctrl=rt.Controller(self.db,start_thread=False,first_run=True)
+        with patch.object(rt,"blockers",return_value=[]):
+            saved=ctrl.dispatch("save",{"workers":3,"cpu_limit":25,"process_priority":"below_normal"})
+        self.assertTrue(saved["saved"])
+        c=rt.settings(self.db)
+        self.assertEqual((c["workers"],c["cpu_limit"],c["process_priority"]),(3,25,"below_normal"))
+        with patch.object(ctrl,"start") as start:
+            for _ in range(5):ctrl.tick()
+            start.assert_not_called()
+        ui=(Path(__file__).resolve().parents[1]/"frontend/src/first-run.tsx").read_text(encoding="utf-8")
+        self.assertIn("pickEtternaFolder()",ui)
+        self.assertIn("saveSettings({root:result.root,profile,workers,cpu_limit:cpuLimit,process_priority:priority})",ui)
+        self.assertLess(ui.index("await saveSettings("),ui.index("await updateProfile()"))
+
     def test_new_databases_and_restart(self):
         c=rt.bootstrap(self.db,{})
         c["root"]=str(self.root)

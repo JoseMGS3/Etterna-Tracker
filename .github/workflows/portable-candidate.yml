@@ -31,7 +31,7 @@ jobs:
       - name: Validate public boundaries and first run
         shell: pwsh
         run: |
-          foreach ($test in @("test_desktop_runtime.py", "test_public_r34.py", "test_first_run_r35.py", "test_public_r37.py", "test_public_r38.py", "test_bundled_runtime.py")) {
+          foreach ($test in @("test_desktop_runtime.py", "test_public_r34.py", "test_first_run_r35.py", "test_public_r37.py", "test_public_r38.py", "test_bundled_runtime.py", "test_dan_assets.py")) {
             python -B -m unittest discover -s tests -p $test -v
             if ($LASTEXITCODE -ne 0) { throw "Failed: $test" }
           }
@@ -54,11 +54,15 @@ jobs:
       - run: cargo test --release --manifest-path engine/Cargo.toml
       - run: cargo build --release --locked --manifest-path engine/Cargo.toml
       - run: python scripts/build-theoretical-rate-engine.py --upstream reference-mania-hub --output "$env:RUNNER_TEMP/etterna-dan-theoretical.exe"
+      - name: Prepare and verify pinned Dan artwork
+        run: python frontend/tools/dan_assets.py --strict
       - run: python frontend/tools/icon.py
       - run: npm install --no-audit --no-fund
         working-directory: frontend
       - run: npm run tauri -- build --no-bundle
         working-directory: frontend
+      - name: Verify embedded frontend input
+        run: python frontend/tools/dan_assets.py --verify-dist
       - run: python scripts/build_portable.py --output distribution/portable --desktop frontend/src-tauri/target/release/etterna-tracker-desktop.exe --dan dan-engine/target/release/etterna-dan-engine.exe --ssr engine/target/release/etterna-ssr-engine.exe --upstream reference-mania-hub --theory "$env:RUNNER_TEMP/etterna-dan-theoretical.exe"
       - run: python scripts/smoke_portable.py distribution/portable --public
       - name: Verify portable package for download

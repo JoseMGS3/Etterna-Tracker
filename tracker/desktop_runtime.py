@@ -27,7 +27,7 @@ PATH_FIELDS=("root","profile","index","state","engine","upstream","manifest","re
 BOOL_FIELDS=("auto_update","update_on_startup","thumbnails","backgrounds","minimize_to_tray","verified_practice","fast_metadata","mina527_cache")
 DEFAULTS={"auto_update":True,"update_on_startup":True,"thumbnails":True,"backgrounds":True,
           "minimize_to_tray":False,"verified_practice":False,"fast_metadata":True,"cache_mib":250,
-          "workers":2,"cpu_limit":0,"process_priority":"below_normal","source_dirs":[],"reform_sha256":"",
+          "workers":2,"cpu_limit":0,"process_priority":"normal","source_dirs":[],"reform_sha256":"",
           "mina_engine":"legacy","mina527_cache":True,"mina527_sha256":""}
 
 def now():return datetime.now(timezone.utc).isoformat()
@@ -188,7 +188,7 @@ def normalize_changes(old,args):
             c[k]=v
         elif k in ("cpu_limit","process_priority"):
             from .desktop_resources import validate
-            validate(v if k=="cpu_limit" else c.get("cpu_limit",0),v if k=="process_priority" else c.get("process_priority","below_normal"))
+            validate(v if k=="cpu_limit" else c.get("cpu_limit",0),v if k=="process_priority" else c.get("process_priority","normal"))
             c[k]=v
         elif k=="source_dirs":
             if not isinstance(v,list) or len(v)>32 or any(not isinstance(p,str) or len(p)>4096 or not Path(p).is_absolute() for p in v):raise ValueError("Invalid extra source directories")

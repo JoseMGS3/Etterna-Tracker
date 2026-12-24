@@ -77,6 +77,7 @@ export interface NativeRatingShadow {passed:boolean;reason?:string;production_ra
 export const nativeRatingShadow=()=>invoke<NativeRatingShadow>("desktop_runtime",{command:"native_rating_shadow",args:{}});
 export const nativeRatingVerified=()=>invoke<NativeRatingShadow>("desktop_runtime",{command:"native_rating_verified",args:{}});
 export const nativeMinaClear=()=>invoke<{cleared:boolean;entries_removed:number}>("desktop_runtime",{command:"native_mina_clear",args:{}});
+export const pickEtternaFolder=()=>tauriInvoke<string|null>("pick_etterna_folder");
 export const discoverEtterna=(root:string)=>invoke<{roots:string[];root:string;profiles:string[];names:Record<string,string>;cache:boolean}>("desktop_runtime",{command:"discover",args:{root}});
 export const saveSettings=(args:Partial<DesktopSettings>)=>invoke<{saved:boolean;blockers:string[]}>("desktop_runtime",{command:"save",args});
 export const updateProfile=()=>invoke<{accepted:boolean;reason?:string}>("desktop_runtime",{command:"update",args:{}});

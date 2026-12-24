@@ -240,7 +240,7 @@ fn start_debug_console() -> Result<DebugWorker, String> {
     use std::os::windows::process::CommandExt;
     let python = env::var_os("ETTERNA_TRACKER_PYTHON").ok_or("Missing local Python launcher")?;
     let mut child = Command::new(python)
-        .args(["-u", "-c", DEBUG_CONSOLE_SCRIPT])
+        .args(["-B", "-u", "-c", DEBUG_CONSOLE_SCRIPT])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -296,6 +296,26 @@ async fn desktop_debug(state: State<'_, NativeDebugState>, enabled: bool, entrie
     }).await.map_err(|e| e.to_string())?
 }
 
+// Native, folder-only dialog. No filesystem or shell access is granted to the webview.
+#[tauri::command]
+async fn pick_etterna_folder(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        if window.label() != "main" { return Err("Unsupported window".into()); }
+        match window.dialog().file().set_title("Select Etterna folder")
+            .set_parent(&window).blocking_pick_folder() {
+            None => Ok(None),
+            Some(selected) => {
+                let path = selected.into_path().map_err(|e| e.to_string())?;
+                if !path.is_absolute() || !path.is_dir() {
+                    return Err("Select an existing directory".into());
+                }
+                Ok(Some(path.to_str().ok_or("Folder path is not valid Unicode")?.to_owned()))
+            }
+        }
+    }).await.map_err(|e| e.to_string())?
+}
+
 fn minimize_preference() -> bool {
     env::var_os("ETTERNA_TRACKER_DB").and_then(|p| PathBuf::from(p).parent().map(|x|x.join("desktop-settings.json")))
         .and_then(|p|std::fs::read_to_string(p).ok()).and_then(|s|serde_json::from_str::<Value>(&s).ok())
@@ -335,7 +355,8 @@ fn main() {
         .manage(DesktopState(Arc::new(Mutex::new(Backend::from_env()))))
         .manage(RuntimeState(Arc::new(Mutex::new(Backend::from_env()))))
         .manage(NativeDebugState::default())
-        .invoke_handler(tauri::generate_handler![desktop_query,desktop_runtime])
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![desktop_query,desktop_runtime,desktop_debug,pick_etterna_folder])
         .setup(|app|{
             use tauri::menu::{Menu,MenuItem};
             use tauri::tray::{TrayIconBuilder,TrayIconEvent,MouseButton,MouseButtonState};
