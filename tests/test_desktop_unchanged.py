@@ -24,6 +24,44 @@ class UnchangedTests(unittest.TestCase):
             replay=p/"InputData";replay.mkdir()
             first=q.tree(replay);(replay/"Skeyz").write_bytes(b"replay")
             self.assertNotEqual(first,q.tree(replay))
+    def test_directory_entry_stamp_is_not_the_paired_lstat(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d).resolve()
+            child=root/"pack";child.mkdir()
+            (child/"chart.sm").write_bytes(b"chart")
+            expected=q.tree(root)
+            real_scandir=os.scandir
+            st=child.lstat()
+            stale=SimpleNamespace(**{name:getattr(st,name) for name in
+                ("st_mode","st_size","st_mtime_ns","st_ctime_ns","st_dev","st_ino")})
+            stale.st_mtime_ns-=100
+            entry=SimpleNamespace(name=child.name,path=str(child),stat=lambda **_:stale)
+            cm=MagicMock()
+            cm.__enter__.return_value=iter([entry])
+            with patch.object(q.os,"scandir",side_effect=lambda p:
+                    cm if Path(p)==q.io_path(root) else real_scandir(p)):
+                self.assertEqual(q.tree(root),expected)
+
+    def test_real_directory_change_still_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d).resolve()
+            original=Path.lstat
+            calls=0
+            def changed(p):
+                nonlocal calls
+                if q.io_path(root)==p:
+                    calls+=1
+                    if calls==2:
+                        (root/"new.sm").write_bytes(b"new")
+                        stamp=original(p).st_mtime_ns
+                        os.utime(p,ns=(stamp,stamp-10_000_000_000))
+                return original(p)
+            with patch.object(Path,"lstat",changed):
+                with self.assertRaisesRegex(ValueError,"Source directory changed"):
+                    q.tree(root)
+
     def test_links_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);(root/"a").mkdir()

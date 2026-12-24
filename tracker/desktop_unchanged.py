@@ -65,7 +65,14 @@ def tree(root, extensions=None):
             s=e.stat(follow_symlinks=False)
             t=token(s)
             if stat.S_ISDIR(s.st_mode):
-                visit(Path(e.path), name, s)
+                # On Windows DirEntry may retain a delayed directory stamp.
+                # Use the same fresh lstat API before and after enumeration.
+                # Still reject links and a directory replaced by another type.
+                child=Path(e.path)
+                before_child=child.lstat()
+                if not stat.S_ISDIR(before_child.st_mode):
+                    raise ValueError("Source directory changed during scan")
+                visit(child, name, before_child)
             elif extensions is None or Path(e.name).suffix.casefold() in extensions:
                 if not stat.S_ISREG(s.st_mode):
                     raise ValueError("Non-regular source")
@@ -74,7 +81,7 @@ def tree(root, extensions=None):
         # Use lstat for the paired read; DirEntry stamps on Windows can differ
         # in inode/device fields from os.stat.
         end=p.lstat()
-        if (end.st_mtime_ns, end.st_ctime_ns)!=(before.st_mtime_ns,before.st_ctime_ns):
+        if token(end)!=token(before):
             raise ValueError("Source directory changed during scan")
     visit(root, "", s)
     return digest(rows)
