@@ -93,7 +93,9 @@ class DesktopFallbackRoutingTests(unittest.TestCase):
         from tracker.desktop_api import dispatch
         args={"tab":"ssr_gain","mode":"native","pool":"Overall","gain_model":"expected"}
         db=MagicMock()
-        with patch("tracker.desktop_api.readonly",return_value=nullcontext(db)), \
+        with patch.dict("os.environ", {"ETTERNA_TRACKER_EXPERIMENTAL":"1"}), \
+             patch("tracker.desktop_runtime.bundle_root", return_value=None), \
+             patch("tracker.desktop_api.readonly",return_value=nullcontext(db)), \
              patch("tracker.desktop_charts.recommend",return_value={"policy":"usual"}) as usual, \
              patch("tracker.desktop_library_analysis.config_root",return_value=({"mina_engine":"native527"},None)) as config, \
              patch("tracker.bundled_runtime.bundle_root",return_value=None) as bundled, \

@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -11,7 +12,7 @@ class MixedAuditTests(unittest.TestCase):
     def test_side_counts_and_rejections_without_writes(self):
         with TemporaryDirectory() as temp:
             db = Path(temp)/"desktop db.sqlite"
-            with sqlite3.connect(db) as conn:
+            with closing(sqlite3.connect(db)) as conn, conn:
                 conn.execute("CREATE TABLE plays (payload TEXT)")
                 rows = [
                     dict(category="hybrid", rc=8., ln=9., rate=1.),

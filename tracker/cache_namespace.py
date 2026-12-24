@@ -11,6 +11,7 @@ from .incremental_store import digest,file_hash
 
 PRESENTATION_PY=frozenset({
     "desktop_api.py",
+    "desktop_health.py",
     "desktop_charts.py",
     "desktop_clears.py",
     "desktop_contributions.py",

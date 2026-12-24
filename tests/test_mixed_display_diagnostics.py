@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
@@ -37,7 +38,7 @@ class MixedDisplayTests(TestCase):
         self.assertFalse(mixed_rejection({"rc":"below_bar"}))
         with TemporaryDirectory() as t:
             db=Path(t)/"d.sqlite"
-            with sqlite3.connect(db) as conn:
+            with closing(sqlite3.connect(db)) as conn, conn:
                 conn.execute("CREATE TABLE plays(payload TEXT)")
                 rows=[{"category":None,"title":"Mixed","rc":None,"ln":None,"dan_audit":{"rejections":reason},"status":"simulated","side_judgments":{}},
                       {"category":"hybrid","rc":None,"ln":None,"side_judgments":{"rc":[0,10,0,0,0,0,0]}},

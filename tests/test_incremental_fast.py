@@ -136,6 +136,13 @@ class FastTests(unittest.TestCase):
                 self.assertEqual(warm["performance"]["groups_dirty"],0)
                 self.assertEqual(warm["performance"]["scores_to_evaluate"],0)
                 self.assertEqual(evaluated,[{"a","b"}])
+                a.reuse_groups=True
+                a.output=root/"group.json"
+                with patch("tracker.incremental.score_context",side_effect=AssertionError("unnecessary context")):
+                    group=run(a)
+                self.assertEqual(group["scores"],cold["scores"])
+                self.assertEqual(group["performance"]["groups_reused"],1)
+                self.assertEqual(group["performance"]["individual_keys_computed"],0)
                 plays.append(dict(plays[0],score_key="c"));profile.write_text("2")
                 a.output=root/"added.json";added=run(a)
                 self.assertEqual(evaluated[-1],{"c"})

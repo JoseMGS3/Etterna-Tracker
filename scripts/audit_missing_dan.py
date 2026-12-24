@@ -4,10 +4,11 @@ from collections import Counter
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 
 def audit(db, examples=15):
     counts=Counter();statuses=Counter();reasons=Counter();rows=[]
-    with sqlite3.connect(Path(db).resolve(strict=True).as_uri()+"?mode=ro",uri=True) as conn:
+    with closing(sqlite3.connect(Path(db).resolve(strict=True).as_uri()+"?mode=ro",uri=True)) as conn:
         conn.execute("PRAGMA query_only=ON")
         for (payload,) in conn.execute("SELECT payload FROM plays"):
             p=json.loads(payload);counts["total"]+=1

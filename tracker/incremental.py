@@ -54,7 +54,7 @@ def dependencies(a):
             "theoretical":None if theory is None else [str(theory),optional_hash(theory),optional_hash(theory.with_suffix(theory.suffix+".json"))],
             "manifest":optional_hash(a.manifest) if a.manifest else None}
 
-def group_signatures(report,root,*,proof=None,contexts=None):
+def group_signatures(report,root,*,proof=None,contexts=None,source_hashes=None):
     root=canonical_path(root)
     save=canonical_path(root/"Save",strict=False)
     grouped=defaultdict(list)
@@ -68,7 +68,7 @@ def group_signatures(report,root,*,proof=None,contexts=None):
         p=resolve(p)
         if p not in hashes:hashes[p]=proof.hash_resolved(p) if proof is not None else optional_hash(p)
         return hashes[p]
-    keys={};rows={};sources={}
+    keys={};rows={}
     for ck,plays in grouped.items():
         chart=report["charts"].get(ck)
         candidates=report.get("replay_candidates",{}).get(ck,[])
@@ -79,7 +79,7 @@ def group_signatures(report,root,*,proof=None,contexts=None):
                 sha=check(p)
                 if sha!=c.get("file_sha256"):raise ValueError("source changed since import: "+str(p))
                 paths[p]=sha
-        sources[ck]=paths
+        if source_hashes is not None:source_hashes[ck]=paths
         if contexts is not None:contexts[ck]=score_context(report,ck,plays,paths)
         for play in plays:
             sk=play["score_key"]
@@ -133,25 +133,28 @@ def run(a):
         diag=experimental and getattr(a,"reuse_diagnostics",False)
         fast=getattr(a,"fast_metadata",False) and not a.force
         proof=FileProof(store,fast) if experimental or fast else None
-        contexts={}
+        source_hashes={} if experimental else None
         signature_start=time.perf_counter()
-        groups,keys,snap=group_signatures(report,a.root,proof=proof,contexts=contexts)
+        groups,keys,snap=group_signatures(report,a.root,proof=proof,source_hashes=source_hashes)
         metrics["signature_seconds"]=round(time.perf_counter()-signature_start,6)
         reuse_start=time.perf_counter()
         old=store.previous(profile_identity);delta=changes(old,snap)
         results={};dirty=[];cache_hits=0;individual_hits=0;individual_groups=0;stats=Counter();misses=Counter()
         individual_keys={}
+        group_keys={}
         for ck,plays in groups.items():
-            if independent_context(report,ck):
-                for p in plays:
-                    sk=p['score_key'];individual_keys[sk]=digest([global_dep,contexts[ck],snap[sk][0]])
-        for ck,plays in groups.items():
-            key=digest([global_dep,keys[ck]])
+            key=group_keys[ck]=digest([global_dep,keys[ck]])
             saved=store.get("validated_group",key) if a.reuse_groups and not a.force else None
             if isinstance(saved,dict) and set(saved)=={p["score_key"] for p in plays} and (
                 stable_group(saved) or (diag and all(reusable(r,diagnostics=True) for r in saved.values()))):
                 results.update(saved);cache_hits+=1
             else:
+                # A whole-group hit needs neither the per-rate context nor per-score digests.
+                if experimental and independent_context(report,ck):
+                    context=score_context(report,ck,plays,source_hashes[ck])
+                    for play in plays:
+                        sk=play["score_key"]
+                        individual_keys[sk]=digest([global_dep,context,snap[sk][0]])
                 for p in plays:
                     sk=p["score_key"]
                     hit=store.get("validated_score",individual_keys[sk]) if experimental and sk in individual_keys else None
@@ -159,6 +162,7 @@ def run(a):
                         results[sk]=hit;individual_hits+=1
                 if any(p["score_key"] not in results for p in plays):dirty.append(ck)
                 else:individual_groups+=1
+        metrics["individual_keys_computed"]=len(individual_keys)
         metrics["groups_total"]=len(groups);metrics["groups_reused"]=cache_hits
         metrics["groups_reused_individually"]=individual_groups
         metrics["groups_dirty"]=len(dirty)
@@ -191,7 +195,7 @@ def run(a):
                     if current[ck]!=keys[ck]:raise ValueError("group inputs changed during replay")
                     rows={p["score_key"]:results[p["score_key"]] for p in groups[ck]}
                     if proof is None:
-                        if stable_group(rows):store.put("validated_group",digest([global_dep,keys[ck]]),rows)
+                        if stable_group(rows):store.put("validated_group",group_keys[ck],rows)
                     # Experimental checkpoints publish only after final dependency validation.
                 print(f"Profile: {len(results)}/{len(report['scores'])} scores",flush=True)
         metrics["replay_batches"]=session.batches
@@ -211,7 +215,7 @@ def run(a):
                     rows={p["score_key"]:results[p["score_key"]] for p in groups[ck]}
                     if stable_group(rows) or (diag and all(reusable(r,diagnostics=True) for r in rows.values())):
                         store.db.execute("INSERT OR REPLACE INTO artifacts VALUES(?,?,?)",
-                            ("validated_group",digest([global_dep,keys[ck]]),json.dumps(rows,allow_nan=False,separators=(",",":"))))
+                            ("validated_group",group_keys[ck],json.dumps(rows,allow_nan=False,separators=(",",":"))))
                     if experimental:
                         for sk,row in rows.items():
                             if sk in individual_keys and reusable(row,diagnostics=diag):
