@@ -35,6 +35,13 @@ jobs:
             python -B -m unittest discover -s tests -p $test -v
             if ($LASTEXITCODE -ne 0) { throw "Failed: $test" }
           }
+      - name: Validate bounded incremental update reuse
+        shell: pwsh
+        run: |
+          foreach ($test in @("test_desktop_unchanged.py", "test_incremental_fast.py", "test_incremental.py")) {
+            python -B -m unittest discover -s tests -p $test -v
+            if ($LASTEXITCODE -ne 0) { throw "Failed: $test" }
+          }
       - name: Validate replay and Dan regression policies
         shell: pwsh
         run: |

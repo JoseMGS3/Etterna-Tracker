@@ -71,7 +71,7 @@ def reusable(r,*,diagnostics=False):
         q=r.get("theoretical_dan") or {}
         return q.get("credit_eligible") is False and complete_simulation(q.get("simulation"))
     if status=="ignored_non_4k":return bool(r.get("scope_evidence"))
-    # Missing, pending, theoretical-only incomplete and ambiguous attempts retry.
+    # Incomplete results cannot enter the ordinary checkpoint.
     return False
 
 def independent_context(report,ck):
@@ -85,3 +85,79 @@ def score_context(report,ck,plays,source_hashes):
     return digest(["individual_context_v1",report["charts"].get(ck),
         report.get("replay_candidates",{}).get(ck,[]),report.get("chart_issues",{}).get(ck,[]),
         sorted({p["rate"] for p in plays}),source_hashes])
+
+# Deferred group outcomes are short-lived and are never promoted into the
+# permanent ordinary checkpoint or independent-score checkpoint.
+DEFERRED_SECONDS=900
+
+def discovery_complete(report):
+    audit=report.get("discovery_audit")
+    external=report.get("external_source_audit")
+    return (isinstance(audit,dict) and audit.get("policy")=="incremental_osu_candidates_v1"
+            and audit.get("errors")==[] and not audit.get("withheld_keys")
+            and isinstance(audit.get("scans"),list)
+            and all(isinstance(s,dict) and s.get("complete") is True for s in audit["scans"])
+            and (external is None or (isinstance(external,dict) and external.get("errors")==[])))
+
+def deferred_group(rows,plays,report):
+    """Admit only explicit, repeatable evidence, not arbitrary exceptions."""
+    if not rows or not all(isinstance(r,dict) for r in rows.values()) or not discovery_complete(report):return False
+    from .replay_variant_trials import select_best_accuracy
+    from .player_dan import select_trial
+    independent=tuple((sk,r) for sk,r in rows.items() if r.get("status")=="simulated")
+    play_by_key={p["score_key"]:p for p in plays}
+    if set(rows)!=set(play_by_key):return False
+    for sk,r in rows.items():
+        if reusable(r,diagnostics=True):continue
+        if r.get("player_dan_credit") is not None or r.get("credit_eligible") is True:return False
+        status=r.get("status")
+        reason=r.get("reason")
+        play=play_by_key[sk]
+        paths=play.get("replay_paths") or {}
+        missing_input=(not paths.get("InputData") and not paths.get("InputDataCompressed")
+                        and r.get("recorded_inventory_failure")=="InputData unavailable")
+        if status=="invalid" and r.get("credit_eligible") is False:
+            # This branch rejects transformations directly, without an
+            # incomplete theoretical or diagnostic calculation.
+            if (reason=="Incompatible chart transformation" and r.get("invalid_modifiers")
+                    and not r.get("theoretical_dan_unavailable")):continue
+        if status=="failed" and reason=="native grade Failed" and r.get("credit_eligible") is False:
+            if missing_input:continue
+        if status=="unavailable_chart" and reason=="chart unavailable" and r.get("credit_eligible") is False:
+            ck=play["chart_key"]
+            if (play.get("chart_status")=="missing_chart" and not report["charts"].get(ck)
+                    and not report.get("replay_candidates",{}).get(ck)
+                    and (missing_input or (r.get("recorded_inventory") and not r.get("recorded_inventory_failure")))):
+                continue
+        if status=="pending" and reason in ("unsupported input sequence","hold drop marker ownership unresolved"):
+            d=r.get("recorded_diagnostic") or {}
+            if (r.get("r41_failure") in ("chronological order does not preserve alternating key state",
+                    "incomplete recorded attempt","early hold proof requires only corroborated hold overlaps")
+                    and d.get("policy")=="recorded_inventory_only" and d.get("credit_eligible") is False
+                    and d.get("physical_input_simulated") is False and d.get("full_attempt") is False
+                    and d.get("fixed_taps") and not d.get("fixed_taps_unavailable")
+                    and not r.get("recorded_diagnostic_unavailable")):continue
+        if status=="simulated_ambiguous_variant" and r.get("credit_eligible") is False:
+            # The existing aggregation may credit a policy-selected variant.
+            # Revalidate the exact selection using the complete group, never
+            # store or reuse this outcome as an individual score.
+            try:
+                select_trial(r)
+                selection=select_best_accuracy(r["variant_evidence"],independent)
+                if r["variant_selection"]=={k:v for k,v in selection.items() if k!="selected_trial"}:
+                    continue
+            except (KeyError,ValueError,TypeError,ArithmeticError,IndexError):
+                pass
+        return False
+    return True
+
+def read_deferred(value,plays,report,now):
+    if not isinstance(value,dict) or value.get("schema")!=1:return None
+    when=value.get("created")
+    if type(when) not in (int,float) or not 0<=now-when<DEFERRED_SECONDS:return None
+    rows=value.get("rows")
+    if not isinstance(rows,dict):return None
+    try:
+        return rows if deferred_group(rows,plays,report) else None
+    except (KeyError,ValueError,TypeError,AttributeError,ArithmeticError,IndexError):
+        return None

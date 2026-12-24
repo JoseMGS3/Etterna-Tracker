@@ -30,6 +30,7 @@ REQUIRED = {
     "python/python.exe", "node/node.exe", "engines/etterna-dan-engine.exe",
     "engines/etterna-ssr-engine.exe", "app/tracker/desktop_health.py",
     "app/tracker/desktop_setup.py", "app/tracker/desktop_api.py",
+    "app/tracker/desktop_unchanged.py", "app/tracker/incremental_fast.py",
     "reference-mania-hub/reference-manifest.json",
     "notices/frontend-THIRD_PARTY_NOTICES.md",
 }
