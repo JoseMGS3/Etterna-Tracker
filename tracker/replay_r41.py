@@ -13,8 +13,8 @@ INPUT = "unsupported input sequence"
 DROP = "hold drop marker ownership unresolved"
 
 
-def diagnostic_timeline(timeline, geometry, chart, v2_text):
-    """Require exact chart, clock and complete typed V2 evidence before projecting."""
+def diagnostic_inventory(timeline, geometry, chart, v2_text):
+    """Verify recorded heads and fixed tap assignments without ordering inputs."""
     if chart.get("source_ambiguous") or chart.get("od_ambiguous"):
         raise ValueError("ambiguous diagnostic chart")
     evidence = {"policy":"r41_physical_diagnostic_v1", "credit_eligible":False,
@@ -41,14 +41,22 @@ def diagnostic_timeline(timeline, geometry, chart, v2_text):
             raise ValueError("detached marker lacks a unique preceding missed hold")
         evidence["detached_marker"] = {"column":lane, "row":marker.row,
             "missed_head_row":missed[0], "ownership_confirmed":False}
-    proof, _, _ = audit_recorded_v2(timeline,geometry,chart,v2_text,
+    proof, offsets, misses = audit_recorded_v2(timeline,geometry,chart,v2_text,
                                     diagnostic_marker="detached_marker" in evidence)
+    missed={(m.column,m.row) for m in timeline.markers if m.kind=="miss"}
+    if any(not math.isfinite(e.nearest_offset_seconds) or abs(e.nearest_offset_seconds)<=.181
+           for e in timeline.events if e.is_press and (e.column,e.nearest_row) in missed):
+        raise ValueError("in-window press on missed head")
+    if not proof["unrecorded_heads"]:
+        verify_v2_inventory(timeline,geometry,v2_text)
+    return proof, offsets, misses, evidence
+
+
+def diagnostic_timeline(timeline, geometry, chart, v2_text):
+    """Require exact chart, clock and complete typed V2 evidence before projecting."""
+    proof,_,_,evidence=diagnostic_inventory(timeline,geometry,chart,v2_text)
     if proof["unrecorded_heads"]:
         raise ValueError("incomplete recorded attempt")
-    v2 = verify_v2_inventory(timeline,geometry,v2_text)
-    for overlap in v2["press_miss_overlap"]:
-        if any(not math.isfinite(o) or abs(o) <= .181 for o in overlap["offsets"]):
-            raise ValueError("in-window press on missed head")
     evidence["v2_sha256"] = proof["v2_sha256"]
     evidence["all_event_clock"] = proof["all_event_clock"]
     if inspect_timeline(timeline,4)["backwards_events"]:
@@ -102,3 +110,33 @@ def simulate(root, play, timeline, chart, engine, judge):
                 note_count=len(geo.notes),source_holds=len(geo.holds),source_rolls=0,
                 source_mines=0,source_lift_rows=len(geo.lifts),format=chart["format"],
                 geometry_policy=geo.geometry_policy,date_time=play.get("date_time"))
+
+def recorded_diagnostic(root,play,timeline,chart,engine):
+    """Publish only a covered tap estimate and verified V2 inventory, never Dan."""
+    from .replay_recorded_v2 import fixed_tap_estimate
+    from .replay_transform import blocked_transforms
+    from .replay_clock import invalid_score_modifiers
+    from .dan import classify_one
+    mods=(play.get("modifiers"),timeline.header.modifiers)
+    if invalid_score_modifiers(*mods) or blocked_transforms(*mods) or mirror_enabled(*mods):
+        raise ValueError("diagnostic requires unchanged valid inputs")
+    if (timeline.header.score_key!=play["score_key"] or timeline.header.chart_key!=play["chart_key"]
+            or timeline.header.rate!=play["rate"]):
+        raise ValueError("replay identity differs")
+    proof,offsets,misses,evidence=diagnostic_inventory(timeline,full_geometry(chart),chart,
+                                                       read_score_v2(root,timeline))
+    report={k:proof[k] for k in ("source_heads","recorded_heads","unrecorded_heads",
+                               "recorded_hold_heads","recorded_hold_markers","v2_sha256")}
+    report.update(policy="recorded_inventory_only",credit_eligible=False,
+                  physical_input_simulated=False,full_attempt=False)
+    if "detached_marker" in evidence:
+        report["detached_marker"]=evidence["detached_marker"]
+    try:
+        verdict=classify_one(chart,{play["rate"]},engine)
+        if verdict["od_source"].startswith("fallback"):
+            raise ValueError("reference OD unresolved")
+        estimated=fixed_tap_estimate(offsets,misses,verdict["reference_od"],play["rate"])
+        report["fixed_taps"]={k:estimated[k] for k in ("tap_judgments","od","accuracy_v1_percent")}
+    except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as exc:
+        report["fixed_taps_unavailable"]=str(exc)
+    return report

@@ -1046,11 +1046,16 @@ def pilot(report, root, engine, judge, *, limit=0, reference_only=False,
                     and result["status"] == "pending" and play.get("valid") is True
                     and str(exc) in ("unsupported input sequence","hold drop marker ownership unresolved")
                     and report["charts"].get(ck)):
-                from .replay_r41 import simulate
+                from .replay_r41 import simulate, recorded_diagnostic
                 try:
                     recovered = simulate(root,play,raw_timeline,report["charts"][ck],engine,judge)
                 except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,EOFError,zlib.error) as failure:
                     result["r41_failure"] = str(failure)
+                    try:
+                        result["recorded_diagnostic"] = recorded_diagnostic(
+                            root,play,raw_timeline,report["charts"][ck],engine)
+                    except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,EOFError,zlib.error) as error:
+                        result["recorded_diagnostic_unavailable"] = str(error)
                 else:
                     result["r41_original_reason"] = result.pop("reason")
                     result.update(recovered)

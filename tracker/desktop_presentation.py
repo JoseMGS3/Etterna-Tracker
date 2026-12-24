@@ -96,6 +96,15 @@ def rejection_details(r,audit):
         if r.get("diagnostic_dan1_floor"):add("Diagnostic Dan 1 floor; not eligible for credit")
         if r.get("diagnostic_source_recovery"):add("Diagnostic source recovery; not eligible for credit")
         if r.get("native_validity_policy")!="explicit_false":add("Diagnostic simulation only; full rating not validated")
+    recorded=r.get("recorded_diagnostic") or {}
+    if (r.get("status")=="pending" and recorded.get("policy")=="recorded_inventory_only"
+            and recorded.get("credit_eligible") is False):
+        add(f"Verified V2 inventory: {recorded['recorded_heads']} / {recorded['source_heads']} chart heads.")
+        if recorded.get("detached_marker"):
+            add("Recorded hold drop confirmed; its owner is unresolved.")
+        taps=recorded.get("fixed_taps")
+        if taps:
+            add(f"Fixed recorded tap estimate: {taps['accuracy_v1_percent']:.2f}% at OD {taps['od']:.2f} ({taps['tap_judgments']} taps). Excludes holds and unrecorded notes; no Dan credit.")
     for k in ("reason","r41_failure","input_sequence_status","chart_status","partial_simulation_unavailable",
               "source_candidate_failure","diagnostic_source_failure","variant_trial_failure",
               "input_order_recovery_failure","input_edge_recovery_failure"):

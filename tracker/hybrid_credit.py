@@ -108,6 +108,8 @@ def hybrid_targets(verdict,row):
                 rejected["ln"]="LN section analysis skipped: upstream primary is not Rice"
             elif cut and cut["kept_notes"]<100:
                 rejected["ln"]=f"LN section analysis: {cut['kept_notes']} notes retained, 100 required"
+            elif cut and finite(cut.get("note_share")) and cut["note_share"]<.30:
+                rejected["ln"]="LN section note share below 30 percent"
             elif cut:
                 rejected["ln"]="LN section analysis: no upstream LN table rating"
             else:

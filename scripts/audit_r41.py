@@ -24,7 +24,7 @@ def targets(db):
             ln=((p.get("dan_audit") or {}).get("rejections") or {}).get("ln") or ""
             if ((status=="pending" and p.get("reason") in (INPUT,DROP))
                     or ln=="verified LN section analysis unavailable"
-                    or ln.startswith("LN section analysis") or p.get("r41_diagnostic")):
+                    or ln.startswith("LN section analysis") or ln=="LN section note share below 30 percent" or p.get("r41_diagnostic")):
                 selected[key]=(p["chart_key"],p["rate"])
     return selected
 
@@ -57,10 +57,21 @@ def run(db):
         return
     with DanEngine(c["engine"]) as engine, ReplayJudge(c["upstream"]) as judge:
         result=pilot(report,root,engine,judge,full=True)
+        from scripts.r41_evidence import inspect_ln_cut
+        plays={p["score_key"]:p for p in report["scores"]}
+        for key,item in result["scores"].items():
+            chart=report["charts"].get(plays[key]["chart_key"])
+            hybrid=item.get("hybrid_side_evidence") or {}
+            try:
+                if chart and hybrid.get("ln_window_audit") and hybrid.get("unavailable_sides",{}).get("ln")=="LN section analysis: no upstream LN table rating":
+                    item["ln_cut_diagnostic"]=inspect_ln_cut(chart,engine,hybrid["reference_od"],hybrid["ln_window_audit"])
+            except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,EOFError) as exc:
+                item["extra_diagnostic_unavailable"]=str(exc)
     for key,item in result["scores"].items():
         hybrid=item.get("hybrid_side_evidence") or {}
         row={k:item[k] for k in ("song","status","reason","r41_failure",
-             "r41_original_reason","hybrid_side_unavailable") if k in item}
+             "r41_original_reason","hybrid_side_unavailable","recorded_diagnostic",
+             "ln_cut_diagnostic","extra_diagnostic_unavailable","recorded_diagnostic_unavailable") if k in item}
         row.update(score_key=key)
         if hybrid:
             row.update(ln_windows=hybrid.get("ln_window_audit"),rejections=hybrid["unavailable_sides"])

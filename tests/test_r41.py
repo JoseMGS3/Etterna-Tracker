@@ -148,3 +148,39 @@ class Replay41(unittest.TestCase):
         self.assertEqual(result["status"],"diagnostic_simulated",result)
         self.assertFalse(result["credit_eligible"])
         self.assertEqual(display_simulations(result,{},verified=False)["rc"]["scope"],"diagnostic")
+
+    def test_fixed_inventory_without_reordering_or_credit(self):
+        from tracker.replay_r41 import recorded_diagnostic
+        from tracker.desktop_presentation import rejection_details
+        raw,g,v=self.sample(True)
+        times=[2.852264,2.860619,2.868172,2.878075,2.863594,3.1]
+        events=tuple(InputEvent(0,i%2==0,s,192,s-3,1,3) for i,s in enumerate(times))
+        raw=replace(raw,events=events)
+        v=v.replace("192 0","192 -.147736")
+        play={"score_key":"S","chart_key":raw.header.chart_key,"rate":1}
+        with patch("tracker.replay_r41.full_geometry",return_value=g), \
+             patch("tracker.replay_r41.read_score_v2",return_value=v), \
+             patch("tracker.dan.classify_one",return_value={"od_source":"estimated","reference_od":8}):
+            result=recorded_diagnostic(None,play,raw,self.chart,None)
+        self.assertFalse(result["credit_eligible"])
+        self.assertFalse(result["physical_input_simulated"])
+        self.assertEqual(result["recorded_heads"],2)
+        self.assertEqual(result["fixed_taps"]["tap_judgments"],1)
+        self.assertFalse(result["detached_marker"]["ownership_confirmed"])
+        self.assertEqual(raw.events,events)
+        reasons=rejection_details({"status":"pending","recorded_diagnostic":result},{})
+        self.assertTrue(any("Excludes holds and unrecorded notes" in x for x in reasons))
+
+    def test_section_cut_preserves_object_lines_and_clock(self):
+        from scripts.r41_evidence import cut_source
+        from tracker.dan import synthetic_osu
+        notes=[(i%4,1000+i*100,1050+i*100 if i<9 else None) for i in range(20)]
+        notes.extend((i%4,11000+i*100,None) for i in range(10))
+        text=synthetic_osu(notes,[(0,120)],8)
+        cut=cut_source(("original_osu",text,None,notes),8)
+        self.assertEqual(cut[3],notes[:20])
+        self.assertEqual(cut[1].split("[HitObjects]")[0],text.split("[HitObjects]")[0])
+        self.assertEqual(cut[1].strip().split("[HitObjects]")[1].splitlines()[1:],
+                         text.strip().split("[HitObjects]")[1].splitlines()[1:21])
+        with self.assertRaisesRegex(ValueError,"inventory differs"):
+            cut_source(("original_osu",text,None,notes[:-1]),8)

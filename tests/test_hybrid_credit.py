@@ -126,3 +126,10 @@ class HybridSectionAuditTests(unittest.TestCase):
             section={"version":1,"noteShare":.5,"rawDan":9.,"label":"9"}
             section.update(fields)
             self.assertNotIn("ln",sides(*fixture(sections=section))[1])
+
+    def test_insufficient_section_share_explained_even_without_rating(self):
+        v,r=fixture()
+        r["primary"]=r["rice"]
+        v["ln_window_audit"]={"kept_notes":154,"total_notes":719,"note_share":.2142}
+        self.assertEqual(sides(v,r)[2]["ln"],"LN section note share below 30 percent")
+        self.assertNotIn("ln",sides(v,r)[1])
