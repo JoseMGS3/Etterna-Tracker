@@ -72,3 +72,19 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_filter_metrics(self):
         self.assertEqual(numeric_metrics({"path":"private","cache":{"hit":1,"path":"p"}}),{"cache":{"hit":1}})
+
+
+    def test_quick_four_runs(self):
+        metrics={"elapsed_seconds":1.0,"timings":{"total_seconds":1},
+                 "performance":{},"delta":{},"snapshot_matches_live":True}
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            with patch("scripts.benchmark_r43.fingerprint",return_value={"test":1}), \
+                 patch("scripts.benchmark_r43.run_update",return_value=(self.before,self.before,metrics)) as run:
+                benchmark(folder/"db",folder,quick=True)
+            self.assertEqual(run.call_count,4)
+            self.assertEqual([c.kwargs for c in run.call_args_list],
+                             [{"full":True},{"no_unchanged":True},{"no_unchanged":True},{}])
+            data=json.loads((folder/"r43_benchmark.json").read_text())
+            self.assertEqual([r["id"] for r in data["results"]],["T01","T02","T03","T09"])
+            self.assertTrue(all(r["scenario_valid"] for r in data["results"]))

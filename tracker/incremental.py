@@ -2,8 +2,8 @@
 
 By default every score is revalidated; the native Dan and replay workers
 reuse their exact request caches. Whole-chart checkpoint reuse is opt-in
-until the real-profile equivalence benchmark passes. Unresolved or
-diagnostic groups are always retried. No changes to scoring policies.
+until the real-profile equivalence benchmark passes. Opt-in deferred reuse
+requires bounded, corroborated group outcomes. No changes to scoring policies.
 """
 import argparse
 import copy
@@ -29,7 +29,7 @@ from .bundled_runtime import node_binary,reference_tree,child_flags
 from .replay_parallel import worker_count,execute_profile,ReplaySession
 from .replay_rice_pilot import summarize_results
 from .replay_geometry import osu_lifts_disabled
-from .incremental_fast import FileProof,reusable,independent_context,score_context
+from .incremental_fast import FileProof,reusable,independent_context,score_context,deferred_group,read_deferred,DEFERRED_SECONDS
 
 def timed(fn,*args,**kwargs):
     start=time.perf_counter()
@@ -44,7 +44,7 @@ def dependencies(a):
     cache=a.cache
     node=Path(shutil.which(a.node) or a.node).resolve(strict=True)
     upstream=reference_tree(a.upstream)
-    theory=os.environ.get("MANIAHUB_THEORETICAL_RATE_ENGINE")
+    theory=getattr(a,"theory",os.environ.get("MANIAHUB_THEORETICAL_RATE_ENGINE"))
     theory=Path(theory).resolve() if theory else None
     return {"root":str(a.root),"code":backend_namespace(),"scripts":script_namespace(),
             "python":sys.version,"upstream":upstream,"engine":file_hash(a.engine),
@@ -131,6 +131,7 @@ def run(a):
             report["external_source_audit"],metrics["external_sources_seconds"]=timed(add_external_osu_candidates,report,a.manifest)
         experimental=getattr(a,"reuse_scores",False) and not a.force
         diag=experimental and getattr(a,"reuse_diagnostics",False)
+        deferred=diag and a.reuse_groups and getattr(a,"reuse_deferred",False)
         fast=getattr(a,"fast_metadata",False) and not a.force
         proof=FileProof(store,fast) if experimental or fast else None
         source_hashes={} if experimental else None
@@ -142,27 +143,41 @@ def run(a):
         results={};dirty=[];cache_hits=0;individual_hits=0;individual_groups=0;stats=Counter();misses=Counter()
         individual_keys={}
         group_keys={}
+        promote=set();deferred_hits=0;deferred_scores=0;deferred_written=0;deferred_expiry=None
         for ck,plays in groups.items():
             key=group_keys[ck]=digest([global_dep,keys[ck]])
             saved=store.get("validated_group",key) if a.reuse_groups and not a.force else None
             if isinstance(saved,dict) and set(saved)=={p["score_key"] for p in plays} and (
                 stable_group(saved) or (diag and all(reusable(r,diagnostics=True) for r in saved.values()))):
                 results.update(saved);cache_hits+=1
+                continue
+            if deferred:
+                entry=store.get("deferred_group_r44",key)
+                saved=read_deferred(entry,plays,report,time.time())
+                if saved is not None:
+                    results.update(saved);cache_hits+=1;deferred_hits+=1;deferred_scores+=len(saved)
+                    expiry=entry["created"]+DEFERRED_SECONDS
+                    deferred_expiry=expiry if deferred_expiry is None else min(deferred_expiry,expiry)
+                    continue
+            # A whole-group hit needs neither the per-rate context nor per-score digests.
+            if experimental and independent_context(report,ck):
+                context=score_context(report,ck,plays,source_hashes[ck])
+                for play in plays:
+                    sk=play["score_key"]
+                    individual_keys[sk]=digest([global_dep,context,snap[sk][0]])
+            for p in plays:
+                sk=p["score_key"]
+                hit=store.get("validated_score",individual_keys[sk]) if experimental and sk in individual_keys else None
+                if reusable(hit,diagnostics=diag):
+                    results[sk]=hit;individual_hits+=1
+            if any(p["score_key"] not in results for p in plays):dirty.append(ck)
             else:
-                # A whole-group hit needs neither the per-rate context nor per-score digests.
-                if experimental and independent_context(report,ck):
-                    context=score_context(report,ck,plays,source_hashes[ck])
-                    for play in plays:
-                        sk=play["score_key"]
-                        individual_keys[sk]=digest([global_dep,context,snap[sk][0]])
-                for p in plays:
-                    sk=p["score_key"]
-                    hit=store.get("validated_score",individual_keys[sk]) if experimental and sk in individual_keys else None
-                    if reusable(hit,diagnostics=diag):
-                        results[sk]=hit;individual_hits+=1
-                if any(p["score_key"] not in results for p in plays):dirty.append(ck)
-                else:individual_groups+=1
+                individual_groups+=1
+                if a.reuse_groups:promote.add(ck)
         metrics["individual_keys_computed"]=len(individual_keys)
+        metrics["deferred_groups_reused"]=deferred_hits
+        metrics["deferred_scores_reused"]=deferred_scores
+        if deferred_expiry is not None:metrics["deferred_expiry"]=deferred_expiry
         metrics["groups_total"]=len(groups);metrics["groups_reused"]=cache_hits
         metrics["groups_reused_individually"]=individual_groups
         metrics["groups_dirty"]=len(dirty)
@@ -211,16 +226,33 @@ def run(a):
             proof.publish()
             metrics["file_proof"]=dict(proof.stats)
             with store.db:
-                for ck in dirty:
+                promoted=0
+                for ck in [*dirty,*sorted(promote)]:
+                    if ck not in promote:
+                        store.db.execute("DELETE FROM artifacts WHERE kind=? AND key=?",("deferred_group_r44",group_keys[ck]))
                     rows={p["score_key"]:results[p["score_key"]] for p in groups[ck]}
                     if stable_group(rows) or (diag and all(reusable(r,diagnostics=True) for r in rows.values())):
                         store.db.execute("INSERT OR REPLACE INTO artifacts VALUES(?,?,?)",
                             ("validated_group",group_keys[ck],json.dumps(rows,allow_nan=False,separators=(",",":"))))
-                    if experimental:
+                        if ck in promote:promoted+=1
+                    elif deferred and ck in dirty and set(rows)<=evaluated_keys and deferred_group(rows,groups[ck],report):
+                        # All results freshly evaluated together; do not extend
+                        # expiry on a hit or change existing credit policy.
+                        created=time.time()
+                        expiry=created+DEFERRED_SECONDS
+                        deferred_expiry=expiry if deferred_expiry is None else min(deferred_expiry,expiry)
+                        store.db.execute("INSERT OR REPLACE INTO artifacts VALUES(?,?,?)",
+                            ("deferred_group_r44",group_keys[ck],json.dumps(
+                                {"schema":1,"created":created,"rows":rows},allow_nan=False,separators=(",",":"))))
+                        deferred_written+=1
+                    if experimental and ck not in promote:
                         for sk,row in rows.items():
                             if sk in individual_keys and reusable(row,diagnostics=diag):
                                 store.db.execute("INSERT OR REPLACE INTO artifacts VALUES(?,?,?)",
                                     ("validated_score",individual_keys[sk],json.dumps(row,allow_nan=False,separators=(",",":"))))
+            metrics["groups_promoted"]=promoted
+        if deferred_expiry is not None:metrics["deferred_expiry"]=deferred_expiry
+        metrics["deferred_groups_written"]=deferred_written
         metrics["checkpoint_validation_seconds"]=round(time.perf_counter()-validation_start,6)
         ordered={p["score_key"]:results[p["score_key"]] for p in report["scores"]}
         result=summarize_results(ordered,full=True,lifts_disabled=osu_lifts_disabled(a.root))
@@ -231,7 +263,7 @@ def run(a):
         result["incremental"]={"policy":"incremental_profile_v1","delta":{k:len(v) for k,v in delta.items()},
             "changed_scores":delta,"profile_sha256":profile_before,"dependencies":global_dep,
             "ordinary_rating_policy_changed":False,"group_reuse_enabled":a.reuse_groups and not a.force,
-            "individual_reuse_enabled":experimental,"diagnostic_reuse_enabled":diag,"metadata_trust_enabled":fast}
+            "individual_reuse_enabled":experimental,"diagnostic_reuse_enabled":diag,"deferred_reuse_enabled":deferred,"metadata_trust_enabled":fast}
         if snapshot is not None:result["incremental"]["profile_identity"]=profile_identity
         # Only a completely validated current report can feed credentials.
         from .player_dan import aggregate
@@ -274,6 +306,7 @@ def main():
     p.add_argument("--reuse-groups",action="store_true",help="experimental strict whole-chart checkpoints")
     p.add_argument("--reuse-scores",action="store_true",help="experimental independent score checkpoints")
     p.add_argument("--reuse-diagnostics",action="store_true",help="reuse completed no-credit diagnostics with --reuse-scores")
+    p.add_argument("--reuse-deferred",action="store_true",help="bounded whole-group retry cache for corroborated outcomes")
     p.add_argument("--fast-metadata",action="store_true",help="opt-in trust of unchanged file metadata for hash reuse")
     p.add_argument("--force",action="store_true");p.add_argument("--no-replay-cache",action="store_true")
     p.add_argument("--reform-catalog",type=Path);p.add_argument("--reform-sha256")

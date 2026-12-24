@@ -281,7 +281,7 @@ def needs_update(c,db):
     if pub.get("native_root") and Path(pub["native_root"]).resolve()!=Path(c["root"]).resolve():return True
     return file_hash(Path(c["profile"]))!=pub.get("profile_sha256")
 
-def command_for(c,output,profile_snapshot=None):
+def command_for(c,output,profile_snapshot=None,*,full=False):
     cmd=[sys.executable,"-B","-u","-m","tracker.incremental"]
     for k in ("root","profile","index","state","engine","upstream"):cmd.extend(["--"+k,c[k]])
     cmd.extend(["--output",str(output),"--workers",str(c["workers"]),"--discovery","pack","--reuse-groups","--reuse-scores","--reuse-diagnostics"])
@@ -289,6 +289,7 @@ def command_for(c,output,profile_snapshot=None):
     if bundle_root():cmd.extend(["--node",node_binary()])
     if profile_snapshot is not None:cmd.extend(["--profile-snapshot",str(profile_snapshot)])
     if c["fast_metadata"]:cmd.append("--fast-metadata")
+    if experimental_enabled() and not full:cmd.append("--reuse-deferred")
     for k in ("manifest","reform_catalog","reform_sha256","verified_references"):
         if c.get(k) and (k!="reform_sha256" or c.get("reform_catalog")):cmd.extend(["--"+k.replace("_","-"),c[k]])
     if c["verified_practice"]:cmd.append("--verified-practice")
@@ -317,7 +318,7 @@ def profile_conflict(error,profile,initial_sha):
     try:return file_hash(Path(profile))!=initial_sha
     except OSError:return True
 
-def perform(db,trigger,*,resource_control=False):
+def perform(db,trigger,*,resource_control=False,full=False,no_unchanged=False):
     db=Path(db)
     with exclusive(update_lock(db)):
         c=settings(db)
@@ -357,10 +358,40 @@ def perform(db,trigger,*,resource_control=False):
             capturing=True;t0=time.perf_counter()
             initial_sha,source_token=capture(c["profile"],snapshot)
             capturing=False;snapshot_seconds=round(time.perf_counter()-t0,3)
-            emit(stage="Importing and validating scores",snapshot_sha256=initial_sha,snapshot_token=source_token,snapshot_seconds=snapshot_seconds)
+            emit(stage="Checking unchanged inputs",snapshot_sha256=initial_sha,snapshot_token=source_token,snapshot_seconds=snapshot_seconds)
+            proof_start=time.perf_counter()
+            before_inputs=None;quick_reason="disabled"
+            from . import desktop_unchanged as quick
+            if experimental_enabled() and quick.supported(c):
+                try:
+                    before_inputs=quick.input_fingerprint(c,initial_sha)
+                    seal=read_json(quick.seal_path(db))
+                    pub=published(db)
+                    if not (full or no_unchanged) and quick.eligible_seal(seal,before_inputs,pub,c,db):
+                        # Check the live profile again after all source/output proofs.
+                        if file_hash(Path(c["profile"]))!=initial_sha:raise ValueError("Profile changed during unchanged check")
+                        considered=seal["considered"]
+                        timings={"snapshot_seconds":snapshot_seconds,
+                            "unchanged_proof_seconds":round(time.perf_counter()-proof_start,3),
+                            "total_seconds":round(time.perf_counter()-started,3),
+                            "scores_reused":considered,"scores_to_evaluate":0,
+                            "backend_seconds":0,"desktop_seconds":0}
+                        if resources is not None:timings.update(resources.metrics())
+                        emit(state="success",stage="Unchanged inputs verified",finished=now(),
+                             fast_path="unchanged_inputs",delta={"added":0,"removed":0,"changed":0,"unchanged":considered},
+                             plays=pub["plays"],publication=initial_sha,warning=None,timings=timings)
+                        return 0
+                    quick_reason="forced" if full or no_unchanged else "no_matching_seal"
+                except (OSError,ValueError,TypeError,KeyError,RuntimeError,subprocess.SubprocessError,sqlite3.Error):
+                    before_inputs=None;quick_reason="proof_unavailable"
+            if experimental_enabled():
+                # Failed/interrupted full updates cannot leave an old seal active.
+                quick.seal_path(db).unlink(missing_ok=True)
+            proof_seconds=round(time.perf_counter()-proof_start,3)
+            emit(stage="Importing and validating scores",fast_path="full",quick_reason=quick_reason)
             tail=[];backend_start=time.perf_counter()
             with log.open("w",encoding="utf-8") as stream:
-                with subprocess.Popen(command_for(c,output,snapshot),cwd=REPO,env=env,stdout=subprocess.PIPE,
+                with subprocess.Popen(command_for(c,output,snapshot,full=full),cwd=REPO,env=env,stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",**hidden_flags()) as process:
                     for line in process.stdout:
                         stream.write(line);stream.flush();tail.append(line.strip());tail=tail[-8:]
@@ -393,8 +424,28 @@ def perform(db,trigger,*,resource_control=False):
             try:atomic_json(config_path(db),c)
             except OSError as e:warning="Desktop data published, but settings metadata could not be saved: "+str(e)
             perf=report.get("performance",{})
-            timings={k:perf[k] for k in ("dependency_seconds","external_sources_seconds","reuse_lookup_seconds","checkpoint_validation_seconds","final_validation_seconds","credential_source_seconds","credential_source_reuses","credential_positive_hits","credential_positive_writes","elapsed_seconds_before_write","import_seconds","signature_seconds","pilot_seconds","aggregation_seconds","credential_seconds","reform_seconds","registry_seconds","reform_no_match_hits","registry_no_match_hits","scores_reused","groups_total","groups_reused","groups_reused_individually","groups_dirty","scores_to_evaluate","replay_batches") if k in perf}
+            timings={k:perf[k] for k in ("dependency_seconds","external_sources_seconds","reuse_lookup_seconds","checkpoint_validation_seconds","final_validation_seconds","credential_source_seconds","credential_source_reuses","credential_positive_hits","credential_positive_writes","elapsed_seconds_before_write","import_seconds","signature_seconds","pilot_seconds","aggregation_seconds","credential_seconds","reform_seconds","registry_seconds","reform_no_match_hits","registry_no_match_hits","scores_reused","groups_total","groups_reused","groups_reused_individually","groups_dirty","scores_to_evaluate","replay_batches","individual_keys_computed","groups_promoted","deferred_groups_reused","deferred_scores_reused","deferred_groups_written") if k in perf}
             timings.update(result.get("timings",{}))
+            if before_inputs is not None and not warning:
+                from .incremental_fast import discovery_complete
+                seal_start=time.perf_counter()
+                try:
+                    after_inputs=quick.input_fingerprint(c,initial_sha)
+                    if before_inputs!=after_inputs:
+                        timings["unchanged_seal_reason"]="inputs_changed"
+                    elif not discovery_complete(report):
+                        timings["unchanged_seal_reason"]="incomplete_discovery"
+                    else:
+                        seal=quick.create_seal(db,c,after_inputs,published(db),len(report["scores"]),
+                                               deferred_expiry=perf.get("deferred_expiry"))
+                        if seal is not None:
+                            atomic_json(quick.seal_path(db),seal)
+                            timings["unchanged_seal_written"]=True
+                        else:timings["unchanged_seal_reason"]="unsupported_native_scope"
+                except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError,sqlite3.Error):
+                    timings["unchanged_seal_reason"]="proof_unavailable"
+                timings["unchanged_seal_seconds"]=round(time.perf_counter()-seal_start,3)
+            timings["unchanged_proof_seconds"]=proof_seconds
             if resources is not None:
                 timings.update(resources.metrics())
                 if resources.warning:warning="; ".join(x for x in (warning,resources.warning) if x)
@@ -666,7 +717,9 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("command",choices=("serve","update"));p.add_argument("--db",type=Path,required=True)
     p.add_argument("--trigger",choices=("manual","automatic"),default="manual")
+    p.add_argument("--full",action="store_true",help="bypass unchanged publication and deferred group reuse")
+    p.add_argument("--no-unchanged",action="store_true",help="bypass unchanged publication only; retain deferred group reuse")
     a=p.parse_args()
     if a.command=="serve":serve(a.db);return 0
-    return perform(a.db,a.trigger,resource_control=True)
+    return perform(a.db,a.trigger,resource_control=True,full=a.full,no_unchanged=a.no_unchanged)
 if __name__=="__main__":raise SystemExit(main())

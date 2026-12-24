@@ -35,7 +35,8 @@ RATINGS = ("ratings", "calculated_ratings", "final_ratings")
 CSV_FIELDS = ("id", "name", "state", "scenario_valid", "elapsed_seconds",
               "total_seconds", "import_seconds", "pilot_seconds", "desktop_seconds",
               "added", "removed", "changed", "scores_reused", "scores_to_evaluate",
-              "groups_reused", "groups_dirty", "individual_keys_computed", "regression")
+              "groups_reused", "groups_dirty", "individual_keys_computed", "groups_promoted",
+              "deferred_groups_reused", "deferred_scores_reused", "fast_path", "regression")
 
 
 def snapshot(db):
@@ -98,14 +99,17 @@ def fingerprint(db):
             "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()}
 
 
-def run_update(db):
+def run_update(db, *, full=False, no_unchanged=False):
     c = settings(db)
     previous_report = c.get("last_report")
     before = snapshot(db)
     start = time.perf_counter()
     env = dict(os.environ, ETTERNA_TRACKER_EXPERIMENTAL="1", PYTHONIOENCODING="utf-8")
-    with subprocess.Popen([sys.executable, "-m", "tracker.desktop_runtime", "update",
-                           "--db", str(db), "--trigger", "manual"], env=env, cwd=REPO) as process:
+    command=[sys.executable, "-m", "tracker.desktop_runtime", "update",
+             "--db", str(db), "--trigger", "manual"]
+    if full:command.append("--full")
+    if no_unchanged:command.append("--no-unchanged")
+    with subprocess.Popen(command, env=env, cwd=REPO) as process:
         last = None
         while process.poll() is None:
             try:
@@ -123,20 +127,29 @@ def run_update(db):
     status = json.loads(status_path(db).read_text(encoding="utf-8"))
     path = settings(db).get("last_report")
     after = snapshot(db)
-    if (status.get("state") != "success" or not path or path == previous_report
-            or status.get("publication") != after[0].get("profile_sha256")):
-        raise ValueError("No new matching publication; another update may have interfered")
+    unchanged=status.get("fast_path")=="unchanged_inputs"
+    if (status.get("state") != "success" or not path
+            or status.get("publication") != after[0].get("profile_sha256")
+            or (unchanged and (full or no_unchanged or path!=previous_report or before!=after))
+            or (not unchanged and path==previous_report)):
+        raise ValueError("No matching publication; another update may have interfered")
     report = load(Path(path))
     inc = report.get("incremental", {})
     if inc.get("profile_sha256") != status["publication"]:
         raise ValueError("Update report does not match publication")
     timing = numeric_metrics(status.get("timings") or {})
-    perf = numeric_metrics(report.get("performance") or {})
-    delta = numeric_metrics(inc.get("delta") or {})
+    # No-op must not report the previous run's backend work.
+    perf = {} if unchanged else numeric_metrics(report.get("performance") or {})
+    delta = numeric_metrics((status if unchanged else inc).get("delta") or {})
+    live_matches=file_hash(Path(c["profile"])) == status["publication"]
+    if unchanged and not live_matches:raise ValueError("Profile changed during no-op benchmark")
     return before, after, {"elapsed_seconds": elapsed, "timings": timing,
                           "performance": perf, "delta": delta,
+                          "fast_path":status.get("fast_path","full"),
+                          "quick_reason":status.get("quick_reason"),
+                          "unchanged_seal_reason":(status.get("timings") or {}).get("unchanged_seal_reason"),
                           "policy": {k: v for k,v in inc.items() if k.endswith("_enabled")},
-                          "snapshot_matches_live": file_hash(Path(c["profile"])) == status["publication"],
+                          "snapshot_matches_live": live_matches,
                           "warning_present": bool(status.get("warning"))}
 
 
@@ -155,9 +168,10 @@ def save(folder, state):
         writer.writeheader()
         writer.writerows(rows)
     warm = [r["total_seconds"] for r in rows if r["id"] in NO_CHANGE
+            and (not state.get("quick") or r.get("fast_path")=="unchanged_inputs")
             and r["state"] == "completed" and r["scenario_valid"] and
             r["regression"] is False and isinstance(r["total_seconds"], (float, int))]
-    lines = ["# R43B benchmark", "", f"Completed scenarios: {sum(r['state']=='completed' for r in rows)}/9",
+    lines = ["# R43B benchmark", "", f"Completed scenarios: {sum(r['state']=='completed' for r in rows)}/{4 if state.get('quick') else 9}",
              "", "| Test | Status | Scenario valid | Seconds | Reused | Evaluated | Regression |",
              "|---|---|---|---:|---:|---:|---|"]
     for r in rows:
@@ -166,30 +180,31 @@ def save(folder, state):
                       "scores_to_evaluate", "regression")) + " |")
     if warm:
         lines += ["", f"Median unchanged-profile update: {statistics.median(warm):.3f} s"]
-    lines += ["", "T01 is a reference run, not a forced cold cache or a pre-R43 measurement.",
+    lines += ["", "T01 bypasses R44 unchanged/deferred reuse, but is not a cold cache." if state.get("quick") else
+              "T01 is a reference run, not a forced cold cache or a pre-R43 measurement.",
               "T08 measures the update after a manual app restart, not startup duration.",
               "Regression checks compare published score fields and ratings when the profile is identical.",
               "Scenario mismatch, interrupted updates and skipped tests remain visible."]
     (folder/"r43_benchmark.md").write_text("\n".join(lines)+"\n", encoding="utf-8")
 
 
-def benchmark(db, folder):
+def benchmark(db, folder, *, quick=False):
     folder.mkdir(parents=True, exist_ok=True)
     with exclusive(folder/"benchmark.lock"):
         path = folder/"r43_benchmark.json"
         info = fingerprint(db)
         state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
-            "schema": "r43-benchmark-v1", "environment": info, "results": []}
-        if state["schema"] != "r43-benchmark-v1" or state["environment"] != info:
+            "schema": "r43-benchmark-v1", "environment": info, "quick":quick, "results": []}
+        if state["schema"] != "r43-benchmark-v1" or state["environment"] != info or bool(state.get("quick"))!=quick:
             raise ValueError("Environment changed. Use --out for a new benchmark.")
         if state.get("in_progress"):
             state["results"].append({**state.pop("in_progress"), "state":"interrupted"})
         save(folder,state)
-        for ident, name, instructions in SCENARIOS:
+        for ident, name, instructions in ((*SCENARIOS[:3],SCENARIOS[-1]) if quick else SCENARIOS):
             if any(r["id"] == ident and r["state"] in ("completed", "skipped") for r in state["results"]):
                 continue
-            print(f"\n[{ident}/09] {name}\n{instructions}\nCierra Tracker antes de continuar.", flush=True)
-            answer = input("ENTER = medir | s = omitir | q = pausar: ").strip().lower()
+            print(f"\n[{ident}/{'R44' if quick else '09'}] {name}\n{instructions}\nCierra Tracker antes de continuar.", flush=True)
+            answer = "" if quick else input("ENTER = medir | s = omitir | q = pausar: ").strip().lower()
             while answer not in ("", "s", "q"):
                 answer = input("ENTER, s o q: ").strip().lower()
             if answer == "q":
@@ -204,7 +219,9 @@ def benchmark(db, folder):
             try:
                 # Detect publication changes between benchmark steps (e.g. automatic updates).
                 previous = state.get("last_publication")
-                before, after, metrics = run_update(db)
+                if quick and ident=="T01":before, after, metrics = run_update(db,full=True)
+                elif quick and ident in ("T02","T03"):before, after, metrics = run_update(db,no_unchanged=True)
+                else:before, after, metrics = run_update(db)
                 comparison = compare(ident, before, after)
                 intervened = previous is not None and previous != before[0].get("published_at")
                 comparison["intervening_publication"] = intervened
@@ -230,16 +247,17 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     data = Path(os.environ.get("LOCALAPPDATA") or Path.home()/".local"/"share")/"Etterna-Tracker"
     p.add_argument("--out", type=Path, help="New folder for another benchmark")
+    p.add_argument("--quick", action="store_true", help="Four automatic updates without playing; baseline, two incremental and one unchanged check")
     a = p.parse_args()
     db = (data/"dev-r40-recovered"/"desktop-ui.db").resolve()
     if not db.is_file() or os.environ.get("ETTERNA_TRACKER_BUNDLE"):
         p.error("Recovered dev database required")
     os.environ["ETTERNA_TRACKER_EXPERIMENTAL"] = "1"
-    folder = (a.out or db.parent/"r43-benchmark").resolve()
+    folder = (a.out or db.parent/("r44-benchmark" if a.quick else "r43-benchmark")).resolve()
     if folder == db.parent or folder in db.parents:
         p.error("Choose a separate output folder")
     try:
-        benchmark(db, folder)
+        benchmark(db, folder,quick=a.quick)
     except (KeyboardInterrupt, EOFError):
         print("\nPausado. Ejecuta el mismo comando para continuar.")
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as e:
